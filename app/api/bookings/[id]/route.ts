@@ -1,6 +1,6 @@
 import { restoreHappyTicket, editHappyBooking } from '@/lib/happy-tickets';
 import { requireCurrentUser, requireOrigin, RewardError, rewardFailure } from '@/lib/november';
-import { after, NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
@@ -8,8 +8,7 @@ import { customerScopedAdmin } from '@/lib/assistant/customer-scope';
 import { updateBookingSchema } from '@/lib/validations';
 import { addHours } from '@/lib/utils';
 import { encryptPhone } from '@/lib/crypto';
-import { checkInBookingWithArtifact, friendlyArmoryError } from '@/lib/armory';
-import { notifyUserArtifactAward } from '@/lib/notify';
+import { checkInBooking, friendlyArmoryError } from '@/lib/armory';
 import {
   isGuildMembershipType,
   validateGuildBenefitApplication,
@@ -110,33 +109,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       );
     }
     try {
-      const outcome = await checkInBookingWithArtifact(id, session.user.id);
-      const artifact = outcome.artifactAward.artifact;
-      if (outcome.artifactAward.awarded && artifact && outcome.booking.user?.email) {
-        after(async () => {
-          await notifyUserArtifactAward({
-            bookingId: outcome.booking.id,
-            customerName: outcome.booking.user?.name ?? outcome.booking.customerName ?? 'Guild member',
-            customerEmail: outcome.booking.user!.email,
-            stationName: outcome.booking.station.name,
-            date: outcome.booking.date,
-            startTime: outcome.booking.startTime,
-            endTime: outcome.booking.endTime,
-            duration: outcome.booking.duration,
-            artifactName: artifact.name,
-            setName: artifact.set.name,
-            rarity: artifact.set.rarity,
-            slotType: artifact.slotType,
-          });
-        });
-      }
+      const checkedIn = await checkInBooking(id, session.user.id);
       return NextResponse.json({
-        booking: { ...outcome.booking, customerPhone: encryptPhone(outcome.booking.customerPhone) },
-        artifactAward: outcome.artifactAward,
+        booking: { ...checkedIn, customerPhone: encryptPhone(checkedIn.customerPhone) },
       });
     } catch (error) {
       if (error instanceof RewardError) return rewardFailure(error);
-      console.error('Booking check-in artifact award failed:', error);
+      console.error('Booking check-in failed:', error);
       const friendly = friendlyArmoryError(error);
       return NextResponse.json({ error: friendly.error }, { status: friendly.status });
     }

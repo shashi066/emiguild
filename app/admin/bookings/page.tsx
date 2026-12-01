@@ -1144,23 +1144,6 @@ export default function AdminBookingsPage() {
               : current
           ));
         }
-        if (newStatus === 'CHECKED_IN' && data.artifactAward) {
-          const award = data.artifactAward;
-          if (award.awarded && award.artifact) {
-            setNotice({
-              text: `Checked in. ${award.artifact.name} was added to the user's Armory.`,
-              success: true,
-            });
-          } else if (award.reason === 'NO_USER_ACCOUNT') {
-            setNotice({ text: 'Checked in without an artifact because this booking has no linked user account.', success: false });
-          } else if (award.reason === 'ARMORY_DISABLED') {
-            setNotice({ text: 'Checked in without an artifact because Daily Forge is disabled.', success: false });
-          } else if (award.reason === 'ALREADY_AWARDED' && award.artifact) {
-            setNotice({ text: `Already checked in. The existing ${award.artifact.name} award was kept.`, success: true });
-          } else {
-            setNotice({ text: 'This booking was already checked in; no additional artifact was awarded.', success: false });
-          }
-        }
         if (newStatus === 'CHECKED_IN') {
           try {
             const towerRes = await fetch('/api/tower/grant-token', {
