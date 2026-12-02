@@ -28,6 +28,7 @@ const reviewReasons: Record<string, string> = {
   PARTIAL_REFUND: 'Razorpay processed a partial refund. Review the linked pass and bookings.',
   REFUNDED_PASS_ISSUED: 'Razorpay refunded a purchase with an issued pass. The pass was revoked; check any hours already used.',
   PAYMENT_DISPUTED: 'The customer raised a dispute or chargeback. Respond in Razorpay and decide whether to revoke the pass.',
+  RENEWAL_ALREADY_USED: 'An older renewal link was paid after the customer had already renewed this pass. Refund it in Razorpay, or issue the pass in Admin → Passes.',
 };
 const dateTime = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });

@@ -124,7 +124,7 @@ async function run() {
       await page.evaluate(() => window.setPurchaseMode('guest'));
       const signIn = new URL(await buy.getAttribute('href'), 'https://popup.test/');
       assert.equal(signIn.pathname, '/login');
-      assert.equal(signIn.searchParams.get('callbackUrl'), '/passes?select=SILVER&pay=1#silver', 'after sign-in, straight to payment');
+      assert.equal(signIn.searchParams.get('callbackUrl'), '/passes?select=SILVER&pay=1&quote=173700#silver', 'after sign-in, straight to payment at the tapped price');
       assert.equal(await deal.getByRole('link', { name: 'See all passes' }).getAttribute('href'), '/passes');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.screenshot({ path: path.join(screenshots, `deal-${viewport.width}.png`), fullPage: true });

@@ -20,7 +20,7 @@ async function run() {
       const memberships = ${JSON.stringify(memberships)};
       createRoot(document.getElementById('root')).render(<TimedIntroBoundary durationMs={80} loader={<p>Loading</p>}>
         <PassCheckout offers={[offer, ...memberships]} initialSalesAvailable={!query.has('paused')} signedIn={!query.has('guest')}
-          selectedType={query.get('select') || undefined} autoPay={query.get('pay') === '1'} returnPurchaseId={query.get('purchase') || undefined}>
+          selectedType={query.get('select') || undefined} autoPayQuote={query.get('pay') === '1' ? Number(query.get('quote')) : undefined} returnPurchaseId={query.get('purchase') || undefined}>
           <section id="bronze"><BuyPassButton offer={offer} /></section>
           {memberships.map(plan => <section key={plan.anchor} id={plan.anchor}><BuyPassButton offer={plan} /></section>)}
         </PassCheckout>
@@ -82,10 +82,10 @@ async function run() {
 
     await page.goto(`${origin}/passes?guest=1`);
     const loginHref = await page.getByRole('link', { name: 'Sign in to buy Bronze Pass, ₹1,299', exact: true }).getAttribute('href');
-    assert.equal(new URL(loginHref, origin).searchParams.get('callbackUrl'), '/passes?select=BRONZE&pay=1#bronze', 'after sign-in, straight to payment');
+    assert.equal(new URL(loginHref, origin).searchParams.get('callbackUrl'), '/passes?select=BRONZE&pay=1&quote=129900#bronze', 'after sign-in, straight to payment');
     for (const plan of memberships) {
       const href = await page.getByRole('link', { name: `Sign in to buy ${plan.name}, ₹${plan.amountPaise / 100}`, exact: true }).getAttribute('href');
-      assert.equal(new URL(href, origin).searchParams.get('callbackUrl'), `/passes?select=${plan.passType}&pay=1#${plan.anchor}`);
+      assert.equal(new URL(href, origin).searchParams.get('callbackUrl'), `/passes?select=${plan.passType}&pay=1&quote=${plan.amountPaise}#${plan.anchor}`);
     }
 
     await page.goto(`${origin}/passes?guest=1&paused=1`);
@@ -101,11 +101,17 @@ async function run() {
     }
     assert.equal(await page.getByRole('region', { name: 'Review your purchase' }).count(), 0, 'no review step before Buy');
 
-    // Back from sign-in: payment starts without another tap. This quote is stale, so the new price is shown to confirm.
-    await page.goto(`${origin}/passes?select=BRONZE&pay=1#bronze`);
+    // Back from sign-in, but the price moved while signing in: no payment starts; the new price is shown to confirm.
+    await page.goto(`${origin}/passes?select=BRONZE&pay=1&quote=97500#bronze`);
+    await page.getByRole('alert').getByText('The price changed to ₹1,299 while you were signing in.', { exact: false }).waitFor();
+    assert.equal(checkoutRequests, 0, 'no payment at a price the customer did not tap');
+    assert.ok(await page.getByRole('button', { name: 'Continue to Razorpay' }).isVisible());
+
+    // Back from sign-in at the same price: payment starts without another tap. This quote is stale on the server, so the new price is shown to confirm.
+    await page.goto(`${origin}/passes?select=BRONZE&pay=1&quote=129900#bronze`);
     await page.getByRole('alert').getByText('The price changed.', { exact: false }).waitFor();
     assert.equal(checkoutRequests, 1, 'payment started once, by itself');
-    assert.equal(new URL(page.url()).searchParams.has('pay'), false, 'a reload or Back cannot start another payment');
+    assert.equal(new URL(page.url()).searchParams.has('pay') || new URL(page.url()).searchParams.has('quote'), false, 'a reload or Back cannot start another payment');
 
     failNextStatus = true;
     await page.goto(`${origin}/passes?status-retry=1#bronze`);

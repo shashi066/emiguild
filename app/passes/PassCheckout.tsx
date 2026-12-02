@@ -88,7 +88,7 @@ export function BuyPassButton({ offer }: { offer: Offer }) {
   }
   if (!checkout.signedIn) {
     // After sign-in the page opens Razorpay straight away (pay=1), so the customer does not tap Buy twice.
-    const destination = `/passes?select=${encodeURIComponent(offer.passType)}&pay=1#${offer.anchor}`;
+    const destination = `/passes?select=${encodeURIComponent(offer.passType)}&pay=1&quote=${offer.amountPaise}#${offer.anchor}`;
     return <Link className={`btn btn-primary ${styles.buy}`} href={`/login?callbackUrl=${encodeURIComponent(destination)}`}
       aria-label={`Sign in to buy ${offer.name}, ${price}`}>{buyLabel}</Link>;
   }
@@ -106,13 +106,16 @@ export function BuyPassButton({ offer }: { offer: Offer }) {
  * Buy goes straight to Razorpay, whose page shows the amount before anyone pays. The review panel opens only when
  * the customer needs to look first: a new price, an open purchase, or an arrival from the popup that could not pay.
  */
-export default function PassCheckout({ offers, initialSalesAvailable, signedIn, selectedType, autoPay = false, returnPurchaseId, children }: {
+export default function PassCheckout({ offers, initialSalesAvailable, signedIn, selectedType, autoPayQuote, returnPurchaseId, children }: {
   offers: Offer[];
   initialSalesAvailable: boolean;
   signedIn: boolean;
   selectedType?: string;
-  /** Set by the sign-in return link: open Razorpay for the selected pass without another tap. */
-  autoPay?: boolean;
+  /**
+   * Set by the sign-in return link: the price (paise) the customer tapped. Razorpay opens without another tap
+   * only while the price is still the same; otherwise the new price is shown to confirm.
+   */
+  autoPayQuote?: number;
   returnPurchaseId?: string;
   children: ReactNode;
 }) {
@@ -216,15 +219,21 @@ export default function PassCheckout({ offers, initialSalesAvailable, signedIn, 
 
   // Runs once after sign-in; the flag is removed from the address so Back or a reload does not start another payment.
   useEffect(() => {
-    if (!autoPay || autoPayStarted.current || loading || loadFailed || !offer || openPurchase || !salesAvailable) return;
+    if (autoPayQuote === undefined || autoPayStarted.current || loading || loadFailed || !offer || openPurchase || !salesAvailable) return;
     autoPayStarted.current = true;
     const url = new URL(window.location.href);
     url.searchParams.delete('pay');
+    url.searchParams.delete('quote');
     window.history.replaceState(window.history.state, '', url);
+    if (offer.amountPaise !== autoPayQuote) {
+      setMessage(`The price changed to ${money.format(offer.amountPaise / 100)} while you were signing in. Check it, then continue.`);
+      focusPanel();
+      return;
+    }
     void pay(offer);
-    // pay() only reads its argument; it is not a dependency.
+    // pay() and focusPanel() only read their arguments and refs; they are not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoPay, loading, loadFailed, offer, openPurchase, salesAvailable]);
+  }, [autoPayQuote, loading, loadFailed, offer, openPurchase, salesAvailable]);
 
   async function updatePurchase(path: string, body: unknown, selected?: Offer) {
     if (requestPending.current) return;

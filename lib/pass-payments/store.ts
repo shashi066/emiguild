@@ -83,9 +83,11 @@ export async function reservePassPurchase({ userId, mode, passType, amountPaise 
   amountPaise: number;
 }) {
   const openKey = reservationKey(userId, mode);
+  // One clock for the quote and its stored date, so a request at midnight cannot file yesterday's price under today.
+  const now = new Date();
   // A checkout that never got a payment link and was priced on an earlier IST day is closed first, in its own
   // write, so it stays closed even when the new quote below is refused. Its old price can never be charged.
-  const startOfTodayIst = new Date(getNextIstMidnight().getTime() - 24 * 60 * 60 * 1000);
+  const startOfTodayIst = new Date(getNextIstMidnight(now).getTime() - 24 * 60 * 60 * 1000);
   await prisma.passPurchase.updateMany({
     where: { openKey, status: 'CREATING', linkId: null, createdAt: { lt: startOfTodayIst } },
     data: { status: 'CANCELLED', openKey: null },
@@ -104,15 +106,15 @@ export async function reservePassPurchase({ userId, mode, passType, amountPaise 
       throw new RewardError('PASS_SALES_PAUSED', 'Online pass sales are currently paused.', 503);
     }
 
-    const { offer, renewalOfPassId } = await passOffer(tx, passType, userId, new Date());
+    const { offer, renewalOfPassId } = await passOffer(tx, passType, userId, now);
     const currentAmountPaise = offer.price * 100;
     if (amountPaise !== currentAmountPaise) throw new PassPriceChangedError(currentAmountPaise, offer.validityDays);
-    if (isGuildMembershipType(passType) && await findGuildMembershipConflict(tx, userId, new Date())) {
+    if (isGuildMembershipType(passType) && await findGuildMembershipConflict(tx, userId, now)) {
       throw new RewardError('MEMBERSHIP_ACTIVE', 'You already have an active Guild Membership.', 409);
     }
 
     return tx.passPurchase.create({ data: {
-      id: randomUUID(), userId, mode, openKey, passType, label: offer.name,
+      id: randomUUID(), userId, mode, openKey, passType, label: offer.name, createdAt: now,
       amountPaise: currentAmountPaise, totalHours: offer.hours ?? 0, validityDays: offer.validityDays,
       // Kept so the daily deal and renewals can be measured against everyday sales.
       dealPercent: offer.dealPercent, listPricePaise: offer.listPrice * 100, everydayPricePaise: offer.everydayPrice * 100,
@@ -198,6 +200,13 @@ export async function settlePassPurchase(input: {
     });
     if (!await tx.user.findUnique({ where: { id: row.userId }, select: { id: true } })) {
       return needsReview('ACCOUNT_MISSING');
+    }
+    // Each old pass earns one renewal price. An expired renewal link paid late, after the customer renewed again,
+    // is held for staff (refund or honour) instead of granting a second discounted pass.
+    if (row.renewalOfPassId && await tx.passPurchase.findFirst({
+      where: { id: { not: row.id }, renewalOfPassId: row.renewalOfPassId, status: 'FULFILLED' }, select: { id: true },
+    })) {
+      return needsReview('RENEWAL_ALREADY_USED');
     }
 
     const price = row.amountPaise / 100;

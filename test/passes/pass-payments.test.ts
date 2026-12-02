@@ -356,6 +356,19 @@ test('pass checkout reconciles captured Razorpay payments on an isolated SQLite 
     assert.equal(issued.expiresAt.getTime(), paidAt * 1000 + 30 * day);
     await assert.rejects(startPassCheckout(buyer.id, renewal), { code: 'PRICE_CHANGED', amountPaise: silver.amountPaise }, 'the old pass was already renewed');
 
+    // An older renewal link for the same old pass, expired and then paid late, is held for staff, not granted.
+    const late = await prisma.passPurchase.create({ data: {
+      id: randomUUID(), userId: buyer.id, mode: 'test', passType: 'SILVER', label: 'Silver Pass', amountPaise: renewal.amountPaise,
+      totalHours: 20, validityDays: 30, status: 'EXPIRED', renewalOfPassId: old.id, linkId: 'plink_late_renewal',
+    } });
+    const { settlePassPurchase } = await import('../../lib/pass-payments/store');
+    const held = await settlePassPurchase({
+      purchaseId: late.id, mode: 'test', orderId: 'order_late_renewal', paymentId: 'pay_late_renewal',
+      amountPaise: renewal.amountPaise, currency: 'INR', status: 'captured', refundedPaise: 0,
+    });
+    assert.deepEqual([held.status, held.reviewReason, held.passId], ['NEEDS_REVIEW', 'RENEWAL_ALREADY_USED', null]);
+    assert.equal(await prisma.userPass.count({ where: { userId: buyer.id, passType: 'SILVER', price: 2069 } }), 1, 'only one renewal-priced pass');
+
     const gifted = await account('Gifted pass holder');
     await prisma.userPass.create({ data: { userId: gifted.id, passType: 'SILVER', totalHours: 20, price: 0, expiresAt: new Date(Date.now() + 2 * day) } });
     await assert.rejects(startPassCheckout(gifted.id, renewal), { code: 'PRICE_CHANGED', amountPaise: silver.amountPaise }, 'free passes do not earn a renewal price');

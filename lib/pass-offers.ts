@@ -189,10 +189,11 @@ export function passRules(offer: Pick<PassOffer, 'kind' | 'discountPercent' | 'i
 }
 
 /** Where a buy button sends a customer; guests sign in first and come back to the same card. */
-export function passCheckoutPath(offer: Pick<PassOffer, 'passType' | 'id'>, signedIn: boolean) {
+export function passCheckoutPath(offer: Pick<PassOffer, 'passType' | 'id'>, signedIn: boolean, amountPaise: number) {
   const select = `/passes?select=${encodeURIComponent(offer.passType)}`;
-  // A guest who signs in goes straight on to Razorpay (pay=1) instead of tapping Buy again.
-  return signedIn ? `${select}#${offer.id}` : `/login?callbackUrl=${encodeURIComponent(`${select}&pay=1#${offer.id}`)}`;
+  // A guest who signs in goes straight on to Razorpay (pay=1), but only at the price they tapped (quote);
+  // if it changed during sign-in, /passes shows the new price to confirm first.
+  return signedIn ? `${select}#${offer.id}` : `/login?callbackUrl=${encodeURIComponent(`${select}&pay=1&quote=${amountPaise}#${offer.id}`)}`;
 }
 
 /** The hour pass with the cheapest everyday rate per hour, for a computed "lowest ₹/hr" tag. */

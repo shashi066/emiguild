@@ -141,8 +141,9 @@ test('renewal: 10% off everyday for the same or a bigger pass of the same kind, 
 });
 
 test('buy links send guests through sign-in back to the same card', () => {
-  assert.equal(passCheckoutPath({ passType: 'SILVER', id: 'silver' }, true), '/passes?select=SILVER#silver');
-  assert.equal(passCheckoutPath({ passType: 'SILVER', id: 'silver' }, false), '/login?callbackUrl=%2Fpasses%3Fselect%3DSILVER%26pay%3D1%23silver', 'after sign-in, straight to payment');
+  assert.equal(passCheckoutPath({ passType: 'SILVER', id: 'silver' }, true, 183000), '/passes?select=SILVER#silver');
+  assert.equal(passCheckoutPath({ passType: 'SILVER', id: 'silver' }, false, 183000),
+    '/login?callbackUrl=%2Fpasses%3Fselect%3DSILVER%26pay%3D1%26quote%3D183000%23silver', 'after sign-in, straight to payment at the tapped price');
 });
 
 /** Just enough of Prisma's setting table for the pricing loader, including the unique-key race. */

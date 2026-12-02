@@ -99,7 +99,7 @@ function DealActions({ deal, purchaseMode, preview }: { deal: DailyPassDeal; pur
   const { offer, price } = deal;
   const label = `Buy ${offer.name} · ${formatCurrency(price)}`;
   if (preview) return <span className="btn btn-primary" aria-hidden="true">{label} <ArrowRight size={16} /></span>;
-  const href = purchaseMode && passCheckoutPath(offer, purchaseMode === 'signed-in');
+  const href = purchaseMode && passCheckoutPath(offer, purchaseMode === 'signed-in', price * 100);
   async function buyNow(event: MouseEvent<HTMLAnchorElement>) {
     if (purchaseMode !== 'signed-in' || opening) return;
     event.preventDefault();

@@ -131,7 +131,7 @@ function Panel({ tab, offers, rates }: { tab: PassTab; offers: PassOffer[]; rate
 }
 
 export default async function PassesPage({ searchParams }: {
-  searchParams: Promise<{ purchase?: string | string[]; select?: string | string[]; pay?: string | string[] }>;
+  searchParams: Promise<{ purchase?: string | string[]; select?: string | string[]; pay?: string | string[]; quote?: string | string[] }>;
 }) {
   const now = new Date();
   const [plans, rates, session, salesAvailable, query] = await Promise.all([
@@ -149,6 +149,8 @@ export default async function PassesPage({ searchParams }: {
   const selectedOffer = offers.find(offer => offer.passType === selection || offer.id === selection);
   const purchaseId = typeof query.purchase === 'string' && /^[0-9a-f-]{36}$/i.test(query.purchase) ? query.purchase : undefined;
   const controllerPrice = Math.max(0, Number(settings.controller_price) || 0);
+  const quoted = typeof query.quote === 'string' ? Number(query.quote) : NaN;
+  const autoPayQuote = query.pay === '1' && Number.isSafeInteger(quoted) && quoted > 0 ? quoted : undefined;
   const tabs = PASS_TABS.map(tab => ({
     id: tab,
     label: TAB_LABELS[tab],
@@ -164,7 +166,7 @@ export default async function PassesPage({ searchParams }: {
       <p className={styles.lede}>Prepaid weekday hours, or memberships with 50% off PS5 bookings. One payment, no auto-renewal.</p>
     </header>
     <PassCheckout offers={offers.filter(offer => offer.isActive).map(checkoutOffer)} initialSalesAvailable={salesAvailable} signedIn={Boolean(session?.user?.id)}
-      selectedType={selectedOffer?.passType} autoPay={query.pay === '1'} returnPurchaseId={purchaseId}>
+      selectedType={selectedOffer?.passType} autoPayQuote={autoPayQuote} returnPurchaseId={purchaseId}>
       <div className={`container ${styles.content}`}>
         {/* Hidden when this customer's renewal price on the same pass is cheaper; their card shows that price. */}
         {deal && dealOffer && !dealOffer.renewal && <DailyPassDealCard deal={deal} walkInRate={walkInRateFor(deal.offer, rates)} titleId="today-pass-title"
