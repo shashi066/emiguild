@@ -6,7 +6,11 @@ import HomeVaultButton from '@/components/HomeVaultButton';
 import vaultButtonStyles from '@/components/home-vault-button.module.css';
 import HomepageVisitTracker from '@/components/HomepageVisitTracker';
 import HomePopup from '@/components/HomePopup';
+import { passSalesAvailable } from '@/lib/pass-payments/checkout';
 import { HOME_POPUP_SETTING_KEY, parseHomePopup } from '@/lib/home-popup';
+import { loadPassPricing } from '@/lib/pass-pricing';
+import { walkInRateFor } from '@/lib/pass-offers';
+import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
 import { StationAvailabilityBoard } from '@/components/StationAvailabilityBoard';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
@@ -107,18 +111,27 @@ export default async function HomePage() {
     console.error('Tower homepage prompt failed:', error);
     return null;
   });
-  const [stations, stats, session, specialOpening, homeSettings, towerPrompt] = await Promise.all([
+  // The pass deal must never take the home page down: any failure just means no deal today.
+  const pricingPromise = Promise.all([loadCachedGuildMembershipPlans(), loadCachedPayAsYouGoRates()])
+    .then(([plans, rates]) => loadPassPricing({ db: prisma, plans, rates, now }))
+    .catch((error) => {
+      console.error('Home pass deal failed:', error);
+      return null;
+    });
+  const [stations, stats, session, specialOpening, homeSettings, towerPrompt, pricing, salesAvailable] = await Promise.all([
     getStations(),
     getStats(),
     sessionPromise,
     loadActiveSpecialOpening(now),
     prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', HOME_POPUP_SETTING_KEY] } } }),
     towerPromptPromise,
+    pricingPromise,
+    passSalesAvailable(),
   ]);
   const homeSettingsMap = Object.fromEntries(homeSettings.map((setting) => [setting.key, setting.value]));
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);
-  const homePopup = parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY]);
+  const dailyDeal = pricing?.deal ?? null;
   const indiaClock = getIndiaClock(now);
   const specialOpeningNotice = getSpecialOpeningNotice(
     specialOpening,
@@ -130,7 +143,6 @@ export default async function HomePage() {
     <>
       <HomePageReady />
       <HomepageVisitTracker />
-      <HomePopup config={homePopup} />
 
       {/* ── HERO ─────────────────────────────────────────── */}
       <section className="hero">
@@ -183,7 +195,9 @@ export default async function HomePage() {
               <span className="hero-title-gradient">Gaming Sessions</span>
             </h1>
 
-            <HeroActions ps5RentalStatus={ps5RentalStatus} />
+            <HeroActions ps5RentalStatus={ps5RentalStatus} passAction={<HomePopup config={parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY])} deal={dailyDeal} serverNow={now.getTime()}
+              walkInRate={dailyDeal && pricing ? walkInRateFor(dailyDeal.offer, pricing.rates) : null}
+              purchaseMode={salesAvailable ? (session?.user?.id ? 'signed-in' : 'guest') : undefined} />} />
 
             <SideQuestShowcase />
 

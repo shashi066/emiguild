@@ -29,21 +29,43 @@ export function normalizePopupLink(value: string) {
   }
 }
 
+const GTA_DEFAULTS = {
+  enabled: true,
+  eyebrow: 'Pre-bookings live',
+  title: 'GTA 6',
+  subtitle: 'Lock in your GTA 6 session before launch day.',
+  prices: [
+    { label: '1 hr', amount: 250 },
+    { label: '2 hrs', amount: 450 },
+    { label: '3 hrs', amount: 600 },
+  ],
+  note: 'Separate from regular game bookings and passes.',
+  buttonLabel: HOME_POPUP_DEFAULT_LABELS.whatsapp,
+  actionType: 'whatsapp' as HomePopupAction,
+  whatsappNumber: '919989562474',
+  whatsappMessage: 'Hi EmiGuild, I want to pre-book GTA 6.',
+  linkUrl: '',
+};
+
+/**
+ * The GTA announcement slide. The daily deal has its own settings (lib/pass-deal.ts); fields from older
+ * saves, such as `passCards`, are ignored. Missing fields fall back to defaults.
+ */
 export const homePopupSchema = z.object({
-  enabled: z.boolean(),
-  eyebrow: text(40),
-  title: text(60).min(1, 'Title is required.'),
-  subtitle: text(160),
+  enabled: z.boolean().default(GTA_DEFAULTS.enabled),
+  eyebrow: text(40).default(GTA_DEFAULTS.eyebrow),
+  title: text(60).min(1, 'Title is required.').default(GTA_DEFAULTS.title),
+  subtitle: text(160).default(GTA_DEFAULTS.subtitle),
   prices: z.array(z.object({
     label: text(20).min(1, 'Every price needs a label.'),
     amount: z.number().int('Prices must be whole rupees.').min(0).max(100_000),
-  })).max(HOME_POPUP_MAX_PRICES, `Up to ${HOME_POPUP_MAX_PRICES} prices.`),
-  note: text(160),
-  buttonLabel: text(40),
-  actionType: z.enum(HOME_POPUP_ACTIONS).default('whatsapp'),
-  whatsappNumber: z.string().trim(),
-  whatsappMessage: text(300),
-  linkUrl: text(300).default(''),
+  })).max(HOME_POPUP_MAX_PRICES, `Up to ${HOME_POPUP_MAX_PRICES} prices.`).default(GTA_DEFAULTS.prices),
+  note: text(160).default(GTA_DEFAULTS.note),
+  buttonLabel: text(40).default(GTA_DEFAULTS.buttonLabel),
+  actionType: z.enum(HOME_POPUP_ACTIONS).default(GTA_DEFAULTS.actionType),
+  whatsappNumber: z.string().trim().default(GTA_DEFAULTS.whatsappNumber),
+  whatsappMessage: text(300).default(GTA_DEFAULTS.whatsappMessage),
+  linkUrl: text(300).default(GTA_DEFAULTS.linkUrl),
 }).superRefine((popup, context) => {
   if (popup.actionType !== 'none' && !popup.buttonLabel) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['buttonLabel'], message: 'Button label is required.' });
@@ -58,23 +80,7 @@ export const homePopupSchema = z.object({
 
 export type HomePopupConfig = z.output<typeof homePopupSchema>;
 
-export const DEFAULT_HOME_POPUP: HomePopupConfig = {
-  enabled: true,
-  eyebrow: 'Pre-bookings live',
-  title: 'GTA 6',
-  subtitle: 'Lock in your GTA 6 session before launch day.',
-  prices: [
-    { label: '1 hr', amount: 250 },
-    { label: '2 hrs', amount: 450 },
-    { label: '3 hrs', amount: 600 },
-  ],
-  note: 'Separate from regular game bookings and passes.',
-  buttonLabel: HOME_POPUP_DEFAULT_LABELS.whatsapp,
-  actionType: 'whatsapp',
-  whatsappNumber: '919989562474',
-  whatsappMessage: 'Hi EmiGuild, I want to pre-book GTA 6.',
-  linkUrl: '',
-};
+export const DEFAULT_HOME_POPUP: HomePopupConfig = GTA_DEFAULTS;
 
 /** Validates a stored or submitted popup; returns the first problem as a readable message. */
 export function validateHomePopup(input: unknown): { ok: true; config: HomePopupConfig } | { ok: false; error: string } {
@@ -101,7 +107,7 @@ export function whatsappHref(config: Pick<HomePopupConfig, 'whatsappNumber' | 'w
   return `https://wa.me/${number}${message ? `?text=${encodeURIComponent(message)}` : ''}`;
 }
 
-/** Where the popup button goes; null when the popup has no button. */
+/** Where the GTA slide's button goes; null when it has no button. */
 export function popupActionHref(config: HomePopupConfig): string | null {
   if (config.actionType === 'none') return null;
   if (config.actionType === 'link') return normalizePopupLink(config.linkUrl) || null;

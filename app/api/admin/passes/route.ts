@@ -10,13 +10,8 @@ import {
   updateGuildMembershipPlan,
 } from '@/lib/guild-membership-server';
 
-const PASS_CONFIG = {
-  BRONZE: { totalHours: 10, price: 1300, validityDays: 30 },
-  SILVER: { totalHours: 20, price: 2300, validityDays: 30 },
-  GOLD:   { totalHours: 30, price: 3000, validityDays: 30 },
-  BLACK:  { totalHours: 10, price: 2400, validityDays: 30 },
-  APEX:   { totalHours: 15, price: 3150, validityDays: 30 },
-} as const;
+import { configuredHourPass, HOUR_PASS_PRICE_PREFIX } from '@/lib/pass-catalog';
+import { isHourPassType } from '@/lib/hour-pass';
 
 const WATCH_PARTY_TICKET_STATUSES = ['WATCH_PARTY_TICKET', 'WATCH_PARTY_TICKET_GIVEN'];
 
@@ -117,7 +112,7 @@ export async function POST(req: NextRequest) {
   if (
     !userId
     || typeof passType !== 'string'
-    || (!(passType in PASS_CONFIG) && !isGuildMembershipType(passType))
+    || (!isHourPassType(passType) && !isGuildMembershipType(passType))
   ) {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
   }
@@ -152,7 +147,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ pass: result.pass }, { status: 201 });
     }
 
-    const config = PASS_CONFIG[passType as keyof typeof PASS_CONFIG];
+    const key = `${HOUR_PASS_PRICE_PREFIX}${passType}`;
+    const setting = await prisma.setting.findUnique({ where: { key }, select: { value: true } });
+    const config = configuredHourPass(passType, { [key]: setting?.value });
     const expiresAt = new Date(now.getTime() + config.validityDays * 24 * 60 * 60 * 1000);
 
     const pass = await prisma.userPass.create({

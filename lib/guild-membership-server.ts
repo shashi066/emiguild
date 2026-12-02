@@ -1,5 +1,9 @@
+import type { Prisma } from '@prisma/client';
+import { armoryTransaction } from '@/lib/armory-transaction';
 import { prisma } from '@/lib/prisma';
 import {
+  GUILD_PLAN_SETTING_KEY,
+  GUILD_MEMBERSHIP_TYPES,
   GuildMembershipRecord,
   GuildMembershipPlan,
   GuildMembershipType,
@@ -8,12 +12,9 @@ import {
   selectPreferredGuildMembership,
 } from '@/lib/guild-membership';
 
-const GUILD_PLAN_SETTING_KEY = 'guild_membership_plans';
-const SERIALIZABLE_RETRY_LIMIT = 2;
-
 // Throws on failure, so a cache never stores the fallback plans as if they were real prices.
-export async function readGuildMembershipPlans(): Promise<GuildMembershipPlan[]> {
-  const setting = await prisma.setting.findUnique({
+export async function readGuildMembershipPlans(db: Prisma.TransactionClient = prisma): Promise<GuildMembershipPlan[]> {
+  const setting = await db.setting.findUnique({
     where: { key: GUILD_PLAN_SETTING_KEY },
     select: { value: true },
   });
@@ -89,71 +90,51 @@ export async function findActiveGuildMembership(
     : selectPreferredGuildMembership(memberships, now);
 }
 
-export async function assignGuildMembership({
-  userId,
-  passType,
-  price,
-  validityDays,
-  now = new Date(),
-}: {
+type GuildMembershipAssignment = {
   userId: string;
   passType: GuildMembershipType;
   price: number;
   validityDays: number;
   now?: Date;
-}) {
-  const expiresAt = new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000);
+};
 
-  for (let attempt = 0; attempt <= SERIALIZABLE_RETRY_LIMIT; attempt += 1) {
-    try {
-      return await prisma.$transaction(async (tx) => {
-        await tx.userPass.updateMany({
-          where: {
-            userId,
-            passType: { in: ['GUILD_HERO', 'GUILD_MASTER'] },
-            status: 'ACTIVE',
-            expiresAt: { lt: now },
-          },
-          data: { status: 'EXPIRED' },
-        });
+const guildPassTypes = { in: [...GUILD_MEMBERSHIP_TYPES] };
 
-        const existingMembership = await tx.userPass.findFirst({
-          where: {
-            userId,
-            passType: { in: ['GUILD_HERO', 'GUILD_MASTER'] },
-            status: 'ACTIVE',
-            expiresAt: { gte: now },
-          },
-          select: { id: true },
-        });
-        if (existingMembership) {
-          return { pass: null, existingMembership };
-        }
+export function findGuildMembershipConflict(db: Prisma.TransactionClient, userId: string, now: Date) {
+  return db.userPass.findFirst({
+    where: { userId, passType: guildPassTypes, status: 'ACTIVE', expiresAt: { gte: now } },
+    select: { id: true },
+  });
+}
 
-        const pass = await tx.userPass.create({
-          data: {
-            userId,
-            passType,
-            totalHours: 0,
-            price,
-            expiresAt,
-          },
-        });
+export async function assignGuildMembershipInTransaction(tx: Prisma.TransactionClient, {
+  userId,
+  passType,
+  price,
+  validityDays,
+  now = new Date(),
+}: GuildMembershipAssignment) {
+  await tx.userPass.updateMany({
+    where: { userId, passType: guildPassTypes, status: 'ACTIVE', expiresAt: { lt: now } },
+    data: { status: 'EXPIRED' },
+  });
 
-        return { pass, existingMembership: null };
-      }, {
-        isolationLevel: 'Serializable',
-      });
-    } catch (error) {
-      const retryable = (
-        typeof error === 'object'
-        && error !== null
-        && 'code' in error
-        && error.code === 'P2034'
-      );
-      if (!retryable || attempt === SERIALIZABLE_RETRY_LIMIT) throw error;
-    }
-  }
+  const existingMembership = await findGuildMembershipConflict(tx, userId, now);
+  if (existingMembership) return { pass: null, existingMembership };
 
-  throw new Error('Failed to assign Guild Membership.');
+  const pass = await tx.userPass.create({
+    data: {
+      userId,
+      passType,
+      totalHours: 0,
+      price,
+      purchasedAt: now,
+      expiresAt: new Date(now.getTime() + validityDays * 24 * 60 * 60 * 1000),
+    },
+  });
+  return { pass, existingMembership: null };
+}
+
+export async function assignGuildMembership(input: GuildMembershipAssignment) {
+  return armoryTransaction(tx => assignGuildMembershipInTransaction(tx, input));
 }

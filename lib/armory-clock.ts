@@ -61,7 +61,7 @@ export function getForgeRemainingMs(anchor: ForgeClockAnchor | null, monotonicNo
   return Math.max(0, anchor.remainingMsAtAnchor - elapsedMs);
 }
 
-export function formatForgeCountdown(remainingMs: number | null) {
+export function formatCountdown(remainingMs: number | null) {
   if (remainingMs === null || !Number.isFinite(remainingMs)) return '--:--:--';
   const totalSeconds = Math.ceil(Math.max(0, remainingMs) / 1000);
   const hours = Math.floor(totalSeconds / 3600);
@@ -69,6 +69,8 @@ export function formatForgeCountdown(remainingMs: number | null) {
   const seconds = totalSeconds % 60;
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
+
+export { formatCountdown as formatForgeCountdown };
 
 export function getForgeRefreshRetryAt(monotonicNowMs: number) {
   return monotonicNowMs + FORGE_REFRESH_RETRY_MS;

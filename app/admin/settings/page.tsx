@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   Settings, Save, CheckCircle, AlertCircle,
   Gamepad2, RefreshCw, Clock, Edit2, X, Monitor, Package, Bot, Search, Megaphone, Plus, Trash2,
@@ -16,19 +17,29 @@ import {
 import { parsePs5RentalPrice, resolvePs5RentalAvailability } from '@/lib/ps5-rental';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { AssistantAISettings } from '@/components/admin/AssistantAISettings';
+import { DealPoolEditor } from '@/components/admin/DealPoolEditor';
+import dealPoolStyles from '@/components/admin/deal-pool-editor.module.css';
+import { GUILD_PLAN_SETTING_KEY, normalizeGuildMembershipPlans } from '@/lib/guild-membership';
+import { buildPassOffers, PASS_FINDER_SETTING_KEY, walkInRateFor, type PayAsYouGoRates } from '@/lib/pass-offers';
 import { HomePopupCard } from '@/components/HomePopup';
 import {
   HOME_POPUP_DEFAULT_LABELS, HOME_POPUP_MAX_PRICES, HOME_POPUP_SETTING_KEY, isHomePopupAction, parseHomePopup,
   validateHomePopup, type HomePopupConfig,
 } from '@/lib/home-popup';
+import {
+  DEAL_MAX_PERCENT, DEAL_MIN_PERCENT, dealFromPick, eligibleDealOffers, parseDealEnabled, parseDealPool, pickDailyDeal,
+  PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY, type DealPick,
+} from '@/lib/pass-deal';
+import type { PassOfferId } from '@/lib/pass-offers';
 
 const SETTINGS_SEARCH = {
-  home_popup: ['venue', 'home popup announcement gta pre-booking whatsapp'],
+  home_popup: ['venue', 'home popup daily pass deal gta announcement whatsapp'],
   ai_config: ['assistant', 'emiily ai api key model daily request limit'],
   controller_price: ['venue', 'extra controller price booking charge'],
   venue_capacity: ['venue', 'venue capacity simultaneous booking screens'],
   opening_boost: ['venue', 'early opening hours override'],
   stations_availability: ['venue', 'live station availability homepage'],
+  pass_finder: ['venue', 'passes calculator finder recommendation'],
   ps5_rental_status: ['rentals', 'ps5 rental service status'],
   ps5_rental_price: ['rentals', 'ps5 rental daily price'],
   ps5_rental_controller: ['rentals', 'ps5 extra controller price per day'],
@@ -36,12 +47,16 @@ const SETTINGS_SEARCH = {
 } as const;
 
 type Setting = { id: string; key: string; value: string; label: string | null };
-type ModalId  = 'home_popup' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
+type ModalId  = 'home_popup' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
 type SettingsCategory = 'all' | 'venue' | 'rentals' | 'assistant';
 const SETTINGS_TABS: Array<{ id: SettingsCategory; label: string }> = [
   { id: 'all', label: 'All settings' }, { id: 'venue', label: 'Venue & Booking' },
   { id: 'rentals', label: 'PS5 Rentals' }, { id: 'assistant', label: 'Emiily AI' },
 ];
+
+function parseJson(value: string | undefined): unknown {
+  try { return value ? JSON.parse(value) : null; } catch { return null; }
+}
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
 export default function AdminSettingsPage() {
@@ -56,6 +71,9 @@ export default function AdminSettingsPage() {
   const [category, setCategory] = useState<SettingsCategory>('all');
   const [search, setSearch] = useState('');
   const [popupDraft, setPopupDraft] = useState<HomePopupConfig | null>(null);
+  const [payAsYouGoRates, setPayAsYouGoRates] = useState<PayAsYouGoRates>({ ps5: null, racing: null });
+  const [todaysPick, setTodaysPick] = useState<DealPick | null>(null);
+  const [dealDraft, setDealDraft] = useState<{ enabled: boolean; pool: PassOfferId[] } | null>(null);
 
   // ── Helpers ────────────────────────────────────────────────────────────────
   const showToast = (type: 'success' | 'error', msg: string) => {
@@ -71,6 +89,8 @@ export default function AdminSettingsPage() {
       const map: Record<string, string> = {};
       (data.settings as Setting[]).forEach((s) => { map[s.key] = s.key === 'assistant_release_mode' && s.value === 'BETA' ? 'ON' : s.value; });
       setSettings(map);
+      if (data.payAsYouGoRates) setPayAsYouGoRates(data.payAsYouGoRates);
+      setTodaysPick(data.dailyDeal ? { id: data.dailyDeal.id, percent: data.dailyDeal.percent, price: data.dailyDeal.price } : null);
     } finally {
       setLoading(false);
     }
@@ -87,12 +107,15 @@ export default function AdminSettingsPage() {
       nextDraft[SPECIAL_OPENING_DATE_KEY] = indiaClock.date;
     }
 
-    if (id === 'home_popup') setPopupDraft(parseHomePopup(settings[HOME_POPUP_SETTING_KEY]));
+    if (id === 'home_popup') {
+      setPopupDraft(parseHomePopup(settings[HOME_POPUP_SETTING_KEY]));
+      setDealDraft({ enabled: parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY]), pool: parseDealPool(settings[PASS_DEAL_POOL_KEY]) });
+    }
     setDraft(nextDraft);   // seed draft with current saved values
     setModalId(id);
   };
 
-  const closeModal = () => { setModalId(null); setDraft({}); setPopupDraft(null); };
+  const closeModal = () => { setModalId(null); setDraft({}); setPopupDraft(null); setDealDraft(null); };
 
   const persist = async (payload: { key: string; value: string; label: string }[]) => {
     setSaving(true);
@@ -196,6 +219,18 @@ export default function AdminSettingsPage() {
   };
 
   const homePopup = parseHomePopup(settings[HOME_POPUP_SETTING_KEY]);
+  const passOffers = buildPassOffers(normalizeGuildMembershipPlans(parseJson(settings[GUILD_PLAN_SETTING_KEY])), payAsYouGoRates, settings);
+  const dailyDeal = dealFromPick(todaysPick, passOffers, payAsYouGoRates);
+  const dealOn = parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY]);
+  const popupStatus = [
+    dealOn ? (dailyDeal ? `Deal: ${dailyDeal.offer.name} ${dailyDeal.percent}% off` : 'Deal: no eligible pass') : 'Deal off',
+    `${homePopup.title} slide ${homePopup.enabled ? 'on' : 'off'}`,
+  ].join(' · ');
+  // Today's deal if it is still in the draft rotation; otherwise a sample from the rotation, so staff see the layout.
+  const previewDeal = dealDraft?.enabled
+    ? (todaysPick && dealDraft.pool.includes(todaysPick.id) ? dailyDeal : null)
+      ?? dealFromPick(pickDailyDeal(eligibleDealOffers(dealDraft.pool, passOffers, payAsYouGoRates), [0, 0.5], payAsYouGoRates), passOffers, payAsYouGoRates)
+    : null;
   const updatePopup = (patch: Partial<HomePopupConfig>) => setPopupDraft((previous) => previous && { ...previous, ...patch });
   const updatePopupPrice = (index: number, patch: Partial<HomePopupConfig['prices'][number]>) => setPopupDraft((previous) => previous && {
     ...previous,
@@ -213,7 +248,13 @@ export default function AdminSettingsPage() {
     if (!popupDraft) return;
     const result = validateHomePopup(popupDraft);
     if (!result.ok) return showToast('error', result.error);
-    return persist([{ key: HOME_POPUP_SETTING_KEY, value: JSON.stringify(result.config), label: 'Home Popup' }]);
+    return persist([
+      { key: HOME_POPUP_SETTING_KEY, value: JSON.stringify(result.config), label: 'Home Popup' },
+      ...(dealDraft ? [
+        { key: PASS_DEAL_ENABLED_KEY, value: String(dealDraft.enabled), label: 'Daily pass deal' },
+        { key: PASS_DEAL_POOL_KEY, value: JSON.stringify(dealDraft.pool), label: 'Daily pass deal rotation' },
+      ] : []),
+    ]);
   };
 
   const saveAssistant = () => persist([
@@ -272,9 +313,9 @@ export default function AdminSettingsPage() {
           {visible('home_popup') && <SettingCard
             icon={<Megaphone size={20} />}
             title="Home Popup"
-            description="Announcement card that pops up every time someone opens the home page. Optional button opens WhatsApp or any website link."
-            value={homePopup.enabled ? `On — ${homePopup.title}` : 'Off'}
-            badge={homePopup.enabled ? 'active' : undefined}
+            description="Today's pass deal and the GTA announcement, shown on the homepage and at the top of /passes."
+            value={popupStatus}
+            badge={dailyDeal ? 'active' : undefined}
             onEdit={() => openModal('home_popup')}
           />}
 
@@ -325,6 +366,11 @@ export default function AdminSettingsPage() {
             badge={showStationsAvailability ? 'active' : undefined}
             onEdit={() => openModal('stations_availability')}
           />}
+          {visible('pass_finder') && <SettingCard icon={<Search size={20} />} title="Pass Finder"
+            description="Show the cost comparison finder on the passes page."
+            value={settings[PASS_FINDER_SETTING_KEY] === 'true' ? 'On' : 'Off'}
+            badge={settings[PASS_FINDER_SETTING_KEY] === 'true' ? 'active' : undefined}
+            onEdit={() => openModal('pass_finder')} />}
 
           {/* ── PS5 Rental Enabled ── */}
           {visible('ps5_rental_status') && <SettingCard
@@ -538,6 +584,12 @@ export default function AdminSettingsPage() {
       )}
 
       {/* ══ Modal: User Live Station Availability ════════════════════════════════ */}
+      {modalId === 'pass_finder' && <Modal title="Pass Finder" onClose={closeModal} saving={saving}
+        onSave={() => persist([{ key: PASS_FINDER_SETTING_KEY, value: draft[PASS_FINDER_SETTING_KEY] ?? 'false', label: 'Pass Finder' }])}>
+        <label><input type="checkbox" checked={draft[PASS_FINDER_SETTING_KEY] === 'true'}
+          onChange={event => setDraft(previous => ({ ...previous, [PASS_FINDER_SETTING_KEY]: String(event.target.checked) }))} /> Show the finder on the passes page</label>
+      </Modal>}
+
       {modalId === 'stations_availability' && (
         <Modal
           title="User Live Station Availability"
@@ -605,82 +657,68 @@ export default function AdminSettingsPage() {
         </Modal>
       )}
 
-      {modalId === 'home_popup' && popupDraft && (
+      {modalId === 'home_popup' && popupDraft && dealDraft && (
         <Modal
           title="Home Popup"
           icon={<Megaphone size={18} />}
           onClose={closeModal}
           onSave={saveHomePopup}
           saving={saving}
+          wide
         >
           <div style={{ display: 'grid', gap: 'var(--space-md)' }}>
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-              padding: '12px 16px', borderRadius: 'var(--radius-md)',
-              background: popupDraft.enabled ? 'rgba(16,185,129,0.06)' : 'rgba(255,255,255,0.04)',
-              border: `1px solid ${popupDraft.enabled ? 'rgba(16,185,129,0.25)' : 'rgba(255,255,255,0.1)'}`,
-            }}>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{popupDraft.enabled ? 'Popup is on' : 'Popup is off'}</div>
-                <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 2 }}>Shows on every home page visit while on.</div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={popupDraft.enabled}
-                aria-label="Show home popup"
-                onClick={() => updatePopup({ enabled: !popupDraft.enabled })}
-                style={{
-                  width: 48, height: 26, borderRadius: 13, flexShrink: 0, border: 'none', cursor: 'pointer', position: 'relative',
-                  background: popupDraft.enabled ? '#10b981' : 'rgba(255,255,255,0.15)', transition: 'background 0.2s',
-                }}
-              >
-                <span style={{
-                  position: 'absolute', top: 3, left: popupDraft.enabled ? 25 : 3, width: 20, height: 20, borderRadius: '50%',
-                  background: 'white', boxShadow: '0 1px 4px rgba(0,0,0,0.3)', transition: 'left 0.2s', display: 'block',
-                }} />
-              </button>
-            </div>
+            <PopupSwitch label="Daily pass deal" on={dealDraft.enabled}
+              hint={`One pass a day at a random ${DEAL_MIN_PERCENT}–${DEAL_MAX_PERCENT}% off what its hours cost at walk-in, never below its floor, ending at midnight IST. Shown first in the popup and at the top of /passes.`}
+              onToggle={() => setDealDraft({ ...dealDraft, enabled: !dealDraft.enabled })} />
+            <PopupSwitch label="GTA announcement slide" on={popupDraft.enabled}
+              hint="Shown after the deal slide, or on its own when there is no deal."
+              onToggle={() => updatePopup({ enabled: !popupDraft.enabled })} />
 
-            <PopupField id="popup-eyebrow" label="Small tag" value={popupDraft.eyebrow} maxLength={40} onChange={(eyebrow) => updatePopup({ eyebrow })} />
-            <PopupField id="popup-title" label="Title" value={popupDraft.title} maxLength={60} onChange={(title) => updatePopup({ title })} />
-            <PopupField id="popup-subtitle" label="Subtitle" value={popupDraft.subtitle} maxLength={160} onChange={(subtitle) => updatePopup({ subtitle })} />
+            <div className={dealPoolStyles.layout}>
+              <div style={{ display: 'grid', gap: 'var(--space-md)', alignContent: 'start' }}>
+                <DealPoolEditor pool={dealDraft.pool} offers={passOffers} rates={payAsYouGoRates} onChange={pool => setDealDraft({ ...dealDraft, pool })} />
+                <Link className="btn btn-ghost btn-sm" href="/admin/passes#hour-pass-pricing" style={{ justifySelf: 'start' }}>Edit everyday prices</Link>
 
-            <div className="form-group" style={{ margin: 0 }}>
-              <span className="form-label">Prices</span>
-              <div style={{ display: 'grid', gap: 8 }}>
-                {popupDraft.prices.map((price, index) => (
-                  <div key={index} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto', gap: 8, alignItems: 'center' }}>
-                    <input className="form-input" aria-label={`Price ${index + 1} label`} placeholder="1 hr" maxLength={20} value={price.label} onChange={(event) => updatePopupPrice(index, { label: event.target.value })} />
-                    <div className="admin-price-input"><span>₹</span><input className="form-input" aria-label={`Price ${index + 1} amount`} type="number" min={0} max={100000} step={1} value={price.amount} onChange={(event) => updatePopupPrice(index, { amount: Number(event.target.value) || 0 })} /></div>
-                    <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove price ${index + 1}`} onClick={() => updatePopup({ prices: popupDraft.prices.filter((_, priceIndex) => priceIndex !== index) })}><Trash2 size={15} /></button>
+                <h3 style={{ margin: '8px 0 0', fontSize: '1rem' }}>GTA announcement</h3>
+                <PopupField id="popup-eyebrow" label="Small tag" value={popupDraft.eyebrow} maxLength={40} onChange={(eyebrow) => updatePopup({ eyebrow })} />
+                <PopupField id="popup-title" label="Title" value={popupDraft.title} maxLength={60} onChange={(title) => updatePopup({ title })} />
+                <PopupField id="popup-subtitle" label="Subtitle" value={popupDraft.subtitle} maxLength={160} onChange={(subtitle) => updatePopup({ subtitle })} />
+                <div className="form-group" style={{ margin: 0 }}>
+                  <span className="form-label">Prices</span>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {popupDraft.prices.map((price, index) => (
+                      <div key={index} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto', gap: 8, alignItems: 'center' }}>
+                        <input className="form-input" aria-label={`Price ${index + 1} label`} placeholder="1 hr" maxLength={20} value={price.label} onChange={(event) => updatePopupPrice(index, { label: event.target.value })} />
+                        <div className="admin-price-input"><span>₹</span><input className="form-input" aria-label={`Price ${index + 1} amount`} type="number" min={0} max={100000} step={1} value={price.amount} onChange={(event) => updatePopupPrice(index, { amount: Number(event.target.value) || 0 })} /></div>
+                        <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove price ${index + 1}`} onClick={() => updatePopup({ prices: popupDraft.prices.filter((_, priceIndex) => priceIndex !== index) })}><Trash2 size={15} /></button>
+                      </div>
+                    ))}
+                    {popupDraft.prices.length < HOME_POPUP_MAX_PRICES && (
+                      <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} onClick={() => updatePopup({ prices: [...popupDraft.prices, { label: '', amount: 0 }] })}><Plus size={15} /> Add price</button>
+                    )}
                   </div>
-                ))}
-                {popupDraft.prices.length < HOME_POPUP_MAX_PRICES && (
-                  <button type="button" className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} onClick={() => updatePopup({ prices: [...popupDraft.prices, { label: '', amount: 0 }] })}><Plus size={15} /> Add price</button>
-                )}
+                </div>
+                <PopupField id="popup-note" label="Note" value={popupDraft.note} maxLength={160} onChange={(note) => updatePopup({ note })} />
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" htmlFor="popup-action">Button</label>
+                  <select id="popup-action" className="form-input" value={popupDraft.actionType} onChange={(event) => changePopupAction(event.target.value)}>
+                    <option value="none">No button (information only)</option>
+                    <option value="whatsapp">WhatsApp chat</option>
+                    <option value="link">Custom link (e.g. emiguildwars.in)</option>
+                  </select>
+                </div>
+                {popupDraft.actionType !== 'none' && <PopupField id="popup-button" label="Button label" value={popupDraft.buttonLabel} maxLength={40} onChange={(buttonLabel) => updatePopup({ buttonLabel })} />}
+                {popupDraft.actionType === 'link' && <PopupField id="popup-link-url" label="Website link" value={popupDraft.linkUrl} maxLength={300} placeholder="https://emiguildwars.in" onChange={(linkUrl) => updatePopup({ linkUrl })} />}
+                {popupDraft.actionType === 'whatsapp' && <>
+                  <PopupField id="popup-whatsapp-number" label="WhatsApp number (country code + number, digits only)" value={popupDraft.whatsappNumber} maxLength={15} inputMode="numeric" onChange={(whatsappNumber) => updatePopup({ whatsappNumber: whatsappNumber.replace(/\D/g, '') })} />
+                  <PopupField id="popup-whatsapp-message" label="WhatsApp message" value={popupDraft.whatsappMessage} maxLength={300} multiline onChange={(whatsappMessage) => updatePopup({ whatsappMessage })} />
+                </>}
               </div>
-            </div>
-
-            <PopupField id="popup-note" label="Note" value={popupDraft.note} maxLength={160} onChange={(note) => updatePopup({ note })} />
-            <div className="form-group" style={{ margin: 0 }}>
-              <label className="form-label" htmlFor="popup-action">Button</label>
-              <select id="popup-action" className="form-input" value={popupDraft.actionType} onChange={(event) => changePopupAction(event.target.value)}>
-                <option value="none">No button (information only)</option>
-                <option value="whatsapp">WhatsApp chat</option>
-                <option value="link">Custom link (e.g. emiguildwars.in)</option>
-              </select>
-            </div>
-            {popupDraft.actionType !== 'none' && <PopupField id="popup-button" label="Button label" value={popupDraft.buttonLabel} maxLength={40} onChange={(buttonLabel) => updatePopup({ buttonLabel })} />}
-            {popupDraft.actionType === 'link' && <PopupField id="popup-link-url" label="Website link" value={popupDraft.linkUrl} maxLength={300} placeholder="https://emiguildwars.in" onChange={(linkUrl) => updatePopup({ linkUrl })} />}
-            {popupDraft.actionType === 'whatsapp' && <>
-              <PopupField id="popup-whatsapp-number" label="WhatsApp number (country code + number, digits only)" value={popupDraft.whatsappNumber} maxLength={15} inputMode="numeric" onChange={(whatsappNumber) => updatePopup({ whatsappNumber: whatsappNumber.replace(/\D/g, '') })} />
-              <PopupField id="popup-whatsapp-message" label="WhatsApp message" value={popupDraft.whatsappMessage} maxLength={300} multiline onChange={(whatsappMessage) => updatePopup({ whatsappMessage })} />
-            </>}
-
-            <div>
-              <span className="form-label">Preview</span>
-              <HomePopupCard config={popupDraft} preview />
+              <div className={dealPoolStyles.preview}>
+                <span className="form-label">Mobile preview</span>
+                <HomePopupCard config={popupDraft} deal={previewDeal} serverNow={Date.now()}
+                  walkInRate={previewDeal && walkInRateFor(previewDeal.offer, payAsYouGoRates)} preview />
+              </div>
             </div>
           </div>
         </Modal>
@@ -709,7 +747,32 @@ export default function AdminSettingsPage() {
   );
 }
 
-// ── PopupField ─────────────────────────────────────────────────────────────────
+// ── PopupSwitch / PopupField ───────────────────────────────────────────────────
+function PopupSwitch({ label, hint, on, onToggle }: { label: string; hint: string; on: boolean; onToggle: () => void }) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+      padding: '12px 16px', borderRadius: 'var(--radius-md)',
+      background: on ? 'rgba(16,185,129,0.06)' : 'rgba(255,255,255,0.04)',
+      border: `1px solid ${on ? 'rgba(16,185,129,0.25)' : 'rgba(255,255,255,0.1)'}`,
+    }}>
+      <div>
+        <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{label}: {on ? 'on' : 'off'}</div>
+        <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 2 }}>{hint}</div>
+      </div>
+      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onToggle} style={{
+        width: 48, height: 26, borderRadius: 13, flexShrink: 0, border: 'none', cursor: 'pointer', position: 'relative',
+        background: on ? '#10b981' : 'rgba(255,255,255,0.15)', transition: 'background 0.2s',
+      }}>
+        <span style={{
+          position: 'absolute', top: 3, left: on ? 25 : 3, width: 20, height: 20, borderRadius: '50%',
+          background: 'white', boxShadow: '0 1px 4px rgba(0,0,0,0.3)', transition: 'left 0.2s', display: 'block',
+        }} />
+      </button>
+    </div>
+  );
+}
+
 function PopupField({ id, label, value, maxLength, multiline = false, inputMode, placeholder, onChange }: {
   id: string;
   label: string;
@@ -792,7 +855,7 @@ function SettingCard({
 
 // ── Modal ──────────────────────────────────────────────────────────────────────
 function Modal({
-  title, icon, children, onClose, onSave, saving,
+  title, icon, children, onClose, onSave, saving, wide = false,
 }: {
   title:    string;
   icon?:    React.ReactNode;
@@ -800,9 +863,10 @@ function Modal({
   onClose:  () => void;
   onSave:   () => void;
   saving:   boolean;
+  wide?: boolean;
 }) {
   return (
-    <AdminModalShell labelledBy="setting-editor-title" onClose={() => { if (!saving) onClose(); }} lightweight>
+    <AdminModalShell labelledBy="setting-editor-title" onClose={() => { if (!saving) onClose(); }} size={wide ? 'wide' : 'default'} lightweight>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-xl)' }}>
           <h2 id="setting-editor-title" style={{ fontSize: '1.1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>

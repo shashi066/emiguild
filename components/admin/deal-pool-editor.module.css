@@ -1,0 +1,28 @@
+.editor, .cards { display: grid; gap: 10px; }
+.editor h3, .editor p, .cards { margin: 0; }
+.editor h3 { font-size: 1rem; }
+.editor p { color: var(--color-text-secondary); font-size: 0.82rem; }
+.cards { padding: 0; list-style: none; }
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.actions { display: flex; }
+.actions button { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+.prices { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.prices label, .add label { margin: 0; }
+.add { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.add label { flex: 1 1 160px; }
+.add button { min-height: 44px; }
+.fill { justify-self: start; }
+.layout { display: grid; gap: 16px; min-width: 0; }
+.preview { width: 100%; max-width: 390px; min-width: 0; justify-self: center; }
+@media (min-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 390px); }
+  .preview { position: sticky; top: 12px; align-self: start; }
+}

@@ -1,737 +1,185 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import {
-  Award, Clock, Calendar, CheckCircle,
-  Star, Zap, ArrowRight, ArrowLeft, Crown, Sword,
-} from 'lucide-react';
-import {
-  GuildMembershipPlan,
-  getGuildMembershipPlan,
-} from '@/lib/guild-membership';
-import { loadCachedGuildMembershipPlans } from '@/lib/public-catalog-cache';
+import { ArrowLeft } from 'lucide-react';
+import { auth } from '@/auth';
+import { DailyPassDealCard } from '@/components/DailyPassDealCard';
+import { CAFE_WHATSAPP_HREF } from '@/lib/cafe-contact';
+import { PassPlanCard } from '@/components/PassPlanCard';
+import theme from '@/components/pass-theme.module.css';
+import { applyRenewalPrices, lowestHourPassId, passRules, walkInRateFor, PASS_FINDER_SETTING_KEY, PASS_TABS, type PassOffer, type PassTab, type PayAsYouGoRates } from '@/lib/pass-offers';
+import { passSalesAvailable } from '@/lib/pass-payments/checkout';
+import { loadPassPricing } from '@/lib/pass-pricing';
+import { loadRenewablePasses, RENEWAL_DISCOUNT_PERCENT, RENEWAL_LOW_HOURS, RENEWAL_WINDOW_DAYS, renewalPrices } from '@/lib/pass-renewal';
+import { prisma } from '@/lib/prisma';
+import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
+import { formatCurrency } from '@/lib/utils';
+import PassCheckout, { BuyPassButton } from './PassCheckout';
+import { PassFinder } from './PassFinder';
+import { PassTabs } from './PassTabs';
+import styles from './passes.module.css';
 
 export const metadata: Metadata = {
-  title: 'Monthly Gaming Passes',
-  description: 'Buy gaming hours in bulk with our Bronze, Silver, Gold, Black and Apex monthly passes. Valid on weekdays for 30 days with no daily hour restrictions.',
+  title: 'Gaming Passes and Guild Memberships',
+  description: 'Weekday PS5 and racing simulator hour passes, Guild memberships, and today\'s pass deal at EmiGuild.',
 };
 
-const PASSES = [
-  {
-    id: 'bronze',
-    icon: '🥉',
-    name: 'Bronze Pass',
-    badge: 'Starter',
-    hours: 10,
-    price: 1300,
-    pricePerHr: 130,
-    color: '#d08a47',
-    borderColor: 'rgba(208,138,71,0.42)',
-    bgColor: 'linear-gradient(135deg, rgba(208,138,71,0.11), rgba(5,12,24,0.5))',
-    featured: false,
-  },
-  {
-    id: 'silver',
-    icon: '🥈',
-    name: 'Silver Pass',
-    badge: 'Most Popular',
-    hours: 20,
-    price: 2300,
-    pricePerHr: 115,
-    color: '#cbd5e1',
-    borderColor: 'rgba(203,213,225,0.4)',
-    bgColor: 'linear-gradient(135deg, rgba(203,213,225,0.1), rgba(15,23,42,0.58))',
-    featured: true,
-  },
-  {
-    id: 'gold',
-    icon: '🥇',
-    name: 'Gold Pass',
-    badge: 'Best Value',
-    hours: 30,
-    price: 3000,
-    pricePerHr: 100,
-    color: '#facc15',
-    borderColor: 'rgba(250,204,21,0.42)',
-    bgColor: 'linear-gradient(135deg, rgba(250,204,21,0.11), rgba(42,28,8,0.35))',
-    featured: false,
-  },
-] as const;
+const TAB_LABELS: Record<PassTab, string> = { ps5: 'PS5', racing: 'Racing', membership: 'Memberships' };
 
-const RACING_PASSES = [
-  {
-    id: 'black',
-    icon: '🖤',
-    name: 'Black Pass',
-    badge: 'Starter',
-    line: 'Built for casual racers who want more track time.',
-    hours: 10,
-    price: 2400,
-    pricePerHr: 240,
-    savings: 600,
-    discount: '20% OFF',
-    color: '#d8dee9',
-    borderColor: 'rgba(124, 134, 154, 0.42)',
-    bgColor: 'linear-gradient(135deg, rgba(15,18,28,0.92), rgba(38,43,58,0.72))',
-    featured: false,
-  },
-  {
-    id: 'apex',
-    icon: '⚡',
-    name: 'Apex Pass',
-    badge: 'Best Value',
-    line: 'For racers who want maximum speed, sessions, and savings.',
-    hours: 15,
-    price: 3150,
-    pricePerHr: 210,
-    savings: 1350,
-    discount: '30% OFF',
-    color: '#a78bfa',
-    borderColor: 'rgba(167,139,250,0.42)',
-    bgColor: 'linear-gradient(135deg, rgba(30,20,52,0.92), rgba(88,28,135,0.28))',
-    featured: true,
-  },
-] as const;
-
-const PERKS = [
-  { icon: <Clock size={15} />, text: 'Use hours across multiple visits' },
-  { icon: <Calendar size={15} />, text: 'Valid 30 days from purchase' },
-  { icon: <Zap size={15} />, text: 'No per-day hour restrictions' },
-  { icon: <CheckCircle size={15} />, text: 'All gaming stations included' },
-  { icon: <Star size={15} />, text: 'Weekdays only (Mon – Fri)' },
-];
-
-const GUILD_COMPARISON = [
-  { feature: 'Solo PS5 bookings', hero: '50% OFF', master: '50% OFF' },
-  { feature: 'Solo member rate', hero: '₹75/hour', master: '₹75/hour' },
-  { feature: 'Squad PS5 bookings', hero: 'Not included', master: '50% OFF' },
-  { feature: 'Valid days', hero: 'Every day', master: 'Every day' },
-  { feature: 'Racing Simulator', hero: 'Not included', master: 'Not included' },
-  { feature: 'Account holder presence', hero: 'Required', master: 'Required' },
-  { feature: 'Best for', hero: 'Regular solo players', master: 'Players who bring friends' },
-];
-
-function GuildMembershipSection({ plans }: { plans: GuildMembershipPlan[] }) {
-  const heroPlan = getGuildMembershipPlan(plans, 'GUILD_HERO');
-  const masterPlan = getGuildMembershipPlan(plans, 'GUILD_MASTER');
-  const comparisonRows = [
-    {
-      feature: 'Membership price',
-      hero: `₹${heroPlan.price.toLocaleString('en-IN')} / ${heroPlan.validityDays} days`,
-      master: `₹${masterPlan.price.toLocaleString('en-IN')} / ${masterPlan.validityDays} days`,
-    },
-    ...GUILD_COMPARISON,
-  ];
-
-  return (
-    <section className="guild-memberships" aria-labelledby="guild-memberships-title">
-      <style>{`
-        .guild-memberships { margin-top: 64px; }
-        .guild-membership-heading { max-width: 660px; margin: 0 auto 28px; text-align: center; }
-        .guild-membership-heading h2 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.4rem); color: var(--color-text-primary); }
-        .guild-membership-heading strong { display: block; color: #f4cf58; font-size: 1rem; margin-bottom: 8px; }
-        .guild-membership-heading p { margin: 0; color: var(--color-text-secondary); line-height: 1.65; }
-        .guild-membership-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-        .guild-membership-card { position: relative; min-width: 0; display: flex; flex-direction: column; padding: 24px; border-radius: var(--radius-md); overflow: hidden; }
-        .guild-membership-card.guild-hero { border: 1px solid rgba(96,165,250,0.45); background: rgba(15,31,52,0.96); }
-        .guild-membership-card.guild-master { border: 1px solid rgba(244,207,88,0.5); background: rgba(43,30,48,0.96); }
-        .guild-membership-topline { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
-        .guild-membership-rank { display: inline-flex; align-items: center; gap: 8px; font-size: 1.15rem; font-weight: 850; }
-        .guild-membership-card.guild-hero .guild-membership-rank { color: #93c5fd; }
-        .guild-membership-card.guild-master .guild-membership-rank { color: #f4cf58; }
-        .guild-membership-badge { padding: 4px 8px; border: 1px solid currentColor; border-radius: 4px; font-size: 0.68rem; font-weight: 800; text-transform: uppercase; color: #f4cf58; }
-        .guild-membership-price { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
-        .guild-membership-price b { font-size: 2.15rem; line-height: 1; color: var(--color-text-primary); }
-        .guild-membership-price span { color: var(--color-text-muted); font-size: 0.82rem; }
-        .guild-membership-tagline { margin: 0 0 16px; color: var(--color-text-secondary); font-weight: 700; }
-        .guild-membership-rate { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; margin-bottom: 18px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; background: rgba(0,0,0,0.14); }
-        .guild-membership-rate span { color: var(--color-text-muted); font-size: 0.76rem; }
-        .guild-membership-rate strong { color: #4ade80; font-size: 1.12rem; white-space: nowrap; }
-        .guild-membership-list { flex: 1; display: grid; gap: 9px; padding: 0; margin: 0 0 20px; list-style: none; }
-        .guild-membership-list li { display: flex; align-items: flex-start; gap: 8px; color: var(--color-text-secondary); font-size: 0.85rem; line-height: 1.45; }
-        .guild-membership-list svg { flex: 0 0 auto; margin-top: 2px; color: #4ade80; }
-        .guild-membership-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-        .guild-membership-actions .btn { min-height: 44px; justify-content: center; text-align: center; }
-        .guild-membership-unavailable { min-height: 44px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: rgba(255,255,255,0.04); color: var(--color-text-muted); font: inherit; font-size: 0.8rem; font-weight: 700; }
-        .guild-compare { margin-top: 48px; scroll-margin-top: 88px; }
-        .guild-compare-heading { text-align: center; margin-bottom: 20px; }
-        .guild-compare-heading h3 { margin: 0 0 6px; font-size: 1.45rem; color: var(--color-text-primary); }
-        .guild-compare-heading p { margin: 0; color: var(--color-text-muted); }
-        .guild-compare-scroll { max-width: 100%; border-radius: var(--radius-md); }
-        .guild-compare-scroll:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: 3px; }
-        .guild-compare-table { border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
-        .guild-compare-row { display: grid; grid-template-columns: minmax(180px, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); }
-        .guild-compare-row + .guild-compare-row { border-top: 1px solid var(--color-border); }
-        .guild-compare-row > div { min-width: 0; padding: 12px 14px; color: var(--color-text-secondary); font-size: 0.82rem; line-height: 1.45; }
-        .guild-compare-row > div + div { border-left: 1px solid var(--color-border); }
-        .guild-compare-row.header { background: rgba(255,255,255,0.035); }
-        .guild-compare-row.header > div { color: var(--color-text-primary); font-weight: 800; }
-        .guild-compare-feature { font-weight: 700; color: var(--color-text-primary) !important; }
-        .guild-compare-hero { background: rgba(96,165,250,0.045); color: #bfdbfe !important; }
-        .guild-compare-master { background: rgba(244,207,88,0.045); color: #fde68a !important; }
-        .guild-compare-row > .guild-compare-hero { border-left-color: rgba(96,165,250,0.18); }
-        .guild-compare-row > .guild-compare-master { border-left-color: rgba(244,207,88,0.18); }
-        .guild-compare-value[data-tone="benefit"] { color: #4ade80; font-weight: 750; }
-        .guild-compare-value[data-tone="muted"] { color: var(--color-text-muted); }
-        @media (max-width: 768px) {
-          .guild-memberships { margin-top: 48px; }
-          .guild-membership-grid { grid-template-columns: 1fr; }
-          .guild-membership-card { padding: 20px 16px; }
-          .guild-compare-scroll {
-            overflow-x: auto;
-            overscroll-behavior-inline: contain;
-            padding-bottom: 7px;
-            scrollbar-width: thin;
-            scrollbar-color: rgba(147,197,253,0.55) transparent;
-            -webkit-overflow-scrolling: touch;
-          }
-          .guild-compare-scroll::-webkit-scrollbar { height: 6px; }
-          .guild-compare-scroll::-webkit-scrollbar-track { background: transparent; }
-          .guild-compare-scroll::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(147,197,253,0.55); }
-          .guild-compare-table { width: 535px; min-width: 535px; overflow: visible; }
-          .guild-compare-row { grid-template-columns: 145px 175px 215px; }
-          .guild-compare-row > div { padding: 11px 10px; overflow-wrap: anywhere; }
-          .guild-compare-row.header { background: var(--color-bg-card); }
-          .guild-compare-row > .guild-compare-feature,
-          .guild-compare-row.header > div:first-child {
-            position: sticky;
-            left: 0;
-            z-index: 2;
-            background: var(--color-bg-surface);
-            box-shadow: 1px 0 0 var(--color-border);
-          }
-          .guild-compare-row.header > div:first-child {
-            z-index: 3;
-            background: var(--color-bg-card);
-          }
-        }
-        @media (max-width: 392px) {
-          .guild-compare-table {
-            width: calc(145px + min(175px, calc(100vw - 177px)) + min(215px, calc(100vw - 177px)));
-            min-width: 0;
-          }
-          .guild-compare-row {
-            grid-template-columns:
-              145px
-              min(175px, calc(100vw - 177px))
-              min(215px, calc(100vw - 177px));
-          }
-        }
-        @media (max-width: 380px) {
-          .guild-membership-actions { grid-template-columns: 1fr; }
-          .guild-membership-rate { align-items: flex-start; flex-direction: column; }
-        }
-      `}</style>
-
-      <div className="guild-membership-heading">
-        <h2 id="guild-memberships-title">Guild Memberships</h2>
-        <strong>Play more. Pay half. Rule the Guild.</strong>
-        <p>Join for 30 days and unlock 50% OFF eligible PS5 bookings every day.</p>
-      </div>
-
-      <div className="guild-membership-grid">
-        {plans.map((plan) => {
-          const master = plan.type === 'GUILD_MASTER';
-          return (
-            <article key={plan.type} className={`guild-membership-card ${master ? 'guild-master' : 'guild-hero'}`}>
-              <div className="guild-membership-topline">
-                <div className="guild-membership-rank">
-                  {master ? <Crown size={21} aria-hidden="true" /> : <Sword size={21} aria-hidden="true" />}
-                  {plan.name}
-                </div>
-                <span className="guild-membership-badge">
-                  {master ? 'Most Popular' : '50% OFF'}
-                </span>
-              </div>
-              <div className="guild-membership-price">
-                <b>₹{plan.price.toLocaleString('en-IN')}</b>
-                <span>/ {plan.validityDays} days</span>
-              </div>
-              <p className="guild-membership-tagline">{plan.tagline}</p>
-              <div className="guild-membership-rate">
-                <span>{plan.audience}</span>
-                <strong>₹75/hour solo</strong>
-              </div>
-              <ul className="guild-membership-list">
-                <li><CheckCircle size={15} />{plan.description}</li>
-                <li><Calendar size={15} />Valid every day</li>
-                <li><CheckCircle size={15} />Racing simulators excluded</li>
-                <li><CheckCircle size={15} />Verified and manually applied by GameZone</li>
-              </ul>
-              <div className="guild-membership-actions">
-                <a href="#compare-guild-ranks" className="btn btn-ghost">View Benefits</a>
-                {plan.isActive ? (
-                  <a
-                    href="tel:+919989562474"
-                    className="btn btn-primary"
-                    aria-label={`Call GameZone to join ${plan.name}`}
-                  >
-                    {master ? 'Join Guild Master' : 'Join Guild Hero'}
-                  </a>
-                ) : (
-                  <button className="guild-membership-unavailable" disabled>Currently Unavailable</button>
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </div>
-
-      <div className="guild-compare" id="compare-guild-ranks">
-        <div className="guild-compare-heading">
-          <h3 id="guild-compare-title">Compare Guild Ranks</h3>
-          <p>Choose the membership that matches how you play.</p>
-        </div>
-        <div
-          className="guild-compare-scroll"
-          role="region"
-          aria-labelledby="guild-compare-title"
-          tabIndex={0}
-        >
-          <div className="guild-compare-table" role="table" aria-label="Guild Membership comparison">
-            <div className="guild-compare-row header" role="row">
-              <div role="columnheader">Feature</div>
-              <div role="columnheader" className="guild-compare-hero">Guild Hero</div>
-              <div role="columnheader" className="guild-compare-master">Guild Master · Most Popular</div>
-            </div>
-            {comparisonRows.map((row) => (
-              <div className="guild-compare-row" role="row" key={row.feature}>
-                <div className="guild-compare-feature" role="rowheader">{row.feature}</div>
-                <div role="cell" className="guild-compare-hero">
-                  <span
-                    className="guild-compare-value"
-                    data-tone={row.hero === 'Not included'
-                      ? 'muted'
-                      : ['50% OFF', 'Every day'].includes(row.hero) ? 'benefit' : undefined}
-                  >
-                    {row.hero}
-                  </span>
-                </div>
-                <div role="cell" className="guild-compare-master">
-                  <span
-                    className="guild-compare-value"
-                    data-tone={row.master === 'Not included'
-                      ? 'muted'
-                      : ['50% OFF', 'Every day'].includes(row.master) ? 'benefit' : undefined}
-                  >
-                    {row.master}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-    </section>
-  );
+function faq(controllerPrice: number) {
+  return [
+  ['Can I use a pass on weekends?', 'No. Hour passes work Monday to Friday, including public holidays. Guild memberships work every day.'],
+  ['Can a PS5 pass be used on racing?', 'No. Bronze, Silver and Gold are for PS5 stations. Black and Apex are for racing simulators.'],
+  ['Do unused hours roll over?', 'No. A pass ends 30 days after payment, and unused hours are not refunded.'],
+  ['Can I combine a membership with a pass?', 'No. Use one benefit per booking.'],
+  ['Does Guild Hero cover my friends?', 'No, Guild Hero is for solo bookings. Guild Master also covers squad bookings. Neither covers racing simulators.'],
+  ['Can friends play on my pass hours?', `A PS5 pass covers the station's time. Friends can join on extra controllers, charged separately${controllerPrice > 0 ? ` at ${formatCurrency(controllerPrice)} per controller per hour` : ''}.`],
+  ['How does the daily deal work?', 'Each day one pass gets 35–50% off what its hours would cost at the walk-in rate. The deal ends at midnight IST, and checkout charges the price you see.'],
+  ['Is there a discount for renewing?', `Yes. Buy the same or a bigger pass within ${RENEWAL_WINDOW_DAYS} days of your pass ending, or when it has ${RENEWAL_LOW_HOURS} hours or fewer left, and get ${RENEWAL_DISCOUNT_PERCENT}% off the everyday price. Sign in to see it. It does not combine with the daily deal; you get whichever is cheaper.`],
+  ['I bought a pass yesterday and it is on deal today. Can I get the difference?', 'No. Prices change daily, and earlier purchases are not adjusted.'],
+  ['I paid but cannot see my pass.', 'Check My Passes, or tap Check status under Pass purchases. Do not pay again. Message the café with your purchase reference if it still does not appear.'],
+  ] as const;
 }
 
-export default async function PassesPage() {
-  const guildPlans = await loadCachedGuildMembershipPlans();
+function checkoutOffer(offer: PassOffer) {
+  return { passType: offer.passType, name: offer.name, amountPaise: offer.price * 100,
+    validityDays: offer.validityDays, anchor: offer.id, rules: passRules(offer) };
+}
 
-  return (
-    <div style={{ minHeight: '100vh', paddingTop: 80 }}>
-      <div className="container" style={{ marginBottom: 'var(--space-lg)' }}>
-        <Link href="/" className="btn btn-ghost btn-sm">
-          <ArrowLeft size={16} />
-          Back to Home
-        </Link>
-      </div>
-
-      {/* ── Hero ── */}
-      <section
-        style={{
-          position: 'relative',
-          padding: '72px 0 56px',
-          overflow: 'hidden',
-          textAlign: 'center',
-          background: 'var(--color-bg-surface)',
-        }}
-      >
-        <div className="container" style={{ position: 'relative' }}>
-          <div style={{
-            display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '5px 14px', borderRadius: '999px',
-            background: 'rgba(255,215,0,0.1)', border: '1px solid rgba(255,215,0,0.3)',
-            fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase',
-            letterSpacing: '0.1em', color: '#FFD700', marginBottom: 20,
-          }}>
-            <Award size={13} /> Membership Plans
-          </div>
-
-          <h1 style={{
-            fontSize: 'clamp(2rem, 5vw, 3rem)',
-            fontWeight: 900, lineHeight: 1.15,
-            color: 'var(--color-text-primary)',
-            marginBottom: 16,
-          }}>
-            Monthly Gaming{' '}
-            <span style={{
-              background: 'linear-gradient(135deg, #FFD700, #cd7f32)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-            }}>
-              Passes
-            </span>
-          </h1>
-
-          <p style={{
-            fontSize: '1.05rem', color: 'var(--color-text-secondary)',
-            maxWidth: 520, margin: '0 auto 36px',
-            lineHeight: 1.7,
-          }}>
-            Buy gaming hours in bulk and save more. Use them any time across the month
-            with no daily restrictions — valid on weekdays only.
-          </p>
-
-          {/* Quick perks row */}
-          <div style={{
-            display: 'flex', flexWrap: 'wrap', gap: 10,
-            justifyContent: 'center',
-          }}>
-            {PERKS.map((p) => (
-              <span
-                key={p.text}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6,
-                  padding: '6px 14px', borderRadius: '999px',
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  fontSize: '0.8rem', fontWeight: 500,
-                  color: 'var(--color-text-secondary)',
-                }}
-              >
-                <span style={{ color: '#FFD700' }}>{p.icon}</span>
-                {p.text}
-              </span>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Pass Cards ── */}
-      <section className="section">
-        <div className="container">
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: 24,
-            alignItems: 'stretch',
-          }}>
-            {PASSES.map((pass) => (
-              <div
-                key={pass.id}
-                style={{
-                  position: 'relative',
-                  background: 'var(--color-bg-card)',
-                  border: `1px solid ${pass.featured ? pass.borderColor : 'var(--color-border)'}`,
-                  borderRadius: 'var(--radius-xl)',
-                  padding: '36px 28px 32px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  overflow: 'hidden',
-                }}
-              >
-                {/* Background tint */}
-                <div style={{
-                  position: 'absolute', inset: 0,
-                  background: pass.bgColor,
-                  borderRadius: 'inherit',
-                  pointerEvents: 'none',
-                }} />
-
-                {/* Badge */}
-                <div style={{
-                  position: 'absolute', top: 20, right: 20,
-                  padding: '4px 12px', borderRadius: '999px',
-                  background: pass.bgColor,
-                  border: `1px solid ${pass.borderColor}`,
-                  fontSize: '0.7rem', fontWeight: 800,
-                  textTransform: 'uppercase', letterSpacing: '0.08em',
-                  color: pass.color,
-                }}>
-                  {pass.badge}
-                </div>
-
-                <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column' }}>
-                  {/* Icon */}
-                  <div style={{ fontSize: '3rem', marginBottom: 12 }}>{pass.icon}</div>
-
-                  {/* Name */}
-                  <div style={{
-                    fontSize: '1.25rem', fontWeight: 800,
-                    color: 'var(--color-text-primary)', marginBottom: 4,
-                  }}>
-                    {pass.name}
-                  </div>
-
-                  {/* Price */}
-                  <div style={{ marginBottom: 24 }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
-                      <span style={{ fontSize: '2.6rem', fontWeight: 900, color: pass.color, lineHeight: 1 }}>
-                        ₹{pass.price.toLocaleString('en-IN')}
-                      </span>
-                      <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>/ 30 days</span>
-                    </div>
-                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
-                      ₹{pass.pricePerHr}/hr · {pass.hours} hours total
-                    </div>
-                  </div>
-
-                  {/* Info chips */}
-                  <div style={{ display: 'flex', gap: 8, marginBottom: 24, flexWrap: 'wrap' }}>
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 5,
-                      padding: '5px 12px', borderRadius: '999px',
-                      background: 'rgba(255,255,255,0.05)',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      fontSize: '0.78rem', fontWeight: 600,
-                      color: 'var(--color-text-secondary)',
-                    }}>
-                      <Clock size={12} style={{ color: pass.color }} />
-                      {pass.hours} Hours
-                    </span>
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 5,
-                      padding: '5px 12px', borderRadius: '999px',
-                      background: 'rgba(255,255,255,0.05)',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      fontSize: '0.78rem', fontWeight: 600,
-                      color: 'var(--color-text-secondary)',
-                    }}>
-                      <Calendar size={12} style={{ color: pass.color }} />
-                      30 Days
-                    </span>
-                  </div>
-
-                  {/* Perks list */}
-                  <ul style={{
-                    listStyle: 'none', padding: 0, margin: '0 0 28px',
-                    display: 'flex', flexDirection: 'column', gap: 10,
-                    flex: 1,
-                  }}>
-                    {[
-                      `${pass.hours} hours of gaming`,
-                      'Valid on weekdays (Mon – Fri)',
-                      'Valid for 30 days from purchase',
-                      'No per-day hour limit',
-                      'All gaming stations included',
-                    ].map((perk) => (
-                      <li
-                        key={perk}
-                        style={{
-                          display: 'flex', alignItems: 'center', gap: 10,
-                          fontSize: '0.875rem', color: 'var(--color-text-secondary)',
-                        }}
-                      >
-                        <CheckCircle size={15} style={{ color: pass.color, flexShrink: 0 }} />
-                        {perk}
-                      </li>
-                    ))}
-                  </ul>
-
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <GuildMembershipSection plans={guildPlans} />
-
-          <div style={{ marginTop: 56 }}>
-            <div style={{ textAlign: 'center', marginBottom: 28 }}>
-              <div style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6,
-                padding: '5px 14px', borderRadius: '999px',
-                background: 'rgba(167,139,250,0.1)', border: '1px solid rgba(167,139,250,0.25)',
-                fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase',
-                letterSpacing: '0.1em', color: '#a78bfa', marginBottom: 14,
-              }}>
-                <Award size={13} /> Simulator Plans
-              </div>
-              <h2 style={{ fontSize: 'clamp(1.7rem, 4vw, 2.5rem)', fontWeight: 900, color: 'var(--color-text-primary)', marginBottom: 10 }}>
-                🏎️ Racing Simulator Passes
-              </h2>
-              <p style={{ fontSize: '1rem', color: 'var(--color-text-secondary)', maxWidth: 560, margin: '0 auto', lineHeight: 1.7 }}>
-                Own the track. Save big. Race more.
-              </p>
-            </div>
-
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-              gap: 24,
-              alignItems: 'stretch',
-            }}>
-              {RACING_PASSES.map((pass) => (
-                <div
-                  key={pass.id}
-                  style={{
-                    position: 'relative',
-                    background: 'var(--color-bg-card)',
-                    border: `1px solid ${pass.featured ? pass.borderColor : 'var(--color-border)'}`,
-                    borderRadius: 'var(--radius-xl)',
-                    padding: '36px 28px 32px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <div style={{
-                    position: 'absolute', inset: 0,
-                    background: pass.bgColor,
-                    borderRadius: 'inherit',
-                    pointerEvents: 'none',
-                  }} />
-
-                  <div style={{
-                    position: 'absolute', top: 20, right: 20,
-                    padding: '4px 12px', borderRadius: '999px',
-                    background: pass.bgColor,
-                    border: `1px solid ${pass.borderColor}`,
-                    fontSize: '0.7rem', fontWeight: 800,
-                    textTransform: 'uppercase', letterSpacing: '0.08em',
-                    color: pass.color,
-                  }}>
-                    {pass.badge}
-                  </div>
-
-                  <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ fontSize: '3rem', marginBottom: 12 }}>{pass.icon}</div>
-
-                    <div style={{
-                      fontSize: '1.25rem', fontWeight: 800,
-                      color: 'var(--color-text-primary)', marginBottom: 6,
-                    }}>
-                      {pass.name}
-                    </div>
-
-                    <p style={{ fontSize: '0.88rem', color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 18 }}>
-                      {pass.line}
-                    </p>
-
-                    <div style={{ marginBottom: 18 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '2.6rem', fontWeight: 900, color: pass.color, lineHeight: 1 }}>
-                          ₹{pass.price.toLocaleString('en-IN')}
-                        </span>
-                        <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>/ 30 days</span>
-                      </div>
-                      <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: 4 }}>
-                        {pass.hours} Hours • {pass.discount}
-                      </div>
-                      <div style={{ fontSize: '0.82rem', color: pass.color, marginTop: 4, fontWeight: 700 }}>
-                        Save ₹{pass.savings.toLocaleString('en-IN')}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 24, flexWrap: 'wrap' }}>
-                      <span style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 5,
-                        padding: '5px 12px', borderRadius: '999px',
-                        background: 'rgba(255,255,255,0.05)',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        fontSize: '0.78rem', fontWeight: 600,
-                        color: 'var(--color-text-secondary)',
-                      }}>
-                        <Clock size={12} style={{ color: pass.color }} />
-                        {pass.hours} Hours
-                      </span>
-                      <span style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 5,
-                        padding: '5px 12px', borderRadius: '999px',
-                        background: 'rgba(255,255,255,0.05)',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        fontSize: '0.78rem', fontWeight: 600,
-                        color: 'var(--color-text-secondary)',
-                      }}>
-                        <Calendar size={12} style={{ color: pass.color }} />
-                        30 Days
-                      </span>
-                    </div>
-
-                    <ul style={{
-                      listStyle: 'none', padding: 0, margin: '0 0 28px',
-                      display: 'flex', flexDirection: 'column', gap: 10, flex: 1,
-                    }}>
-                      {[
-                        `${pass.hours} hours of simulator racing`,
-                        'Valid on weekdays (Mon – Fri)',
-                        'Valid for 30 days from purchase',
-                        'Built for non-controller simulator sessions',
-                        `Normal price ₹${(pass.price + pass.savings).toLocaleString('en-IN')} · Save ₹${pass.savings.toLocaleString('en-IN')}`,
-                      ].map((perk) => (
-                        <li
-                          key={perk}
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: 10,
-                            fontSize: '0.875rem', color: 'var(--color-text-secondary)',
-                          }}
-                        >
-                          <CheckCircle size={15} style={{ color: pass.color, flexShrink: 0 }} />
-                          {perk}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Single purchase note */}
-          <div style={{
-            marginTop: 32, textAlign: 'center',
-            padding: '20px 24px',
-            background: 'rgba(255,215,0,0.05)',
-            border: '1px solid rgba(255,215,0,0.2)',
-            borderRadius: 'var(--radius-lg)',
-          }}>
-            <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>
-              🏪 Visit our guild to purchase
-            </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)', margin: 0 }}>
-              Drop by during opening hours and our staff will get you set up with the right pass or membership.
-            </p>
-          </div>
-
-          {/* Terms note */}
-          <div style={{
-            marginTop: 36,
-            padding: '18px 24px',
-            background: 'rgba(255,215,0,0.04)',
-            border: '1px solid rgba(255,215,0,0.15)',
-            borderRadius: 'var(--radius-lg)',
-            display: 'flex', gap: 12, alignItems: 'flex-start',
-          }}>
-            <Calendar size={18} style={{ color: '#FFD700', flexShrink: 0, marginTop: 1 }} />
-            <div style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)', lineHeight: 1.7 }}>
-              <strong style={{ color: 'var(--color-text-secondary)' }}>Terms & Conditions — </strong>
-              Gaming hour passes are valid for <strong>weekdays only (Monday to Friday)</strong>. Guild Membership
-              discounts are valid <strong>every day</strong> for eligible PS5 bookings. All benefits expire after
-              <strong> 30 days</strong>. Unused hours are non-refundable.
-              Hours can be split across any number of visits with <strong>no daily usage cap</strong>.
-              Call us at{' '}
-              <a href="tel:+919989562474" style={{ color: '#FFD700', textDecoration: 'none', fontWeight: 600 }}>
-                +91 9989562474
-              </a>{' '}
-              to purchase or for any queries.
-            </div>
-          </div>
-
-          {/* Back to booking */}
-          <div style={{ textAlign: 'center', marginTop: 36 }}>
-            <Link
-              href="/book"
-              className="btn btn-primary btn-lg"
-              style={{ display: 'inline-flex' }}
-            >
-              <Calendar size={18} />
-              Book a Single Session
-              <ArrowRight size={18} />
-            </Link>
-          </div>
-        </div>
-      </section>
+function PayAsYouGoCard({ rate, kind }: { rate: number; kind: 'ps5' | 'racing' }) {
+  return <article className={styles.payg}>
+    <div>
+      <h3>Pay as you go</h3>
+      <p>{kind === 'ps5' ? 'PS5' : 'Racing simulator'} · any day · no commitment</p>
     </div>
-  );
+    <p className={styles.paygRate}>{formatCurrency(rate)}<span>/hr</span></p>
+    <Link href="/book" className={styles.paygLink}>Book a session</Link>
+  </article>;
+}
+
+function Comparison({ offers, tab }: { offers: PassOffer[]; tab: PassTab }) {
+  const membership = tab === 'membership';
+  const rows: [string, (offer: PassOffer) => string][] = membership ? [
+    ['Price today', offer => `${formatCurrency(offer.price)} / ${offer.validityDays} days`],
+    ['Solo PS5 bookings', offer => `${offer.discountPercent}% off`],
+    ['Squad PS5 bookings', offer => offer.id === 'guild-master' ? `${offer.discountPercent}% off` : 'Not included'],
+    ['When', () => 'Every day'],
+    ['Racing simulators', () => 'Not included'],
+    ['With an hour pass', () => 'Cannot be combined'],
+  ] : [
+    ['Price today', offer => formatCurrency(offer.price)],
+    ['Hours', offer => `${offer.hours} hours`],
+    ['Per hour if fully used', offer => `${formatCurrency(offer.perHour ?? 0)}/hr`],
+    ['When', () => 'Mon–Fri, 30 days'],
+    ['Saving if fully used', offer => offer.savings === null ? '—' : `${formatCurrency(offer.savings)} vs pay-as-you-go`],
+  ];
+  return <div className={styles.compare}>
+    <h3>Compare {membership ? 'memberships' : `${TAB_LABELS[tab]} passes`}</h3>
+    <div className={styles.compareScroll} role="region" aria-label={`Compare ${TAB_LABELS[tab]} plans`} tabIndex={0}>
+      <table>
+        <thead><tr><th scope="col">Plan</th>{offers.map(offer => <th key={offer.id} scope="col"><a href={`#${offer.id}`}>{offer.name.replace(/ Pass$/, '')}</a></th>)}</tr></thead>
+        <tbody>{rows.map(([label, value]) => <tr key={label}><th scope="row">{label}</th>
+          {offers.map(offer => <td key={offer.id}>{value(offer)}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  </div>;
+}
+
+/** What a month of solo PS5 costs each way, so a regular can choose between a pass and Guild Hero on one screen. */
+function MonthlyCost({ offers, rate }: { offers: PassOffer[]; rate: number }) {
+  const hero = offers.find(offer => offer.id === 'guild-hero' && offer.isActive && offer.perHour !== null);
+  const passes = offers.filter(offer => offer.kind === 'ps5' && offer.hours !== null);
+  if (!hero || !passes.length) return null;
+  const bestPass = (hours: number) => passes
+    .map(offer => ({ offer, cost: offer.price + Math.max(0, hours - offer.hours!) * rate }))
+    .sort((a, b) => a.cost - b.cost)[0];
+  return <div className={styles.compare}>
+    <h3>Which is cheaper for solo PS5?</h3>
+    <div className={styles.compareScroll} role="region" aria-label="Monthly cost for solo PS5" tabIndex={0}>
+      <table>
+        <thead><tr><th scope="col">Hours in 30 days</th><th scope="col">Pay-as-you-go</th><th scope="col">{hero.name}</th><th scope="col">Best PS5 pass</th></tr></thead>
+        <tbody>{[10, 20, 30].map(hours => {
+          const pass = bestPass(hours);
+          return <tr key={hours}>
+            <th scope="row">{hours} hours</th>
+            <td>{formatCurrency(hours * rate)}</td>
+            <td>{formatCurrency(hero.price + hours * hero.perHour!)}</td>
+            <td>{formatCurrency(pass.cost)} <span className={styles.muted}>({pass.offer.name})</span></td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+    <p className={styles.muted}>{hero.name} counts every day; hour passes count Monday to Friday only. Extra controllers are charged separately.</p>
+  </div>;
+}
+
+function Panel({ tab, offers, rates }: { tab: PassTab; offers: PassOffer[]; rates: PayAsYouGoRates }) {
+  const plans = offers.filter(offer => offer.kind === tab);
+  const rate = tab === 'membership' ? null : rates[tab];
+  const lowest = lowestHourPassId(plans);
+  return <>
+    {rate !== null && tab !== 'membership' && <PayAsYouGoCard rate={rate} kind={tab} />}
+    <div className={styles.grid}>
+      {plans.map(offer => <div key={offer.id} id={offer.id} className={styles.anchor}>
+        <PassPlanCard offer={offer} tag={offer.id === lowest ? 'Lowest everyday ₹/hr' : undefined}
+          action={offer.isActive ? <BuyPassButton offer={checkoutOffer(offer)} />
+            : <button type="button" className="btn btn-ghost" disabled>Currently unavailable</button>} />
+      </div>)}
+    </div>
+    <Comparison offers={plans} tab={tab} />
+    {tab === 'membership' && rates.ps5 !== null && <MonthlyCost offers={offers} rate={rates.ps5} />}
+  </>;
+}
+
+export default async function PassesPage({ searchParams }: {
+  searchParams: Promise<{ purchase?: string | string[]; select?: string | string[]; pay?: string | string[] }>;
+}) {
+  const now = new Date();
+  const [plans, rates, session, salesAvailable, query] = await Promise.all([
+    loadCachedGuildMembershipPlans(), loadCachedPayAsYouGoRates(), auth(), passSalesAvailable(), searchParams,
+  ]);
+  const pricing = await loadPassPricing({ db: prisma, plans, rates, now });
+  const { settings, deal } = pricing;
+  // A signed-in customer whose pass is ending sees their renewal price; checkout charges the same.
+  const userId = session?.user?.id;
+  const offers = userId
+    ? applyRenewalPrices(pricing.offers, renewalPrices(pricing.offers, await loadRenewablePasses(prisma, userId, now), now), rates)
+    : pricing.offers;
+  const dealOffer = offers.find(offer => offer.id === deal?.id);
+  const selection = typeof query.select === 'string' ? query.select : undefined;
+  const selectedOffer = offers.find(offer => offer.passType === selection || offer.id === selection);
+  const purchaseId = typeof query.purchase === 'string' && /^[0-9a-f-]{36}$/i.test(query.purchase) ? query.purchase : undefined;
+  const controllerPrice = Math.max(0, Number(settings.controller_price) || 0);
+  const tabs = PASS_TABS.map(tab => ({
+    id: tab,
+    label: TAB_LABELS[tab],
+    offerIds: offers.filter(offer => offer.kind === tab).map(offer => offer.id),
+    content: <Panel tab={tab} offers={offers} rates={rates} />,
+  }));
+
+  return <div className={`${theme.theme} ${styles.page}`}>
+    <header className={`container ${styles.pageHeader}`}>
+      <Link href="/" className={styles.backHome} prefetch={false}><ArrowLeft size={18} aria-hidden="true" /> Back to home</Link>
+      <p className={styles.eyebrow}>Monthly passes &amp; memberships</p>
+      <h1>Pick how you play.</h1>
+      <p className={styles.lede}>Prepaid weekday hours, or memberships with 50% off PS5 bookings. One payment, no auto-renewal.</p>
+    </header>
+    <PassCheckout offers={offers.filter(offer => offer.isActive).map(checkoutOffer)} initialSalesAvailable={salesAvailable} signedIn={Boolean(session?.user?.id)}
+      selectedType={selectedOffer?.passType} autoPay={query.pay === '1'} returnPurchaseId={purchaseId}>
+      <div className={`container ${styles.content}`}>
+        {/* Hidden when this customer's renewal price on the same pass is cheaper; their card shows that price. */}
+        {deal && dealOffer && !dealOffer.renewal && <DailyPassDealCard deal={deal} walkInRate={walkInRateFor(deal.offer, rates)} titleId="today-pass-title"
+          serverNow={now.getTime()} action={<BuyPassButton offer={checkoutOffer(dealOffer)} />} />}
+        {settings[PASS_FINDER_SETTING_KEY] === 'true' && <PassFinder offers={offers} rates={rates} controllerPrice={controllerPrice} />}
+        <PassTabs tabs={tabs} initialTab={selectedOffer?.kind ?? deal?.offer.kind ?? 'ps5'} />
+        <section className={styles.faq} aria-labelledby="pass-faq-title">
+          <h2 id="pass-faq-title">Questions</h2>
+          <dl>{faq(controllerPrice).map(([question, answer]) => <div key={question}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
+          <p className={styles.footnote}>
+            Pay-as-you-go is the lowest current hourly rate for that station type. Extra controllers are charged separately.{' '}
+            <Link href="/passes/terms">Purchase and refund terms</Link> · <a href={CAFE_WHATSAPP_HREF}>Message the café</a>
+          </p>
+        </section>
+      </div>
+    </PassCheckout>
+  </div>;
 }

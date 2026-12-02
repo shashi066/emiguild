@@ -6,6 +6,9 @@ import {
   Crown, Sword, Save, Clock3, Edit2,
 } from 'lucide-react';
 import { decryptPhone } from '@/lib/crypto';
+import { configuredHourPass, HOUR_PASS_CATALOG } from '@/lib/pass-catalog';
+import { isHourPassType } from '@/lib/hour-pass';
+import { HourPassPrices } from '@/components/admin/HourPassPrices';
 import {
   GuildMembershipPlan,
   guildMembershipName,
@@ -30,13 +33,15 @@ const HOURS_PASS_OPTIONS: {
   validityDays: number;
   label: string;
   isActive: boolean;
-}[] = [
-  { type: 'BRONZE', icon: '🥉', label: 'Bronze Pass', hours: 10, price: 1300, validityDays: 30, isActive: true },
-  { type: 'SILVER', icon: '🥈', label: 'Silver Pass', hours: 20, price: 2300, validityDays: 30, isActive: true },
-  { type: 'GOLD',   icon: '🥇', label: 'Gold Pass',   hours: 30, price: 3000, validityDays: 30, isActive: true },
-  { type: 'BLACK',  icon: '🖤', label: 'Black Pass',  hours: 10, price: 2400, validityDays: 30, isActive: true },
-  { type: 'APEX',   icon: '⚡', label: 'Apex Pass',   hours: 15, price: 3150, validityDays: 30, isActive: true },
-];
+}[] = Object.values(HOUR_PASS_CATALOG).map(({ passType, name, totalHours, price, validityDays }) => ({
+  type: passType,
+  icon: { BRONZE: '🥉', SILVER: '🥈', GOLD: '🥇', BLACK: '🖤', APEX: '⚡' }[passType],
+  label: name,
+  hours: totalHours,
+  price,
+  validityDays,
+  isActive: true,
+}));
 
 const PASS_COLOR: Record<PassType, string> = {
   BRONZE: '#cd7f32', SILVER: '#c0c0c0', GOLD: '#FFD700',
@@ -73,6 +78,8 @@ export default function AdminPassesPage() {
     () => normalizeGuildMembershipPlans(null)
   );
   const [savingPlan, setSavingPlan] = useState<string | null>(null);
+  const [hourPrices, setHourPrices] = useState<Record<string, string> | null>(null);
+  const [hourPriceError, setHourPriceError] = useState(false);
   const [success, setSuccess]             = useState('');
   const [error, setError]                 = useState('');
   const [editingPlan, setEditingPlan]     = useState<GuildMembershipPlan | null>(null);
@@ -123,11 +130,19 @@ export default function AdminPassesPage() {
         if (data.plans?.length) setGuildPlans(data.plans);
       })
       .catch(() => {});
+    fetch('/api/admin/settings', { cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Could not load prices.');
+        const { settings } = await response.json();
+        setHourPrices(Object.fromEntries(settings.map(({ key, value }: { key: string; value: string }) => [key, value])));
+      })
+      .catch(() => setHourPriceError(true));
     loadAllActivePasses();
   }, []);
 
   const passOptions = [
-    ...HOURS_PASS_OPTIONS,
+    ...HOURS_PASS_OPTIONS.map(option => isHourPassType(option.type)
+      ? { ...option, price: configuredHourPass(option.type, hourPrices ?? {}).price } : option),
     ...guildPlans.map((plan) => ({
       type: plan.type as PassType,
       icon: plan.type === 'GUILD_MASTER' ? '👑' : '⚔️',
@@ -588,6 +603,11 @@ export default function AdminPassesPage() {
               </div>
             )}
           </div>
+
+          <section id="hour-pass-pricing" style={{ scrollMarginTop: 90 }}>
+            {hourPrices && <HourPassPrices settings={hourPrices} onSave={updates => setHourPrices(previous => ({ ...previous, ...updates }))} />}
+            {hourPriceError && <p role="alert">Hour pass prices could not load. Refresh to try again.</p>}
+          </section>
 
           {/* Guild Membership Plans Card (moved to bottom) */}
           <div className="card" style={{ marginBottom: 24 }}>

@@ -1,4 +1,4 @@
-// Real popup and shared modal shell; all configuration changes stay inside the fixture.
+// Real popup, modal shell and admin editor. The provider and database are not called.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -6,99 +6,243 @@ const path = require('node:path');
 const { build } = require('esbuild');
 const { chromium } = require('playwright');
 
-(async () => {
+const beforeMidnightIst = new Date('2026-12-02T18:29:59.000Z');
+const afterMidnightIst = new Date('2026-12-02T18:30:00.000Z');
+
+async function run() {
   const built = await build({
-    stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
-      import HomePopup from './components/HomePopup'; import {DEFAULT_HOME_POPUP} from './lib/home-popup';
-      const root=createRoot(document.getElementById('root')); let config=DEFAULT_HOME_POPUP;
-      window.updatePopup=patch=>{config={...config,...patch};root.render(<HomePopup config={config}/>);};
-      window.updatePopup({});`, resolveDir: process.cwd(), sourcefile: 'popup-browser-fixture.tsx', loader: 'tsx' },
+    stdin: {
+      contents: `import {createRoot} from 'react-dom/client';
+        import HomePopup from './components/HomePopup';
+        import {DEFAULT_HOME_POPUP} from './lib/home-popup';
+        import {DEFAULT_GUILD_MEMBERSHIP_PLANS} from './lib/guild-membership';
+        import {buildPassOffers, walkInRateFor} from './lib/pass-offers';
+        import {dealFromPick} from './lib/pass-deal';
+        import AdminSettingsPage from './app/admin/settings/page';
+        const rates = {ps5:150,racing:300};
+        const offers = buildPassOffers(Object.values(DEFAULT_GUILD_MEMBERSHIP_PLANS), rates);
+        let config = {...DEFAULT_HOME_POPUP};
+        let dealEnabled = true;
+        let pick = {id:'silver', percent:32, price:1737};
+        let purchaseMode;
+        const root = createRoot(document.getElementById('root'));
+        function render() {
+          const deal = dealEnabled ? dealFromPick(pick, offers, rates) : null;
+          root.render(<HomePopup config={config} deal={deal} walkInRate={deal && walkInRateFor(deal.offer, rates)}
+            serverNow={Date.now()} purchaseMode={purchaseMode}/>);
+        }
+        // The countdown asks the router to refresh at midnight; the next day's pick is Gold.
+        window.refreshDailyPass = () => { if (Date.now() >= ${afterMidnightIst.getTime()}) pick = {id:'gold', percent:20, price:2666}; render(); };
+        window.updatePopup = patch => { config = {...config, ...patch}; render(); };
+        window.setDealEnabled = next => { dealEnabled = next; render(); };
+        window.setPick = next => { pick = next; render(); };
+        window.setPurchaseMode = next => { purchaseMode = next; render(); };
+        window.showAdminSettings = () => {
+          window.fetch = async (_path, options) => {
+            if (options?.method === 'PUT') window.savedSettings = Object.fromEntries(JSON.parse(options.body).map(item => [item.key, item.value]));
+            return Response.json({ settings: [{key:'home_popup', value: JSON.stringify(config)}, ...Object.entries(window.savedSettings ?? {})
+              .filter(([key]) => key !== 'home_popup').map(([key, value]) => ({key, value}))], payAsYouGoRates: rates,
+              dailyDeal: { id: 'silver', percent: 32, price: 1737, listPrice: 2555, endsAt: ${afterMidnightIst.getTime()} } });
+          };
+          root.render(<AdminSettingsPage/>);
+        };
+        render();`,
+      resolveDir: process.cwd(), sourcefile: 'popup-browser-fixture.tsx', loader: 'tsx',
+    },
     bundle: true, platform: 'browser', format: 'iife', write: false, outdir: 'popup-memory-output', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.module.css': 'local-css' },
-    plugins: [{ name: 'home-readiness-fixture', setup(b) {
-      b.onLoad({ filter: /HomeLoadingBoundary\.tsx$/ }, () => ({ loader: 'js', contents: `
+    plugins: [{ name: 'home-readiness-fixture', setup(plugin) {
+      plugin.onResolve({ filter: /^next\/link$/ }, () => ({ path: 'link', namespace: 'fixture' }));
+      plugin.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'navigation', namespace: 'fixture' }));
+      plugin.onLoad({ filter: /^navigation$/, namespace: 'fixture' }, () => ({ loader: 'js',
+        contents: 'const router = { refresh: () => window.refreshDailyPass() }; export const useRouter = () => router;' }));
+      plugin.onLoad({ filter: /^link$/, namespace: 'fixture' }, () => ({ loader: 'jsx', resolveDir: process.cwd(),
+        contents: 'export default function Link(props) { return <a {...props}/> }' }));
+      plugin.onLoad({ filter: /AssistantAISettings\.tsx$/ }, () => ({ loader: 'js', contents: 'export const AssistantAISettings=()=>null;' }));
+      plugin.onLoad({ filter: /HomeLoadingBoundary\.tsx$/ }, () => ({ loader: 'js', contents: `
         import {useSyncExternalStore} from 'react';let revealed=true;const listeners=new Set();
         window.setHomeRevealed=next=>{revealed=next;listeners.forEach(listener=>listener());};
         const subscribe=listener=>{listeners.add(listener);return()=>listeners.delete(listener);};
-        export const useHomeRevealed=()=>useSyncExternalStore(subscribe,()=>revealed,()=>false);` }));
+        export const useHomeRevealed=()=>useSyncExternalStore(subscribe,()=>revealed,()=>false);`, resolveDir: process.cwd() }));
     } }],
   });
   const script = built.outputFiles.find(file => file.path.endsWith('.js')).text;
   const css = built.outputFiles.find(file => file.path.endsWith('.css'))?.text ?? '';
   const globalCss = fs.readFileSync('app/globals.css', 'utf8').replace(/^@import[^\r\n]*[\r\n]*/gm, '');
-  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'emiguild-popup-check-'));
+  const screenshots = fs.mkdtempSync(path.join(os.tmpdir(), 'emiguild-pass-popup-'));
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const errors = [];
+  const both = "Today's deal and GTA 6";
   const setup = async viewport => {
-    const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+    const mobile = viewport.width <= 430;
+    const page = await browser.newPage({ viewport, reducedMotion: 'reduce', hasTouch: mobile, isMobile: mobile });
+    await page.clock.setFixedTime(beforeMidnightIst);
     page.on('pageerror', error => errors.push(error.message));
-    await page.setContent(`<style>${globalCss}\n${css}</style><button id="behind">Behind popup</button><div id="root"></div>`);
-    await page.locator('#behind').focus();
-    await page.addScriptTag({ content: script });
-    await page.getByRole('dialog').waitFor();
+    await page.route('https://popup.test/fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: script }));
+    await page.route('https://popup.test/', route => route.fulfill({ contentType: 'text/html', body:
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>${globalCss}\n${css}</style><button id="behind">Behind popup</button><div id="root"></div>
+      <script>document.getElementById('behind').focus();</script><script src="/fixture.js"></script>` }));
+    await page.goto('https://popup.test/');
+    await page.getByRole('dialog', { name: both }).waitFor();
     return page;
   };
+  const inView = async (locator, viewport) => {
+    const box = await locator.boundingBox();
+    return Boolean(box) && box.y >= 0 && box.y + box.height <= viewport.height;
+  };
+
   try {
-    for (const viewport of [{ width: 1280, height: 500 }, { width: 320, height: 568 }, { width: 375, height: 667 }]) {
+    for (const viewport of [{ width: 320, height: 480 }, { width: 390, height: 844 }, { width: 1280, height: 800 }]) {
       const page = await setup(viewport);
-      assert.equal(await page.getByRole('dialog').evaluate(dialog => {
-        const tops = Array.from(dialog.querySelectorAll('li')).map(tile => tile.getBoundingClientRect().top);
-        return tops.length === 3 && tops.every(top => Math.abs(top - tops[0]) < 1);
-      }), true, 'default prices retain their three-column layout');
-      await page.evaluate(() => window.updatePopup({ title: 'Important announcement '.repeat(3).slice(0, 60),
-        subtitle: 'Details for all gaming sessions and advance bookings. '.repeat(4).slice(0, 160),
-        note: 'Please contact staff to confirm availability and times. '.repeat(4).slice(0, 160),
-        prices: Array.from({ length: 6 }, (_, i) => ({ label: 'Advance session ' + (i + 1), amount: 100000 })) }));
-      await page.waitForTimeout(50);
-      assert.equal(await page.getByRole('dialog').evaluate(dialog => Array.from(dialog.querySelectorAll('li')).every(tile => {
-        const bounds = tile.getBoundingClientRect();
-        return Array.from(tile.querySelectorAll('span,strong')).every(text => {
-          const content = text.getBoundingClientRect();
-          return content.left >= bounds.left && content.right <= bounds.right && text.scrollWidth <= text.clientWidth;
-        });
-      })), true, 'all permitted price labels and amounts fit inside their tiles');
-      const scrolling = await page.getByRole('dialog').evaluate(dialog => ({
-        dialog: getComputedStyle(dialog).overflowY, overlay: getComputedStyle(dialog.parentElement).overflowY,
+      const dialog = page.getByRole('dialog', { name: both });
+      const dealTab = dialog.getByRole('tab', { name: "Today's deal" });
+      const gtaTab = dialog.getByRole('tab', { name: 'GTA 6' });
+      const deal = dialog.locator('[data-daily-pass]');
+      assert.equal(await dealTab.getAttribute('aria-selected'), 'true', 'the deal slide comes first');
+      assert.equal(await dialog.locator('[data-slide="gta"]').evaluate(slide => slide.inert), true);
+      const cardSizes = await dialog.locator('[data-slide] > *').evaluateAll(cards => cards.map(card => {
+        const box = card.getBoundingClientRect();
+        return [Math.round(box.width), Math.round(box.height)];
       }));
-      assert.equal(viewport.width > 768 ? scrolling.dialog : scrolling.overlay, 'auto');
-      await page.mouse.move(viewport.width / 2, viewport.height / 2);
-      await page.mouse.wheel(0, 2000); await page.waitForTimeout(150);
-      const action = page.getByRole('link', { name: 'Pre-book on WhatsApp' });
-      const bounds = await action.boundingBox();
-      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= viewport.height, JSON.stringify({ viewport, bounds }));
+      assert.deepEqual(cardSizes[0], cardSizes[1], `both slides share one size so a swipe never resizes the popup: ${JSON.stringify(cardSizes)}`);
+      assert.equal(await deal.getAttribute('data-daily-pass'), 'silver');
+      // Eye path: badge → ₹/hr → walk-in comparison → pass → terms → button → usual price.
+      const lines = await deal.locator('p, h2').evaluateAll(nodes => nodes.map(node => node.textContent.replace(/\s+/g, ' ').trim()));
+      assert.deepEqual(lines, ['Today only', 'Ends in 1m', '₹87/hr PS5', '−42%42% off', 'Save up to ₹1,263',
+        'Silver Pass · 20 hours · ₹1,737', 'Mon–Fri incl. holidays · unused hours expire after 30 days', 'Usually ₹3,000']);
+      assert.equal(await deal.locator('s').innerText(), '₹3,000', 'the struck price is the same 20 hours at the ₹150 walk-in rate');
+      const valueBox = await deal.getByRole('heading', { name: '₹87/hr PS5' }).evaluate(node => [node.scrollWidth <= node.clientWidth, parseFloat(getComputedStyle(node).lineHeight) >= node.getBoundingClientRect().height - 1]);
+      assert.deepEqual(valueBox, [true, true], 'the headline stays on one line');
+
+      const call = deal.getByRole('link', { name: 'Call to buy · ₹1,737' });
+      assert.equal(await call.getAttribute('href'), 'tel:+919989562474', 'online sales off: a real call link, not a disabled button');
+      await page.evaluate(() => window.setPurchaseMode('signed-in'));
+      const buy = deal.getByRole('link', { name: 'Buy Silver Pass · ₹1,737' });
+      assert.equal(await buy.getAttribute('href'), '/passes?select=SILVER#silver', 'without script, /passes still sells it');
+      assert.ok((await buy.boundingBox()).height >= 44);
+      await page.evaluate(() => window.setPurchaseMode('guest'));
+      const signIn = new URL(await buy.getAttribute('href'), 'https://popup.test/');
+      assert.equal(signIn.pathname, '/login');
+      assert.equal(signIn.searchParams.get('callbackUrl'), '/passes?select=SILVER&pay=1#silver', 'after sign-in, straight to payment');
+      assert.equal(await deal.getByRole('link', { name: 'See all passes' }).getAttribute('href'), '/passes');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      await page.screenshot({ path: path.join(output, `popup-${viewport.width}.png`), fullPage: true });
-      await page.keyboard.press('Tab');
-      assert.equal(await page.getByRole('button', { name: 'Close announcement' }).evaluate(button => button === document.activeElement), true);
-      await page.keyboard.press('Tab');
-      assert.equal(await action.evaluate(link => link === document.activeElement), true);
-      await page.keyboard.press('Tab');
-      assert.equal(await page.getByRole('button', { name: 'Close announcement' }).evaluate(button => button === document.activeElement), true);
+      await page.screenshot({ path: path.join(screenshots, `deal-${viewport.width}.png`), fullPage: true });
+
+      await gtaTab.click();
+      await page.waitForFunction(() => document.querySelector('[data-slide="deal"]').inert);
+      const gtaTitle = dialog.getByRole('heading', { name: 'GTA 6' });
+      assert.equal(await gtaTitle.evaluate(node => getComputedStyle(node).color), 'rgb(255, 79, 154)', 'GTA keeps its pink title');
+      const whatsapp = dialog.getByRole('link', { name: 'Pre-book on WhatsApp' });
+      assert.equal(await whatsapp.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(37, 211, 102)');
+      await page.screenshot({ path: path.join(screenshots, `gta-${viewport.width}.png`), fullPage: true });
+      await gtaTab.focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => !document.querySelector('[data-slide="deal"]').inert);
+      assert.equal(await dealTab.evaluate(tab => tab === document.activeElement), true, 'arrow keys move between tabs');
+
+      const close = dialog.getByRole('button', { name: 'Close announcement' });
+      assert.equal(await close.count(), 1, 'one shared close button');
+      if (viewport.width <= 430) {
+        await page.mouse.move(viewport.width / 2, viewport.height / 2);
+        await page.mouse.wheel(0, 4000);
+        await page.waitForTimeout(100);
+        assert.ok(await inView(close, viewport), 'close stays reachable after scrolling');
+      }
       await page.keyboard.press('Escape');
-      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      await dialog.waitFor({ state: 'detached' });
       assert.equal(await page.locator('#behind').evaluate(button => button === document.activeElement), true);
-      assert.equal(await page.evaluate(() => document.body.style.position), '');
-      console.log(`PASS ${viewport.width}x${viewport.height}: long content scrolls, keyboard wraps and focus restores`);
+      console.log(`PASS ${viewport.width}×${viewport.height}: deal slide, GTA slide, buy states, tabs and focus`);
       await page.close();
     }
 
+    {
+      // Signed in, one tap on Buy opens Razorpay for the shown price; no /passes stop in between.
+      const page = await setup({ width: 390, height: 844 });
+      let quote;
+      await page.route('https://popup.test/api/payments/passes/links', route => {
+        quote = route.request().postDataJSON();
+        return route.fulfill({ json: { purchase: { id: 'p1' }, url: 'https://rzp.io/popup-fixture' } });
+      });
+      await page.route('https://rzp.io/popup-fixture', route => route.fulfill({ contentType: 'text/html', body: '<h1>Razorpay</h1>' }));
+      await page.evaluate(() => window.setPurchaseMode('signed-in'));
+      await page.getByRole('dialog', { name: both }).getByRole('link', { name: 'Buy Silver Pass · ₹1,737' }).click();
+      await page.waitForURL('https://rzp.io/popup-fixture');
+      assert.deepEqual(quote, { passType: 'SILVER', amountPaise: 173700 });
+      await page.close();
+      console.log('PASS one tap from the popup to Razorpay');
+    }
+
     const page = await setup({ width: 1280, height: 800 });
+    const carousel = page.getByRole('dialog', { name: both });
     await page.evaluate(() => window.updatePopup({ enabled: false }));
-    await page.getByRole('dialog').waitFor({ state: 'detached' });
-    await page.evaluate(() => window.updatePopup({ enabled: true }));
-    await page.waitForTimeout(200); assert.equal(await page.getByRole('dialog').count(), 0);
-    await page.getByRole('dialog').waitFor();
-    await page.evaluate(() => window.setHomeRevealed(false));
-    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const dealOnly = page.getByRole('dialog', { name: '₹87/hr PS5' });
+    await dealOnly.waitFor();
+    assert.equal(await dealOnly.getByRole('tablist').count(), 0, 'one slide needs no tabs');
+    const closeBox = await dealOnly.getByRole('button', { name: 'Close announcement' }).boundingBox();
+    const timerBox = await dealOnly.getByRole('timer').boundingBox();
+    assert.ok(timerBox.x + timerBox.width <= closeBox.x, 'the close button does not cover the countdown');
+    await page.evaluate(() => { window.setDealEnabled(false); window.updatePopup({ enabled: true }); });
+    const gtaOnly = page.getByRole('dialog', { name: 'GTA 6' });
+    await gtaOnly.waitFor();
+    assert.equal(await gtaOnly.locator('[data-daily-pass]').count(), 0);
+    await page.evaluate(() => window.updatePopup({ enabled: false }));
+    await gtaOnly.waitFor({ state: 'detached' });
+    assert.equal(await page.getByRole('link', { name: 'Monthly Passes' }).getAttribute('href'), '/passes');
+
+    await page.evaluate(() => { window.setHomeRevealed(false); window.setDealEnabled(true); window.updatePopup({ enabled: true }); });
+    await page.waitForTimeout(450);
+    assert.equal(await carousel.count(), 0, 'home readiness delays the popup');
     await page.evaluate(() => window.setHomeRevealed(true));
-    await page.waitForTimeout(200); assert.equal(await page.getByRole('dialog').count(), 0);
-    await page.getByRole('dialog').waitFor();
-    await page.getByRole('button', { name: 'Close announcement' }).click();
-    await page.evaluate(() => window.updatePopup({ enabled: false }));
-    await page.evaluate(() => window.updatePopup({ enabled: true }));
-    await page.waitForTimeout(500); assert.equal(await page.getByRole('dialog').count(), 0);
+    await carousel.waitFor();
+    await carousel.getByRole('button', { name: 'Close announcement' }).click();
+    await page.reload();
+    await carousel.waitFor({ timeout: 5000 });
+    console.log('PASS the popup opens again on every visit (founder decision)');
+    await carousel.getByRole('button', { name: 'Close announcement' }).click();
+    const reopen = page.getByRole('button', { name: "Today's Pass Deal" });
+    await reopen.click();
+    await carousel.waitFor();
+    await carousel.getByRole('button', { name: 'Close announcement' }).click();
+    assert.equal(await reopen.evaluate(button => button === document.activeElement), true);
+
+    await reopen.click();
+    await carousel.getByRole('timer').getByText('1m', { exact: true }).waitFor();
+    await page.clock.setFixedTime(afterMidnightIst);
+    await carousel.locator('[data-daily-pass="gold"]').waitFor({ timeout: 25000 });
+    assert.ok(await carousel.getByText('Gold Pass · 30 hours · ₹2,666', { exact: true }).isVisible(), 'the next IST day brings the next deal');
+    console.log('PASS midnight rollover refreshes to the next day\'s deal');
+    await carousel.getByRole('button', { name: 'Close announcement' }).click();
+
+    await page.evaluate(() => { window.setPick({ id: 'silver', percent: 32, price: 1737 }); window.showAdminSettings(); });
+    await page.locator('#edit-setting-home-popup').click();
+    const editor = page.getByRole('dialog');
+    const preview = editor.locator('[data-daily-pass]');
+    await preview.waitFor();
+    assert.equal(await preview.getAttribute('data-daily-pass'), 'silver', 'preview shows today\'s locked deal');
+    assert.ok(await editor.getByRole('switch', { name: 'Daily pass deal' }).isVisible());
+    assert.ok(await editor.getByRole('switch', { name: 'GTA announcement slide' }).isVisible());
+    assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), 'GTA 6');
+    assert.equal(await editor.getByLabel(/offer price|regular price/i).count(), 0, 'prices come from the catalogue');
+    const pool = editor.getByRole('region', { name: 'Passes in rotation' });
+    await pool.getByRole('button', { name: 'Remove Silver Pass' }).click();
+    assert.notEqual(await preview.getAttribute('data-daily-pass'), 'silver', 'removed pass leaves the preview');
+    await editor.getByLabel('Title', { exact: true }).fill('GTA 6 launch week');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await editor.waitFor({ state: 'detached' });
+    const saved = await page.evaluate(() => window.savedSettings);
+    assert.deepEqual(JSON.parse(saved.pass_deal_pool), ['bronze', 'gold', 'black', 'apex']);
+    assert.equal(saved.pass_deal_enabled, 'true');
+    const savedPopup = JSON.parse(saved.home_popup);
+    assert.equal(savedPopup.title, 'GTA 6 launch week');
+    assert.equal(savedPopup.enabled, true);
+    assert.equal(Object.hasOwn(savedPopup, 'passCards'), false);
     await page.close();
     assert.deepEqual(errors, []);
-    console.log(`PASS disable/re-enable, readiness gating and manual dismissal; no runtime errors; screenshots: ${output}`);
-  } finally { await browser.close(); }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+    console.log(`PASS admin switches, GTA fields, rotation and save; screenshots: ${screenshots}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

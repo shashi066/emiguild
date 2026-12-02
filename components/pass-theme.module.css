@@ -1,0 +1,26 @@
+/* Style C, chosen by the founder on 2 Dec 2026: black canvas, white type, the site's cyan as the one accent. */
+.theme {
+  --pass-bg: #000;
+  --pass-surface: #0e1116;
+  --pass-line: #23282f;
+  --pass-line-strong: #1f3a44;
+  --pass-text: #fff;
+  --pass-muted: #a7b0ba;
+  --pass-accent: #37d9ff;
+  --pass-on-accent: #001018;
+  --pass-accent-hover: #9becff;
+  color: var(--pass-text);
+  font-family: 'Outfit', system-ui, sans-serif;
+}
+/* One button style for every buy action on the passes surfaces. */
+.theme :global(.btn-primary) {
+  border: 0;
+  border-radius: 999px;
+  background: var(--pass-accent);
+  color: var(--pass-on-accent);
+  box-shadow: none;
+  font-weight: 800;
+}
+.theme :global(.btn-primary):hover { background: var(--pass-accent-hover); color: var(--pass-on-accent); }
+.theme :global(.btn-ghost) { border-radius: 999px; border-color: var(--pass-line); color: var(--pass-text); }
+.theme :global(.btn):focus-visible { outline: 2px solid var(--pass-text); outline-offset: 2px; }
