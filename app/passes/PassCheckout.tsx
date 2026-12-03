@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { CreditCard, Phone } from 'lucide-react';
 import { useIntroComplete } from '@/components/TimedIntroBoundary';
 import { CAFE_PHONE_HREF, CAFE_WHATSAPP_HREF } from '@/lib/cafe-contact';
-import { PASS_OFFER_IDS } from '@/lib/pass-offers';
+import { PASS_AUTOPAY_KEY, PASS_OFFER_IDS, rememberPassAutoPay } from '@/lib/pass-offers';
 import styles from './pass-checkout.module.css';
 
 const OPEN_STATUSES = new Set(['CREATING', 'ORDER_REQUESTED', 'PENDING']);
@@ -90,6 +90,7 @@ export function BuyPassButton({ offer }: { offer: Offer }) {
     // After sign-in the page opens Razorpay straight away (pay=1), so the customer does not tap Buy twice.
     const destination = `/passes?select=${encodeURIComponent(offer.passType)}&pay=1&quote=${offer.amountPaise}#${offer.anchor}`;
     return <Link className={`btn btn-primary ${styles.buy}`} href={`/login?callbackUrl=${encodeURIComponent(destination)}`}
+      onClick={() => rememberPassAutoPay(offer.passType, offer.amountPaise)}
       aria-label={`Sign in to buy ${offer.name}, ${price}`}>{buyLabel}</Link>;
   }
   if (checkout.loading) {
@@ -225,6 +226,18 @@ export default function PassCheckout({ offers, initialSalesAvailable, signedIn, 
     url.searchParams.delete('pay');
     url.searchParams.delete('quote');
     window.history.replaceState(window.history.state, '', url);
+    // Only a Buy tap in this tab arms auto-pay; a link sent by someone else just opens the review step.
+    let armed = false;
+    try {
+      armed = window.sessionStorage.getItem(PASS_AUTOPAY_KEY) === `${offer.passType}:${autoPayQuote}`;
+      window.sessionStorage.removeItem(PASS_AUTOPAY_KEY);
+    } catch {
+      armed = false;
+    }
+    if (!armed) {
+      focusPanel();
+      return;
+    }
     if (offer.amountPaise !== autoPayQuote) {
       setMessage(`The price changed to ${money.format(offer.amountPaise / 100)} while you were signing in. Check it, then continue.`);
       focusPanel();

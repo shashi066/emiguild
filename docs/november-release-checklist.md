@@ -20,7 +20,7 @@ The migration chain is **not entirely additive**:
 3. `20261029010000_happy_settings`: preserves eligibility/version in Settings and removes HappyPool.
 4. `20261106000000_guess36_mines`: preserves legacy data while extending the existing game tables.
 5. `20261109000000_reward_updates`: adds attempt/bonus references and the User stock-day checkpoint; preserves balances and existing FREE attempts.
-6. `20261201000000_pass_purchases` creates the online pass purchase and payment event tables. Online sales require Razorpay credentials, a webhook secret, the site origin, and an open sales setting in **Admin → Payments**.
+6. `20261201000000_pass_purchases` creates the online pass purchase and payment event tables; `20261202000000_pass_purchase_deal` adds the deal, list and everyday price columns; `20261203000000_pass_purchase_renewal` adds `renewalOfPassId` and its index. All three are additive and apply in that order. Online sales require Razorpay credentials, a webhook secret, the site origin, and an open sales setting in **Admin → Payments**.
 
 Do not rewrite applied migration history. Verify the full chain on disposable SQLite/PostgreSQL and a non-production copy of the actual deployed schema. For production, use PostgreSQL migration.sql files; SQLite companions are verification/local tooling.
 

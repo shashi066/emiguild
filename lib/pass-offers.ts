@@ -189,6 +189,17 @@ export function passRules(offer: Pick<PassOffer, 'kind' | 'discountPercent' | 'i
 }
 
 /** Where a buy button sends a customer; guests sign in first and come back to the same card. */
+/** Set in this tab when a guest taps Buy; the page after sign-in pays only if it finds the same pass and price. */
+export const PASS_AUTOPAY_KEY = 'emiguild-pass-autopay';
+
+export function rememberPassAutoPay(passType: string, amountPaise: number) {
+  try {
+    window.sessionStorage.setItem(PASS_AUTOPAY_KEY, `${passType}:${amountPaise}`);
+  } catch {
+    // Without storage the customer simply confirms once more after sign-in.
+  }
+}
+
 export function passCheckoutPath(offer: Pick<PassOffer, 'passType' | 'id'>, signedIn: boolean, amountPaise: number) {
   const select = `/passes?select=${encodeURIComponent(offer.passType)}`;
   // A guest who signs in goes straight on to Razorpay (pay=1), but only at the price they tapped (quote);

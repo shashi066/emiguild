@@ -10,7 +10,7 @@ import HeroButton from '@/components/HeroButton';
 import { CAFE_PHONE_HREF } from '@/lib/cafe-contact';
 import { popupActionHref, type HomePopupConfig } from '@/lib/home-popup';
 import type { DailyPassDeal } from '@/lib/pass-deal';
-import { passCheckoutPath } from '@/lib/pass-offers';
+import { passCheckoutPath, rememberPassAutoPay } from '@/lib/pass-offers';
 import { openPassPayment } from '@/lib/pass-payments/open-payment';
 import { formatCurrency } from '@/lib/utils';
 import theme from './pass-theme.module.css';
@@ -96,11 +96,18 @@ export function HomePopupCard({ config, deal, walkInRate, serverNow, purchaseMod
 /** Signed in, Buy opens Razorpay in one tap; if the server needs the customer to look first, /passes explains why. */
 function DealActions({ deal, purchaseMode, preview }: { deal: DailyPassDeal; purchaseMode?: PromoPurchaseMode; preview: boolean }) {
   const [opening, setOpening] = useState(false);
+  // Coming Back from Razorpay restores this page from memory; the button must be tappable again.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) setOpening(false); };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
   const { offer, price } = deal;
   const label = `Buy ${offer.name} · ${formatCurrency(price)}`;
   if (preview) return <span className="btn btn-primary" aria-hidden="true">{label} <ArrowRight size={16} /></span>;
   const href = purchaseMode && passCheckoutPath(offer, purchaseMode === 'signed-in', price * 100);
   async function buyNow(event: MouseEvent<HTMLAnchorElement>) {
+    if (purchaseMode === 'guest') rememberPassAutoPay(offer.passType, price * 100);
     if (purchaseMode !== 'signed-in' || opening) return;
     event.preventDefault();
     setOpening(true);

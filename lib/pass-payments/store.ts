@@ -63,6 +63,11 @@ export function publicPassPurchase(row: PassPurchase) {
  * The price this customer pays now: today's deal or their renewal price, whichever is cheaper (one price cut).
  * Worked out here, inside the purchase transaction, so the page can never set its own price.
  */
+async function pinTodaysDeal(now: Date) {
+  const rates = lowestPayAsYouGoRates(await prisma.station.findMany({ where: { isActive: true }, select: { hourlyRate: true, hasControllers: true } }));
+  await loadPassPricing({ db: prisma, plans: await readGuildMembershipPlans(prisma), rates, now });
+}
+
 async function passOffer(tx: Prisma.TransactionClient, passType: string, userId: string, now: Date) {
   if (!isHourPassType(passType) && !isGuildMembershipType(passType)) {
     throw new RewardError('INVALID_PASS_TYPE', 'Unknown pass.');
@@ -92,6 +97,9 @@ export async function reservePassPurchase({ userId, mode, passType, amountPaise 
     where: { openKey, status: 'CREATING', linkId: null, createdAt: { lt: startOfTodayIst } },
     data: { status: 'CANCELLED', openKey: null },
   });
+  // Pins today's deal outside the purchase transaction. On Postgres a duplicate-key error would abort that
+  // transaction; here a race just re-reads the winner's row. Failure is harmless: the quote below re-prices.
+  await pinTodaysDeal(now).catch(() => {});
   return rewardTransaction(async tx => {
     await requireCurrentUser(userId, tx);
     const open = await tx.passPurchase.findUnique({ where: { openKey } });

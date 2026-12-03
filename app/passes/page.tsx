@@ -141,9 +141,11 @@ export default async function PassesPage({ searchParams }: {
   const { settings, deal } = pricing;
   // A signed-in customer whose pass is ending sees their renewal price; checkout charges the same.
   const userId = session?.user?.id;
-  const offers = userId
-    ? applyRenewalPrices(pricing.offers, renewalPrices(pricing.offers, await loadRenewablePasses(prisma, userId, now), now), rates)
-    : pricing.offers;
+  const renewable = userId ? await loadRenewablePasses(prisma, userId, now).catch(error => {
+    console.error('[passes] Renewal prices unavailable:', error);
+    return [];
+  }) : [];
+  const offers = applyRenewalPrices(pricing.offers, renewalPrices(pricing.offers, renewable, now), rates);
   const dealOffer = offers.find(offer => offer.id === deal?.id);
   const selection = typeof query.select === 'string' ? query.select : undefined;
   const selectedOffer = offers.find(offer => offer.passType === selection || offer.id === selection);

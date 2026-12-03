@@ -101,13 +101,21 @@ async function run() {
     }
     assert.equal(await page.getByRole('region', { name: 'Review your purchase' }).count(), 0, 'no review step before Buy');
 
+    // A link someone sent cannot start a payment: without a Buy tap in this tab, only the review step opens.
+    await page.goto(`${origin}/passes?select=BRONZE&pay=1&quote=129900#bronze`);
+    await page.getByRole('heading', { name: 'Review your purchase' }).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(checkoutRequests, 0, 'a crafted link does not auto-pay');
+
     // Back from sign-in, but the price moved while signing in: no payment starts; the new price is shown to confirm.
+    await page.evaluate(() => sessionStorage.setItem('emiguild-pass-autopay', 'BRONZE:97500'));
     await page.goto(`${origin}/passes?select=BRONZE&pay=1&quote=97500#bronze`);
     await page.getByRole('alert').getByText('The price changed to ₹1,299 while you were signing in.', { exact: false }).waitFor();
     assert.equal(checkoutRequests, 0, 'no payment at a price the customer did not tap');
     assert.ok(await page.getByRole('button', { name: 'Continue to Razorpay' }).isVisible());
 
     // Back from sign-in at the same price: payment starts without another tap. This quote is stale on the server, so the new price is shown to confirm.
+    await page.evaluate(() => sessionStorage.setItem('emiguild-pass-autopay', 'BRONZE:129900'));
     await page.goto(`${origin}/passes?select=BRONZE&pay=1&quote=129900#bronze`);
     await page.getByRole('alert').getByText('The price changed.', { exact: false }).waitFor();
     assert.equal(checkoutRequests, 1, 'payment started once, by itself');

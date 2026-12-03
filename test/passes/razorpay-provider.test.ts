@@ -66,6 +66,17 @@ test('recognizes payment link, capture and refund events on a shared merchant ac
     event: 'refund.processed',
     payload: { refund: { entity: { payment_id: 'pay_abc1' } } },
   }), { kind: 'refund.processed', paymentId: 'pay_abc1' });
+  // A dispute is keyed on its signed dispute ID, not on the unsigned event-ID header.
+  const dispute = parsePassWebhook({
+    event: 'payment.dispute.created',
+    payload: { payment, dispute: { entity: { id: 'disp_abc1' } } },
+  });
+  assert.ok(dispute && 'disputeId' in dispute);
+  assert.equal(dispute.disputeId, 'disp_abc1');
+  assert.throws(() => parsePassWebhook({
+    event: 'payment.dispute.created',
+    payload: { payment, dispute: { entity: { id: 'not-a-dispute' } } },
+  }));
   assert.equal(parsePassWebhook({ event: 'subscription.charged', payload: { subscription: {} } }), null);
   assert.throws(() => parsePassWebhook({ event: 'payment.captured', payload: {} }), /payment ID/);
 });

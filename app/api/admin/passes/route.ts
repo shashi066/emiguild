@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireCurrentUser, requireOrigin, rewardFailure } from '@/lib/november';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import {
@@ -103,9 +104,11 @@ export async function GET(req: NextRequest) {
 // POST /api/admin/passes — assign pass to user
 export async function POST(req: NextRequest) {
   const session = await auth();
-  if (session?.user?.role !== 'ADMIN') {
+  if (session?.user?.role !== 'ADMIN' || !session.user.id) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
+  // A cross-site form cannot assign passes, and a demoted admin's old session stops working at once.
+  try { requireOrigin(req); await requireCurrentUser(session.user.id, prisma, true); } catch (error) { return rewardFailure(error); }
 
   const { userId, passType } = await req.json();
 

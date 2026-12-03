@@ -145,6 +145,7 @@ const webhookPayload = z.object({
     payment: z.object({ entity: z.object({ id: razorpayPaymentId }) }).optional(),
     payment_link: z.object({ entity: z.object({ id: razorpayLinkId }) }).optional(),
     refund: z.object({ entity: z.object({ payment_id: razorpayPaymentId }) }).optional(),
+    dispute: z.object({ entity: z.object({ id: z.string().regex(/^disp_[A-Za-z0-9]+$/) }) }).optional(),
   }).optional(),
 });
 
@@ -160,5 +161,8 @@ export function parsePassWebhook(value: unknown) {
     return { kind: event, paymentId: payload.refund.entity.payment_id };
   }
   if (!payload?.payment) throw new RewardError('INVALID_WEBHOOK', 'A payment ID is required.');
-  return { kind: event, paymentId: payload.payment.entity.id, linkId: payload.payment_link?.entity.id };
+  return {
+    kind: event, paymentId: payload.payment.entity.id, linkId: payload.payment_link?.entity.id,
+    ...(payload.dispute ? { disputeId: payload.dispute.entity.id } : {}),
+  };
 }

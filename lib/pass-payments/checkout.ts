@@ -254,10 +254,12 @@ export async function controlPassCheckout(userId: string, purchaseId: string, ac
   return responseFor(cancelled, false);
 }
 
-export async function reconcilePassWebhook(event: VerifiedEvent & { paymentId: string; linkId?: string }) {
+export async function reconcilePassWebhook(event: VerifiedEvent & { paymentId: string; linkId?: string; disputeId?: string }) {
   const mode = paymentMode();
   if (event.kind === 'payment.dispute.created') {
-    await flagDisputedPassPurchase({ mode, paymentId: event.paymentId, event });
+    // Keyed on the signed dispute ID, so replaying the same body under a new event-ID header changes nothing.
+    const id = event.disputeId ? `dispute:${event.disputeId}` : event.id;
+    await flagDisputedPassPurchase({ mode, paymentId: event.paymentId, event: { id, kind: event.kind } });
     return;
   }
   const seen = await prisma.passPaymentEvent.findUnique({

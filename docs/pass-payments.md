@@ -4,7 +4,7 @@ The seven products under `/passes` use one-time Razorpay Payment Links. Checkout
 
 ## Test and release
 
-1. Apply the additive `20261201000000_pass_purchases` migration using the production Prisma deployment command. For a disposable local SQLite database, use `prisma db push --schema=prisma/schema.prisma`.
+1. Apply the additive migrations `20261201000000_pass_purchases`, `20261202000000_pass_purchase_deal` and `20261203000000_pass_purchase_renewal` (in that order) using the production Prisma deployment command; the production build runs `prisma migrate deploy`. For a disposable local SQLite database, use `prisma db push --schema=prisma/schema.prisma`.
 2. In an isolated Test Mode environment, set `RAZORPAY_MODE=test`, the test credentials in `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`, the test `RAZORPAY_WEBHOOK_SECRET`, and the callback origin in `AUTH_URL` or `NEXTAUTH_URL`. Open sales in **Admin → Payments**, then complete a test checkout and confirm delivery.
 3. In the EmiGuild Vercel production environment, set `RAZORPAY_MODE=live`, the matching live credentials, the EmiGuild webhook secret, and the production origin. Redeploy with those values. Purchase and refund information is available at `/passes/terms`.
 4. Add `https://emiguild.in/api/payments/razorpay/webhook` in Razorpay with the EmiGuild webhook secret. Subscribe to `payment_link.paid`, `payment.captured`, `refund.processed`, and `payment.dispute.created`. Confirm automatic capture and webhook delivery. Keep the EmiGuildWars endpoint registered on the shared account.
