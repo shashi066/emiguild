@@ -1,0 +1,85 @@
+/* One emphasis level per job: solid cyan only on the % sticker and the button, three type sizes in the body. */
+.deal {
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+  border: 1px solid var(--pass-line-strong);
+  border-radius: 18px;
+  background: var(--pass-bg);
+  color: var(--pass-text);
+}
+.deal p, .deal h2 { margin: 0; }
+/* In the popup the card fills its slide; spare height sits once, above the button. */
+.deal[data-popup] { display: flex; flex-direction: column; border-radius: var(--radius-lg); }
+.deal[data-popup] .actions { margin-top: auto; padding-top: 4px; }
+
+.topRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  /* Room for the close button when the deal shows alone. */
+  padding-right: var(--deal-close-inset, 0px);
+}
+.badge {
+  padding: 3px 10px;
+  border: 1px solid var(--pass-text);
+  border-radius: 999px;
+  color: var(--pass-text);
+  font-size: .75rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.deadline { color: var(--pass-muted); font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.deadline span { color: var(--pass-text); }
+
+.offer { display: grid; gap: 4px; }
+.valueRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mark {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--pass-accent);
+  color: var(--pass-on-accent);
+  box-shadow: 0 8px 24px rgba(55, 217, 255, .25);
+}
+.mark strong { font-size: clamp(1.75rem, 7vw, 2.25rem); font-weight: 900; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.value {
+  font-size: clamp(2.25rem, 9vw, 2.75rem);
+  font-weight: 800;
+  letter-spacing: -.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.value span { font-size: .45em; font-weight: 700; letter-spacing: 0; }
+.support { color: var(--pass-text); font-size: .875rem; font-weight: 600; }
+.offer .pass { margin-top: 8px; font-size: 1.125rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.terms { color: var(--pass-muted); font-size: .8125rem; }
+
+.actions { display: grid; gap: 6px; }
+.actions > :global(.btn) { min-height: 48px; width: 100%; }
+.usually { color: var(--pass-muted); font-size: .8125rem; text-align: center; font-variant-numeric: tabular-nums; }
+.actions > a:not(:global(.btn)) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  color: var(--pass-muted);
+  font-size: .8125rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 360px) {
+  .deal { padding: 20px 16px; }
+}
+@media (min-width: 760px) {
+  .deal:not([data-popup]) { grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); column-gap: 40px; align-items: center; }
+  .deal:not([data-popup]) > :not(.actions) { grid-column: 1; }
+  .deal:not([data-popup]) .actions { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+}

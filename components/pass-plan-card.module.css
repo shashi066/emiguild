@@ -1,0 +1,45 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: 100%;
+  min-width: 0;
+  padding: 18px 16px 16px;
+  border: 1px solid var(--pass-line);
+  border-radius: 14px;
+  background: var(--pass-surface);
+}
+.card[data-deal] { border-color: var(--pass-accent); }
+.card h3, .card p { margin: 0; }
+.tag {
+  align-self: flex-start;
+  margin-bottom: 6px !important;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--pass-accent);
+  color: var(--pass-on-accent);
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.card h3 { font-size: 1.1rem; font-weight: 700; }
+.audience { color: var(--pass-muted); font-size: .84rem; }
+.priceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.price { font-size: clamp(1.9rem, 6vw, 2.3rem); font-weight: 900; letter-spacing: -.03em; line-height: 1.05; }
+.rate { color: var(--pass-accent); font-size: 1.15rem; font-weight: 800; white-space: nowrap; }
+.rate span { color: var(--pass-muted); font-size: .72em; font-weight: 500; }
+.list { color: var(--pass-muted); font-size: .82rem; }
+.save, .benefit { color: var(--pass-accent); font-size: .84rem; font-weight: 700; line-height: 1.4; }
+.benefit { color: var(--pass-text); }
+.rules { margin-top: 4px !important; color: var(--pass-muted); font-size: .8rem; }
+.action { display: grid; gap: 6px; margin-top: auto; padding-top: 14px; }
+.action > :global(.btn), .action > a { min-height: 46px; width: 100%; }

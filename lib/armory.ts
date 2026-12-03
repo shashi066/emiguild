@@ -685,159 +685,24 @@ export async function grantAdminArmoryArtifact(userId: string, setId: string) {
   });
 }
 
-type CheckInArtifact = {
-  id: string;
-  name: string;
-  slotType: string;
-  set: { id: string; name: string; rarity: string };
-};
-
-export type CheckInArtifactAward = {
-  awarded: boolean;
-  reason?: 'NO_USER_ACCOUNT' | 'ARMORY_DISABLED' | 'ALREADY_AWARDED' | 'ALREADY_CHECKED_IN';
-  artifact?: CheckInArtifact;
-};
-
-function checkInArtifactPayload(artifact: any): CheckInArtifact {
-  return {
-    id: artifact.id,
-    name: artifact.name,
-    slotType: artifact.slotType,
-    set: {
-      id: artifact.set.id,
-      name: artifact.set.name,
-      rarity: artifact.set.rarity,
-    },
-  };
-}
-
 const checkInBookingInclude = {
   user: { select: { id: true, name: true, email: true } },
   station: { select: { id: true, name: true } },
 } as const;
 
-async function markBookingCheckedIn(bookingId: string, checkedInAt: Date, actorId?: string) {
-  return armoryTransaction(async tx => {
+// Check-in no longer awards Armory artifacts. Historical `checkin_<bookingId>` claims stay in place.
+export async function checkInBooking(bookingId: string, actorId?: string) {
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude });
+  if (!booking) throw new Error('BOOKING_NOT_FOUND');
+  if (booking.status === 'CHECKED_IN' && booking.checkedInAt) return booking;
+
+  const checkedInAt = booking.checkedInAt
+    ?? (booking.status === 'CHECKED_IN' ? booking.updatedAt : new Date());
+  return armoryTransaction(async (tx) => {
     if (actorId) await requireCurrentUser(actorId, tx, true);
     await tx.booking.updateMany({ where: { id: bookingId, checkedInAt: null }, data: { status: 'CHECKED_IN', checkedInAt } });
     return tx.booking.update({ where: { id: bookingId }, data: { status: 'CHECKED_IN' }, include: checkInBookingInclude });
   });
-}
-
-export async function checkInBookingWithArtifact(bookingId: string, actorId?: string) {
-  const claimId = `checkin_${bookingId}`;
-  const [booking, existingClaim] = await Promise.all([
-    prisma.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude }),
-    prisma.armoryDailyClaim.findUnique({
-      where: { id: claimId },
-      include: { artifact: { include: { set: true } } },
-    }),
-  ]);
-  if (!booking) throw new Error('BOOKING_NOT_FOUND');
-  const checkedInAt = booking.checkedInAt
-    ?? (booking.status === 'CHECKED_IN' ? booking.updatedAt : new Date());
-
-  if (existingClaim) {
-    const updatedBooking = booking.status === 'CHECKED_IN' && booking.checkedInAt
-      ? booking
-      : await markBookingCheckedIn(bookingId, checkedInAt, actorId);
-    return {
-      booking: updatedBooking,
-      artifactAward: {
-        awarded: false,
-        reason: 'ALREADY_AWARDED',
-        artifact: checkInArtifactPayload(existingClaim.artifact),
-      } satisfies CheckInArtifactAward,
-    };
-  }
-
-  if (booking.status === 'CHECKED_IN') {
-    const checkedInBooking = booking.checkedInAt
-      ? booking
-      : await markBookingCheckedIn(bookingId, checkedInAt, actorId);
-    return {
-      booking: checkedInBooking,
-      artifactAward: { awarded: false, reason: 'ALREADY_CHECKED_IN' } satisfies CheckInArtifactAward,
-    };
-  }
-
-  if (!booking.userId) {
-    const updatedBooking = await markBookingCheckedIn(bookingId, checkedInAt, actorId);
-    return {
-      booking: updatedBooking,
-      artifactAward: { awarded: false, reason: 'NO_USER_ACCOUNT' } satisfies CheckInArtifactAward,
-    };
-  }
-
-  const config = await getArmoryForgeConfig();
-  if (!config.enabled) {
-    const updatedBooking = await markBookingCheckedIn(bookingId, checkedInAt, actorId);
-    return {
-      booking: updatedBooking,
-      artifactAward: { awarded: false, reason: 'ARMORY_DISABLED' } satisfies CheckInArtifactAward,
-    };
-  }
-  if (!config.sets.length) throw new Error('NO_ARTIFACTS');
-  if (!validateDropPercentages(config.sets)) throw new Error('BAD_DROP_TOTAL');
-  if (!validateSlotWeights(config.sets.flatMap((set) => set.artifacts))) throw new Error('BAD_SLOT_TOTAL');
-
-  const selectedSet = pickWeightedSet(config.sets);
-  const selected = pickWeightedArtifact(selectedSet.artifacts);
-
-  try {
-    const updatedBooking = await armoryTransaction(async (tx) => {
-      if (actorId) await requireCurrentUser(actorId, tx, true);
-      await tx.booking.updateMany({
-        where: { id: bookingId, checkedInAt: null },
-        data: { status: 'CHECKED_IN', checkedInAt },
-      });
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
-        data: { status: 'CHECKED_IN' },
-        include: checkInBookingInclude,
-      });
-      await tx.armoryInventory.upsert({
-        where: { userId_artifactId: { userId: booking.userId!, artifactId: selected.id } },
-        update: { quantity: { increment: 1 } },
-        create: { userId: booking.userId!, artifactId: selected.id, quantity: 1 },
-      });
-      await tx.armoryDailyClaim.create({
-        data: {
-          id: claimId,
-          userId: booking.userId!,
-          claimDate: `${getArmoryToday()}:checkin:${bookingId}`,
-          artifactId: selected.id,
-        },
-      });
-      return updated;
-    });
-
-    return {
-      booking: updatedBooking,
-      artifactAward: {
-        awarded: true,
-        artifact: checkInArtifactPayload(selected),
-      } satisfies CheckInArtifactAward,
-    };
-  } catch (error: any) {
-    if (error?.code !== 'P2002') throw error;
-    const [currentBooking, claim] = await Promise.all([
-      prisma.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude }),
-      prisma.armoryDailyClaim.findUnique({
-        where: { id: claimId },
-        include: { artifact: { include: { set: true } } },
-      }),
-    ]);
-    if (!currentBooking || !claim) throw error;
-    return {
-      booking: currentBooking,
-      artifactAward: {
-        awarded: false,
-        reason: 'ALREADY_AWARDED',
-        artifact: checkInArtifactPayload(claim.artifact),
-      } satisfies CheckInArtifactAward,
-    };
-  }
 }
 
 export async function equipArtifact(userId: string, slotType: string, artifactIdValue?: string | null) {

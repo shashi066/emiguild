@@ -1,0 +1,17 @@
+.page { display: grid; gap: 16px; }
+.heading h1 { margin: 0 0 5px; }
+.heading p, .sales p, .help p { color: var(--color-text-secondary); }
+.modes { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 16px; }
+.filters label:first-of-type { flex: 1 1 240px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 12px; margin: 0; }
+.stats div { padding: 16px; }
+.stats dt { color: var(--color-text-secondary); }
+.stats dd { margin: 6px 0 0; font-size: 1.45rem; font-weight: 750; }
+.records, .sales, .help { padding: 16px; min-width: 0; }
+.records h2, .sales h2 { font-size: 1.05rem; }
+.recordsHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.sales { display: grid; justify-items: start; gap: 8px; }
+.salesForm { width: min(100%, 460px); display: grid; gap: 12px; }
+.help summary { cursor: pointer; font-weight: 650; }
+.help p { margin-top: 8px; }

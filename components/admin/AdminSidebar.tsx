@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, BookOpen, Monitor, Users, CalendarDays,
-  Gamepad2, ChevronRight, ChevronDown, UserPlus, Settings, Award, Gift, RotateCw, Trophy, Shield, Activity, Tv, Menu, X, Castle, CupSoda, Target, ShoppingBag, Search, Mail,
+  Gamepad2, ChevronRight, ChevronDown, UserPlus, Settings, Award, Gift, RotateCw, Trophy, Shield, Activity, Tv, Menu, X, Castle, CupSoda, Target, ShoppingBag, Search, Mail, CreditCard,
 } from 'lucide-react';
 
 const NAV_GROUPS = [
@@ -28,6 +28,7 @@ const NAV_GROUPS = [
     { href: '/admin/users', label: 'Users', icon: Users },
     { href: '/admin/lifecycle', label: 'Messaging / Mail', icon: Mail },
     { href: '/admin/passes', label: 'Passes', icon: Award },
+    { href: '/admin/payments', label: 'Payments', icon: CreditCard },
   ] },
   { label: 'Activities & Rewards', items: [
     { href: '/admin/happy-tickets', label: 'Happy Tickets', icon: Gift },

@@ -191,6 +191,54 @@ model UserPass {
   @@map("user_passes")
 }
 
+model PassPurchase {
+  id            String    @id
+  userId        String
+  mode          String
+  passType      String
+  label         String
+  amountPaise   Int
+  currency      String    @default("INR")
+  totalHours    Int
+  validityDays  Int
+  status        String    @default("CREATING")
+  openKey       String?   @unique
+  linkId        String?   @unique
+  linkUrl       String?
+  linkExpiresAt DateTime?
+  orderId       String?   @unique
+  paymentId     String?   @unique
+  passId        String?   @unique
+  refundedPaise Int       @default(0)
+  /// Set when bought as the day's deal; null at the everyday price.
+  dealPercent        Int?
+  listPricePaise     Int?
+  everydayPricePaise Int?
+  /// The old pass whose renewal price this purchase used; null for any other price.
+  renewalOfPassId    String?
+  fulfilledAt   DateTime?
+  reviewReason  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([userId, mode, createdAt])
+  @@index([mode, status, createdAt])
+  @@index([createdAt])
+  @@index([renewalOfPassId])
+  @@map("pass_purchases")
+}
+
+model PassPaymentEvent {
+  id        String   @id
+  purchaseId String
+  kind      String
+  paymentId String
+  createdAt DateTime @default(now())
+
+  @@index([purchaseId, createdAt])
+  @@map("pass_payment_events")
+}
+
 model Setting {
   id        String   @id @default(cuid())
   key       String   @unique

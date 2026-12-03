@@ -50,6 +50,7 @@ async function loadFixture(t) {
       export { PATCH } from './app/api/admin/passes/route';
       export * as games from './app/api/games/route';
       export { loadCachedGuildMembershipPlans, loadCachedActiveGames } from './lib/public-catalog-cache';
+      export { DEFAULT_HOME_POPUP } from './lib/home-popup';
       export { readGuildMembershipPlans } from './lib/guild-membership-server';`,
     resolveDir: process.cwd(), sourcefile: 'catalog-fixture.ts', loader: 'ts' },
     bundle: true, platform: 'node', format: 'cjs', packages: 'external', write: false,
@@ -92,9 +93,39 @@ test('unrelated settings and rejected popup updates do not invalidate public pri
   const { state, api } = await loadFixture(t);
   await api.loadCachedGuildMembershipPlans();
   assert.equal((await api.PUT(request('PUT', [{ key: 'controller_price', value: '100' }]))).status, 200);
-  assert.equal((await api.PUT(request('PUT', [{ key: 'home_popup', value: '{}' }]))).status, 400);
+  assert.equal((await api.PUT(request('PUT', [{ key: 'home_popup', value: '{"enabled":"yes"}' }]))).status, 400);
   assert.deepEqual(state.invalidations, []);
   await api.loadCachedGuildMembershipPlans(); assert.equal(state.planReads, 1);
+});
+
+test('the pass finder can be turned on or off without accepting other setting values', async t => {
+  const { state, api } = await loadFixture(t);
+  const save = value => api.PUT(request('PUT', [{ key: 'pass_finder_enabled', value }]));
+  assert.equal((await save('yes')).status, 400);
+  assert.equal(state.settings.has('pass_finder_enabled'), false);
+  assert.equal((await save('true')).status, 200);
+  assert.equal(state.settings.get('pass_finder_enabled'), 'true');
+  assert.equal((await save('false')).status, 200);
+  assert.equal(state.settings.get('pass_finder_enabled'), 'false');
+});
+
+test('saving the popup and deal rotation never changes catalog prices', async t => {
+  const { state, api } = await loadFixture(t);
+  const config = { ...api.DEFAULT_HOME_POPUP, passCards: [{ id: 'guild-hero', offerPrice: 399, regularPrice: 599 }] };
+  const result = await api.PUT(request('PUT', [
+    { key: 'home_popup', value: JSON.stringify(config) },
+    { key: 'pass_deal_enabled', value: 'true' },
+    { key: 'pass_deal_pool', value: JSON.stringify(['guild-hero']) },
+  ]));
+  assert.equal(result.status, 200);
+  assert.equal(Object.hasOwn(JSON.parse(state.settings.get('home_popup')), 'passCards'), false, 'retired fields are dropped');
+  assert.equal(state.settings.get('pass_deal_pool'), '["guild-hero"]');
+  for (const value of ['["guild-hero","guild-hero"]', '["nope"]', '{bad']) {
+    assert.equal((await api.PUT(request('PUT', [{ key: 'pass_deal_pool', value }]))).status, 400, value);
+  }
+  assert.equal((await api.PUT(request('PUT', [{ key: 'pass_deal_enabled', value: 'yes' }]))).status, 400);
+  assert.equal(heroPrice(await api.readGuildMembershipPlans()), 599);
+  assert.deepEqual(state.invalidations, []);
 });
 
 test('catalogue read failures do not cache fallback prices or an empty games list', async t => {

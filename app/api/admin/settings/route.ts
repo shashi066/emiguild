@@ -11,6 +11,13 @@ import { PS5_RENTAL_STATUSES } from '@/lib/ps5-rental';
 import { invalidateAssistantKnowledge } from '@/lib/assistant/knowledge-cache';
 import { invalidateGuildMembershipPlans } from '@/lib/public-catalog-cache';
 import { HOME_POPUP_SETTING_KEY, validateHomePopup } from '@/lib/home-popup';
+import { lowestPayAsYouGoRates, PASS_FINDER_SETTING_KEY } from '@/lib/pass-offers';
+import { hourPassFloorPrice, HOUR_PASS_PRICE_PREFIX } from '@/lib/pass-catalog';
+import { isHourPassType } from '@/lib/hour-pass';
+import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
+import { loadPassPricing } from '@/lib/pass-pricing';
+import { PASS_DEAL_DAY_PREFIX, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY } from '@/lib/pass-deal';
+import { PASS_OFFER_IDS } from '@/lib/pass-offers';
 
 const INTERNAL_SETTING_KEYS = new Set([
   HAPPY_CONFIG_KEY, SPIN_SELECTION_KEY,
@@ -27,7 +34,11 @@ const INTERNAL_SETTING_KEYS = new Set([
   'guess_36_rewards',
   'guess_36_modes',
   'emic_rewards_catalog',
+  'pass_online_sales_paused',
 ]);
+/** Daily deal records (`pass_deal:YYYY-MM-DD`) are written only by the pricing loader. */
+const isInternalKey = (key: string) => INTERNAL_SETTING_KEYS.has(key) || key.startsWith(PASS_DEAL_DAY_PREFIX)
+  || (key.startsWith('assistant_') && key !== 'assistant_release_mode');
 
 const updateSchema = z.array(
   z.object({
@@ -37,6 +48,15 @@ const updateSchema = z.array(
   })
 );
 
+function validDealPool(value: string) {
+  try {
+    const ids = JSON.parse(value);
+    return Array.isArray(ids) && ids.every(id => (PASS_OFFER_IDS as readonly unknown[]).includes(id)) && new Set(ids).size === ids.length;
+  } catch {
+    return false;
+  }
+}
+
 // GET — all settings with labels (admin UI)
 export async function GET() {
   const session = await auth();
@@ -44,11 +64,27 @@ export async function GET() {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   try { await requireCurrentUser(session.user.id, prisma, true); } catch (error) { return rewardFailure(error); }
-  const settings = await prisma.setting.findMany({
-    where: { OR: [{ key: { not: { startsWith: 'assistant_' } } }, { key: 'assistant_release_mode' }], key: { notIn: Array.from(INTERNAL_SETTING_KEYS) } },
-    orderBy: { key: 'asc' },
-  });
-  return NextResponse.json({ settings });
+  const [settings, stations] = await Promise.all([
+    prisma.setting.findMany({
+      where: {
+        OR: [{ key: { not: { startsWith: 'assistant_' } } }, { key: 'assistant_release_mode' }],
+        AND: [{ key: { notIn: Array.from(INTERNAL_SETTING_KEYS) } }, { key: { not: { startsWith: PASS_DEAL_DAY_PREFIX } } }],
+      },
+      orderBy: { key: 'asc' },
+    }),
+    prisma.station.findMany({ where: { isActive: true }, select: { hourlyRate: true, hasControllers: true } }),
+  ]);
+  // The home popup preview uses the same live rates and today's locked deal as the public pages.
+  const payAsYouGoRates = lowestPayAsYouGoRates(stations);
+  // The preview is optional: a pricing failure (such as unreadable plan settings) must not lock staff out of Settings.
+  const deal = await readGuildMembershipPlans()
+    .then(plans => loadPassPricing({ db: prisma, plans, rates: payAsYouGoRates }))
+    .then(pricing => pricing.deal)
+    .catch((error) => {
+      console.error('[admin/settings] Daily deal preview failed:', error);
+      return null;
+    });
+  return NextResponse.json({ settings, payAsYouGoRates, dailyDeal: deal && { id: deal.id, price: deal.price, percent: deal.percent, listPrice: deal.listPrice, endsAt: deal.endsAt } });
 }
 
 // PUT — upsert one or more settings
@@ -64,10 +100,26 @@ export async function PUT(req: NextRequest) {
   if (!result.success) {
     return NextResponse.json({ error: 'Invalid data', issues: result.error.issues }, { status: 400 });
   }
-  if (result.data.some((setting) => INTERNAL_SETTING_KEYS.has(setting.key) || (setting.key.startsWith('assistant_') && setting.key !== 'assistant_release_mode'))) {
+  if (result.data.some((setting) => isInternalKey(setting.key))) {
     return NextResponse.json({ error: 'Internal settings cannot be edited.' }, { status: 400 });
   }
   for (const setting of result.data) {
+    if (setting.key.startsWith(HOUR_PASS_PRICE_PREFIX)) {
+      const type = setting.key.slice(HOUR_PASS_PRICE_PREFIX.length);
+      const price = Number(setting.value);
+      if (!isHourPassType(type) || !/^\d+$/.test(setting.value) || price < hourPassFloorPrice(type) || price > 100_000) {
+        return NextResponse.json({ error: `Enter a whole-rupee everyday price of at least ₹${isHourPassType(type) ? hourPassFloorPrice(type) : 0} (the per-hour floor).` }, { status: 400 });
+      }
+    }
+    if (setting.key === PASS_DEAL_ENABLED_KEY && setting.value !== 'true' && setting.value !== 'false') {
+      return NextResponse.json({ error: 'The daily deal must be on or off.' }, { status: 400 });
+    }
+    if (setting.key === PASS_DEAL_POOL_KEY && !validDealPool(setting.value)) {
+      return NextResponse.json({ error: 'The deal rotation must be a list of known passes.' }, { status: 400 });
+    }
+    if (setting.key === PASS_FINDER_SETTING_KEY && setting.value !== 'true' && setting.value !== 'false') {
+      return NextResponse.json({ error: 'Pass Finder must be on or off.' }, { status: 400 });
+    }
     if (setting.key === 'daily_spin_reset_hour' && (!/^\d{1,2}$/.test(setting.value) || Number(setting.value) > 23)) {
       return NextResponse.json({ error: 'Spin reset hour must be a whole IST hour from 0 to 23.' }, { status: 400 });
     }

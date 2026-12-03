@@ -1,4 +1,5 @@
 export const GUILD_MEMBERSHIP_TYPES = ['GUILD_HERO', 'GUILD_MASTER'] as const;
+export const GUILD_PLAN_SETTING_KEY = 'guild_membership_plans';
 export type GuildMembershipType = (typeof GUILD_MEMBERSHIP_TYPES)[number];
 export const GUILD_MEMBERSHIP_DISCOUNT_PERCENTAGE = 50;
 

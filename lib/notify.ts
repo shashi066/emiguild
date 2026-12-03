@@ -34,21 +34,6 @@ export interface BookingNotifyPayload {
   notes?:           string | null;
 }
 
-export interface ArtifactAwardEmailPayload {
-  bookingId: string;
-  customerName: string;
-  customerEmail: string;
-  stationName: string;
-  date: string;
-  startTime: string;
-  endTime: string;
-  duration: number;
-  artifactName: string;
-  setName: string;
-  rarity: string;
-  slotType: string;
-}
-
 export interface WatchPartyInviteEmailPayload {
   customerName: string;
   customerEmail: string;
@@ -79,10 +64,6 @@ export function escapeHtml(value: string) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#039;');
-}
-
-function artifactSlotLabel(slotType: string) {
-  return slotType.charAt(0) + slotType.slice(1).toLowerCase();
 }
 
 function membershipLabel(type: string) {
@@ -362,73 +343,6 @@ export async function notifyUserWatchPartyInvite(payload: WatchPartyInviteEmailP
     });
   } catch (error) {
     console.error('[notify] Failed to send Watch Party invite email:', error);
-  }
-}
-
-export async function notifyUserArtifactAward(payload: ArtifactAwardEmailPayload) {
-  if (!GMAIL_USER || !GMAIL_APP_PASS || !payload.customerEmail) return;
-
-  const rarityColors: Record<string, string> = {
-    PLATINUM: '#c7a7ff',
-    GOLD: '#f4cf58',
-    SILVER: '#8edbed',
-    BRONZE: '#d58a52',
-  };
-  const customerName = escapeHtml(payload.customerName);
-  const stationName = escapeHtml(payload.stationName);
-  const artifactName = escapeHtml(payload.artifactName);
-  const setName = escapeHtml(payload.setName);
-  const rarity = escapeHtml(payload.rarity);
-  const slot = escapeHtml(artifactSlotLabel(payload.slotType));
-  const bookingId = escapeHtml(payload.bookingId.slice(-8).toUpperCase());
-  const rarityColor = rarityColors[payload.rarity] ?? '#c4b5fd';
-  const siteUrl = APP_URL || 'https://emiguild.in';
-  const armoryUrl = `${siteUrl}/armory`;
-
-  const html = `
-    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;background:#0f0f1a;color:#e5e7eb;border-radius:12px;overflow:hidden;border:1px solid #2d2d4e;">
-      <div style="background:linear-gradient(135deg,#6c63ff,#00e676);padding:24px 28px;text-align:center;">
-        ${APP_URL ? `<img src="${APP_URL}/images/logoImage.png" alt="EMI Guild" style="height:56px;margin-bottom:12px;object-fit:contain;" />` : ''}
-        <h1 style="margin:0;font-size:1.3rem;color:#fff;font-weight:800;letter-spacing:1px;">⚔️ Check-In Reward — ${artifactName}</h1>
-        <p style="margin:4px 0 0;color:rgba(255,255,255,0.85);font-size:0.85rem;">${fmt(payload.startTime)} → ${fmt(payload.endTime)} session checked in</p>
-      </div>
-      <div style="padding:24px 28px;">
-        <p style="margin:0 0 18px;line-height:1.6;">Hi ${customerName}, your check-in just paid off.</p>
-        <p style="margin:0 0 8px;color:#9ca3af;font-size:0.72rem;font-weight:800;text-transform:uppercase;">Booking Details</p>
-        <table style="width:100%;border-collapse:collapse;font-size:0.9rem;margin-bottom:22px;">
-          <tr><td style="padding:7px 0;color:#9ca3af;width:120px;">Booking</td><td style="padding:7px 0;font-weight:700;">#${bookingId}</td></tr>
-          <tr><td style="padding:7px 0;color:#9ca3af;">Station</td><td style="padding:7px 0;">${stationName}</td></tr>
-          <tr><td style="padding:7px 0;color:#9ca3af;">Date</td><td style="padding:7px 0;">${fmtDate(payload.date)}</td></tr>
-          <tr><td style="padding:7px 0;color:#9ca3af;">Session</td><td style="padding:7px 0;">${fmt(payload.startTime)} – ${fmt(payload.endTime)} (${payload.duration}h)</td></tr>
-        </table>
-        <p style="margin:0 0 6px;color:${rarityColor};font-size:0.72rem;font-weight:800;text-transform:uppercase;">Your Check-In Drop</p>
-        <h2 style="margin:0 0 14px;color:#fff;font-size:1.25rem;">${artifactName}</h2>
-        <table style="width:100%;border-collapse:collapse;font-size:0.9rem;margin-bottom:22px;">
-          <tr><td style="padding:8px 0;color:#9ca3af;width:120px;">Artifact</td><td style="padding:8px 0;font-weight:700;color:${rarityColor};">${artifactName}</td></tr>
-          <tr><td style="padding:8px 0;color:#9ca3af;">Set</td><td style="padding:8px 0;">${setName}</td></tr>
-          <tr><td style="padding:8px 0;color:#9ca3af;">Rarity</td><td style="padding:8px 0;color:${rarityColor};font-weight:700;">${rarity}</td></tr>
-          <tr><td style="padding:8px 0;color:#9ca3af;">Slot</td><td style="padding:8px 0;">${slot}</td></tr>
-        </table>
-        <p style="margin:0 0 20px;text-align:center;font-weight:700;line-height:1.55;color:${rarityColor};">One piece closer. Complete your sets for a chance to unlock a Bronze Pass (10 Hours).</p>
-        <div style="text-align:center;">
-          <a href="${armoryUrl}" style="display:inline-block;padding:12px 20px;background:${rarityColor};color:#0b0b12;text-decoration:none;border-radius:6px;font-weight:800;">VIEW MY ARMORY</a>
-        </div>
-      </div>
-      <div style="padding:16px 28px;background:#0a0a14;font-size:0.75rem;color:#4b5563;text-align:center;">
-        Automated reward notification from EMI Guild Booking System.
-      </div>
-    </div>
-  `;
-
-  try {
-    await transporter.sendMail({
-      from: `"EMI Guild Armory" <${GMAIL_USER}>`,
-      to: payload.customerEmail,
-      subject: `Checked in + ${payload.rarity} drop: ${payload.artifactName}`,
-      html,
-    });
-  } catch (err) {
-    console.error('[notify] Failed to send artifact award email:', err);
   }
 }
 

@@ -5,8 +5,9 @@ import HeroButton from './HeroButton';
 import { useHomeHeroReady } from './HomeLoadingBoundary';
 import { Award, Calendar, Gamepad2, Monitor, Package, ShoppingBag, Tv } from 'lucide-react';
 import type { Ps5RentalAvailability } from '@/lib/ps5-rental';
+import type { ReactNode } from 'react';
 
-export default function HeroActions({ ps5RentalStatus }: { ps5RentalStatus: Ps5RentalAvailability }) {
+export default function HeroActions({ ps5RentalStatus, passAction }: { ps5RentalStatus: Ps5RentalAvailability; passAction?: ReactNode }) {
   useHomeHeroReady();
   return (
     <div className="hero-actions">
@@ -21,7 +22,7 @@ export default function HeroActions({ ps5RentalStatus }: { ps5RentalStatus: Ps5R
         />
       )}
       <HeroButton label="View Stations" icon={Monitor} targetId="stations" variant="station" />
-      <HeroButton label="Monthly Passes" icon={Award} href="/passes" variant="pass" />
+      {passAction ?? <HeroButton label="Monthly Passes" icon={Award} href="/passes" variant="pass" />}
       <HeroButton label="Available Games" icon={Gamepad2} href="/games" variant="games" />
       <HeroButton label="Watch Party" icon={Tv} href="/watch-party" variant="watch" className="watch-party-btn" />
       <div className="hero-reward-actions" role="group" aria-label="Reward shortcuts">

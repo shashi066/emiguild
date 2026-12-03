@@ -96,7 +96,10 @@ export default function MyBookingsPage() {
     }
   };
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'pass') setActiveTab('pass');
+    fetchData();
+  }, []);
   useEffect(() => {
     if (activeTab !== 'rental') return;
     const controller = new AbortController();

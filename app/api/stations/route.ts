@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { invalidateAssistantKnowledge } from '@/lib/assistant/knowledge-cache';
+import { invalidateStationRates } from '@/lib/public-catalog-cache';
 
 export async function GET() {
   const session = await auth();
@@ -53,5 +54,6 @@ export async function POST(req: NextRequest) {
   });
 
   invalidateAssistantKnowledge();
+  invalidateStationRates();
   return NextResponse.json({ station }, { status: 201 });
 }

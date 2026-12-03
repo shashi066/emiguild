@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import { prisma } from '../../lib/prisma';
-import { checkInBookingWithArtifact, getArmoryState, getArmoryToday, redeemArmoryTicket } from '../../lib/armory';
+import { checkInBooking, getArmoryState, getArmoryToday, redeemArmoryTicket } from '../../lib/armory';
 import {
   DEFAULT_TOWER_RED_CARDS_PER_FLOOR,
   DEFAULT_TOWER_REWARDS,
@@ -278,13 +278,17 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
         (error: TowerError) => error.code === 'INVALID_CHECKIN',
       );
       const unlinked = await booking(null, 'CONFIRMED', null);
-      const firstUnlinkedCheckIn = await checkInBookingWithArtifact(unlinked.id);
-      const retriedUnlinkedCheckIn = await checkInBookingWithArtifact(unlinked.id);
-      assert.ok(firstUnlinkedCheckIn.booking.checkedInAt);
+      const firstUnlinkedCheckIn = await checkInBooking(unlinked.id);
+      const retriedUnlinkedCheckIn = await checkInBooking(unlinked.id);
+      assert.ok(firstUnlinkedCheckIn.checkedInAt);
       assert.equal(
-        retriedUnlinkedCheckIn.booking.checkedInAt?.toISOString(),
-        firstUnlinkedCheckIn.booking.checkedInAt?.toISOString(),
+        retriedUnlinkedCheckIn.checkedInAt?.toISOString(),
+        firstUnlinkedCheckIn.checkedInAt?.toISOString(),
       );
+      const linked = await booking(owner.id, 'CONFIRMED');
+      const linkedCheckIn = await checkInBooking(linked.id, admin.id);
+      assert.equal(linkedCheckIn.status, 'CHECKED_IN');
+      assert.equal(await prisma.armoryDailyClaim.count({ where: { id: `checkin_${linked.id}` } }), 0);
       await assert.rejects(
         () => grantTowerToken(unlinked.id, { id: admin.id, role: 'ADMIN' }),
         (error: TowerError) => error.code === 'NO_LINKED_USER',

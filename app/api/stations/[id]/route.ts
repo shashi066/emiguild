@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { invalidateAssistantKnowledge } from '@/lib/assistant/knowledge-cache';
+import { invalidateStationRates } from '@/lib/public-catalog-cache';
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -27,6 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     });
 
     invalidateAssistantKnowledge();
+    invalidateStationRates();
     return NextResponse.json({ station });
   } catch (err) {
     console.error('[PATCH /api/stations/:id]', err);
@@ -43,5 +45,6 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   await prisma.station.update({ where: { id }, data: { isActive: false } });
   invalidateAssistantKnowledge();
+  invalidateStationRates();
   return NextResponse.json({ success: true });
 }

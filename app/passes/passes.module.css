@@ -1,0 +1,106 @@
+.page { min-height: 100vh; padding: 24px 0 56px; background: var(--pass-bg); }
+.pageHeader { display: grid; justify-items: start; gap: 6px; padding-block: 0 18px; }
+.pageHeader h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 4rem); font-weight: 900; letter-spacing: -.04em; line-height: 1.02; }
+.eyebrow { margin: 12px 0 0; color: var(--pass-muted); font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.lede { margin: 0; color: var(--pass-muted); font-size: 1rem; }
+.backHome {
+  display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 0 14px;
+  border: 1px solid var(--pass-line); border-radius: 999px; color: var(--pass-text); font-size: .9rem; font-weight: 700;
+}
+.backHome:hover { border-color: var(--pass-accent); }
+.backHome:focus-visible, .compareScroll:focus-visible, .compare a:focus-visible { outline: 2px solid var(--pass-text); outline-offset: 2px; }
+/* minmax(0, 1fr) and min-width: 0 stop a wide comparison table from widening the page on phones. */
+.content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+
+/* Tabs */
+.tabs { display: grid; gap: 16px; min-width: 0; }
+.tabList {
+  display: flex;
+  gap: 4px;
+  max-width: 520px;
+  padding: 4px;
+  border: 1px solid var(--pass-line);
+  border-radius: 999px;
+  background: var(--pass-surface);
+}
+.tabList button {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pass-muted);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tabList button[aria-selected="true"] { background: var(--pass-text); color: #000; }
+.tabList button:focus-visible { outline: 2px solid var(--pass-accent); outline-offset: 2px; }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.panel[hidden] { display: none; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }
+.anchor { min-width: 0; scroll-margin-top: 84px; }
+.anchor:target > article { outline: 2px solid var(--pass-accent); outline-offset: 3px; }
+
+/* Pay as you go: the quiet baseline every saving is measured against */
+.payg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 14px 16px;
+  border: 1px dashed var(--pass-line);
+  border-radius: 14px;
+}
+.payg h3, .payg p { margin: 0; }
+.payg h3 { font-size: 1rem; }
+.payg > div { flex: 1 1 180px; }
+.payg > div p { color: var(--pass-muted); font-size: .84rem; }
+.paygRate { font-size: 1.3rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.paygRate span { color: var(--pass-muted); font-size: .7em; font-weight: 500; }
+.paygLink {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px;
+  border: 1px solid var(--pass-line); border-radius: 999px; color: var(--pass-text); font-weight: 700;
+}
+.paygLink:hover { border-color: var(--pass-accent); }
+
+/* Comparison table */
+.compare h3 { margin: 6px 0 8px; font-size: 1rem; }
+.compareScroll { overflow-x: auto; border: 1px solid var(--pass-line); border-radius: 12px; }
+.compare table { width: 100%; min-width: 420px; border-collapse: collapse; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.compare th, .compare td { padding: 10px 12px; text-align: start; border-bottom: 1px solid var(--pass-line); white-space: nowrap; }
+.compare tbody tr:last-child th, .compare tbody tr:last-child td { border-bottom: 0; }
+.compare tbody th { color: var(--pass-muted); font-weight: 600; }
+.compare thead a { display: inline-flex; align-items: center; min-height: 44px; color: var(--pass-accent); font-weight: 800; }
+.compare > .muted { margin: 8px 0 0; }
+
+/* FAQ */
+.faq h2 { margin: 12px 0 10px; font-size: 1.3rem; }
+.faq dl { display: grid; gap: 14px; margin: 0; }
+.faq dt { font-weight: 700; }
+.faq dd { margin: 2px 0 0; color: var(--pass-muted); line-height: 1.5; }
+.footnote { margin: 18px 0 0; color: var(--pass-muted); font-size: .84rem; line-height: 1.6; }
+.footnote a { color: var(--pass-accent); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Plan finder (off unless enabled in admin) */
+.finder { padding: 14px; border-radius: 12px; border: 1px solid var(--pass-line); background: var(--pass-surface); }
+.finder summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 700; }
+.finder p { margin: 0 0 8px; }
+.finderFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; margin: 10px 0; }
+.finderFields label { display: grid; gap: 4px; }
+.finderFields input, .finderFields select {
+  width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--pass-line); border-radius: 8px;
+  background: var(--pass-bg); color: var(--pass-text); font-size: 16px;
+}
+.muted { color: var(--pass-muted); font-size: .8rem; }
+
+/* Terms page */
+.terms { max-width: 720px; }
+.terms h2 { margin: 18px 0 6px; }
+.terms p { margin: 0 0 10px; color: var(--pass-muted); line-height: 1.6; }
+.terms a { color: var(--pass-accent); text-decoration: underline; }
+
+@media (max-width: 540px) {
+  .page { padding-top: 12px; }
+  .content { gap: 16px; }
+}
