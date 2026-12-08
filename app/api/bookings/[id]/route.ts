@@ -33,6 +33,7 @@ import {
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 type BookingBenefitMode = 'STANDARD' | 'HOUR_PASS' | 'GUILD';
 
@@ -486,11 +487,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         if (!currentStation?.isActive || !isPsvr2Station(currentStation)) {
           throw new BookingUpdateError('Station not found or inactive.', 404, 'STATION_UNAVAILABLE');
         }
-        const packagePrice = stationSessionPrice(currentStation, duration);
+        const samePackage = currentBooking.stationId === stationId && currentBooking.duration === duration;
+        const psvr2DiscountPercent = samePackage ? 0 : await loadPsvr2DiscountPercent(tx);
+        const packagePrice = stationSessionPrice({ ...currentStation, psvr2DiscountPercent }, duration);
         if (packagePrice === null) throw new BookingUpdateError('Choose an available PSVR2 package.', 400, 'INVALID_PACKAGE');
-        totalPrice = currentBooking.stationId === stationId && currentBooking.duration === duration
-          ? currentBooking.totalPrice
-          : packagePrice;
+        totalPrice = samePackage ? currentBooking.totalPrice : packagePrice;
       }
       if ((psvr2 || isPsvr2Station(currentBooking.station))
         && currentBooking.paymentStatus === 'PAID' && totalPrice !== currentBooking.totalPrice) {

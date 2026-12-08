@@ -3,7 +3,7 @@ import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { loadActiveSpecialOpening } from '@/lib/special-opening-server';
 import { parsePs5RentalPrice, resolvePs5RentalAvailability } from '@/lib/ps5-rental';
 import { PUBLIC_HELP_TOPICS } from './public-help';
-import { getPsvr2Packages, isPsvr2Station } from '@/lib/station-booking';
+import { effectivePsvr2DiscountPercent, getPsvr2Packages, isPsvr2Station, PSVR2_PROMOTION_SETTING_KEY } from '@/lib/station-booking';
 
 // No user/session arguments and no private tables. Never replace with page
 // fetching or the broad /api/settings response, which is not a knowledge allowlist.
@@ -15,16 +15,17 @@ export async function loadPublicKnowledge() {
       console.error('[assistant] Guild plan settings unavailable:', error);
       return [];
     }),
-    prisma.setting.findMany({ where: { key: { in: ['controller_price', 'ps5_rental_status', 'ps5_rental_enabled', 'ps5_rental_price_per_day', 'ps5_rental_extra_controller'] } }, select: { key: true, value: true } }),
+    prisma.setting.findMany({ where: { key: { in: ['controller_price', 'ps5_rental_status', 'ps5_rental_enabled', 'ps5_rental_price_per_day', 'ps5_rental_extra_controller', PSVR2_PROMOTION_SETTING_KEY] } }, select: { key: true, value: true } }),
     loadActiveSpecialOpening(),
   ]);
   const values = Object.fromEntries(settings.map(({ key, value }) => [key, value]));
   const controllerPrice = Number(values.controller_price ?? 0) || 0;
+  const psvr2DiscountPercent = effectivePsvr2DiscountPercent(values[PSVR2_PROMOTION_SETTING_KEY]);
   return {
     topics: PUBLIC_HELP_TOPICS,
     publicFacts: {
       currency: 'INR', stations: stations.map(station => isPsvr2Station(station)
-        ? { name: station.name, packages: getPsvr2Packages(station).map(({ minutes, price }) => ({ minutes, price })) }
+        ? { name: station.name, packages: getPsvr2Packages({ ...station, psvr2DiscountPercent }).map(({ minutes, price }) => ({ minutes, price })) }
         : { name: station.name, hourlyRate: station.hourlyRate, minDuration: station.minDuration, hasControllers: station.hasControllers }),
       extraControllerPricePerHour: Number.isFinite(controllerPrice) && controllerPrice >= 0 ? controllerPrice : null,
       games: games.slice(0, 200), catalogueMayBeIncomplete: games.length > 200,

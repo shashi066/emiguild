@@ -13,7 +13,7 @@ import {
   validatePublicBookingTime,
 } from '../../lib/public-booking-time';
 import { validateAdminWalkinTime } from '../../lib/admin-walkin-time';
-import { getPsvr2Packages, readPsvr2Rates, stationSessionPrice } from '../../lib/station-booking';
+import { effectivePsvr2DiscountPercent, getPsvr2Packages, readPsvr2Promotion, readPsvr2Rates, stationSessionPrice } from '../../lib/station-booking';
 import { getTimeSlotsForDate } from '../../lib/utils';
 
 function assertRejectedWith(
@@ -74,31 +74,37 @@ test('adds India calendar days without using the device timezone', () => {
   assert.equal(addIndiaCalendarDays('not-a-date', 1), null);
 });
 
-test('uses half-price PSVR2 booking rates only between the December 2026 IST boundaries', () => {
+test('uses the saved PSVR2 discount instead of the calendar date', () => {
   const base = { trial: 150, standard: 300, extended: 600 };
   const station = { bookingProfile: 'PSVR2', hourlyRate: 600, psvr2Rates: JSON.stringify(base) };
-  const before = new Date('2026-11-30T18:29:59.999Z');
-  const start = new Date('2026-11-30T18:30:00Z');
-  const last = new Date('2026-12-31T18:29:59.999Z');
-  const end = new Date('2026-12-31T18:30:00Z');
+  const priceWith = (value: string | undefined) => ({ ...station, psvr2DiscountPercent: effectivePsvr2DiscountPercent(value) });
+  const promo = priceWith(undefined);
+  const off = priceWith('{"enabled":false,"percent":25}');
+  const custom = priceWith('{"enabled":true,"percent":25}');
 
-  for (const now of [start, last]) {
-    assert.deepEqual(getPsvr2Packages(station, now).map(({ price, regularPrice }) => [price, regularPrice]), [[75, 150], [150, 300], [300, 600]]);
-    assert.deepEqual([0.25, 0.5, 1].map(duration => stationSessionPrice(station, duration, now)), [75, 150, 300]);
-  }
-  for (const now of [before, end]) {
-    const packages = getPsvr2Packages(station, now);
-    assert.deepEqual(packages.map(pkg => pkg.price), [150, 300, 600]);
-    assert.ok(packages.every(pkg => !Object.hasOwn(pkg, 'regularPrice')));
-  }
+  assert.deepEqual(getPsvr2Packages(promo).map(({ price, regularPrice, discountPercent }) => [price, regularPrice, discountPercent]),
+    [[75, 150, 50], [150, 300, 50], [300, 600, 50]]);
+  assert.deepEqual([0.25, 0.5, 1].map(duration => stationSessionPrice(promo, duration)), [75, 150, 300]);
+  assert.deepEqual(getPsvr2Packages(custom).map(pkg => pkg.price), [112, 225, 450]);
+  const regularPackages = getPsvr2Packages(off);
+  assert.deepEqual(regularPackages.map(pkg => pkg.price), [150, 300, 600]);
+  assert.ok(regularPackages.every(pkg => !Object.hasOwn(pkg, 'regularPrice') && !Object.hasOwn(pkg, 'discountPercent')));
   assert.deepEqual(readPsvr2Rates(station.psvr2Rates), base);
-  assert.equal(stationSessionPrice({ ...station, bookingProfile: 'STANDARD' }, 1, start), 600);
-  assert.equal(stationSessionPrice(station, 1.5, start), null);
+  assert.equal(stationSessionPrice({ ...promo, bookingProfile: 'STANDARD' }, 1), 600);
+  assert.equal(stationSessionPrice(promo, 1.5), null);
+});
+
+test('retains the configured PSVR2 percentage when off and uses regular prices for malformed settings', () => {
+  assert.deepEqual(readPsvr2Promotion('{"enabled":false,"percent":25}'), { enabled: false, percent: 25 });
+  assert.equal(effectivePsvr2DiscountPercent('{"enabled":true,"percent":99}'), 99);
+  for (const invalid of ['', '{', '{"enabled":"true","percent":50}', '{"enabled":true,"percent":100}', '{"enabled":true,"percent":0.5}']) {
+    assert.equal(effectivePsvr2DiscountPercent(invalid), 0);
+  }
 });
 
 test('keeps promotional rates positive whole rupees and omits an unchanged regular rate', () => {
-  const station = { bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify({ trial: 1, standard: 151, extended: 600 }) };
-  const packages = getPsvr2Packages(station, new Date('2026-12-15T00:00:00+05:30'));
+  const station = { bookingProfile: 'PSVR2', psvr2DiscountPercent: 50, psvr2Rates: JSON.stringify({ trial: 1, standard: 151, extended: 600 }) };
+  const packages = getPsvr2Packages(station);
   assert.deepEqual(packages.map(({ price, regularPrice }) => [price, regularPrice]), [[1, undefined], [75, 151], [300, 600]]);
 });
 

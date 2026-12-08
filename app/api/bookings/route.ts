@@ -34,6 +34,7 @@ import { rewardTransaction as runSerializableTransaction, requestIdSchema, recei
 import { applyHappyTicket } from '@/lib/happy-tickets';
 import { getActiveFnbSubtotals } from '@/lib/fnb';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const CONTROLLER_PASS_TYPES = new Set(['BRONZE', 'SILVER', 'GOLD']);
 const SIMULATOR_PASS_TYPES = new Set(['BLACK', 'APEX']);
@@ -373,12 +374,14 @@ export async function POST(req: NextRequest) {
         if (replay) return { ...replay, recovered: true };
       }
       let sessionPrice = station.hourlyRate * duration;
+      let psvr2DiscountPercent: number | undefined;
       if (psvr2) {
         const currentStation = await tx.station.findUnique({ where: { id: stationId } });
         if (!currentStation?.isActive || !isPsvr2Station(currentStation)) {
           throw new BookingCreationError('Station not found or inactive', 404, 'STATION_UNAVAILABLE');
         }
-        const packagePrice = stationSessionPrice(currentStation, duration, requestTime);
+        psvr2DiscountPercent = await loadPsvr2DiscountPercent(tx);
+        const packagePrice = stationSessionPrice({ ...currentStation, psvr2DiscountPercent }, duration);
         if (packagePrice === null) {
           throw new BookingCreationError('Choose an available PSVR2 package.', 400, 'INVALID_PACKAGE');
         }
@@ -388,7 +391,7 @@ export async function POST(req: NextRequest) {
         sessionPrice = packagePrice;
       }
       if (assistantAction?.action === 'BOOKING') {
-        const freshQuote = await quoteBooking(session.user.id, assistantAction.draft, tx);
+        const freshQuote = await quoteBooking(session.user.id, assistantAction.draft, tx, psvr2DiscountPercent);
         if (quoteFingerprint(freshQuote) !== assistantAction.quoteHash
           || (!psvr2 && freshQuote.hourlyRate !== station.hourlyRate) || freshQuote.controllerCharge !== controllerCharge) {
           throw new BookingCreationError('The quote changed. Please review it again.', 409, 'QUOTE_STALE');

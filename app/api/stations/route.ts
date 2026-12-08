@@ -3,7 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { invalidateAssistantKnowledge } from '@/lib/assistant/knowledge-cache';
 import { invalidateStationRates } from '@/lib/public-catalog-cache';
-import { PSVR2_PROFILE, psvr2RatesSchema } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
+import { isPsvr2Station, PSVR2_PROFILE, psvr2RatesSchema } from '@/lib/station-booking';
 
 export async function GET() {
   const session = await auth();
@@ -30,7 +31,11 @@ export async function GET() {
     },
     orderBy: { position: 'asc' },
   });
-  return NextResponse.json({ stations });
+  if (!stations.some(isPsvr2Station)) return NextResponse.json({ stations });
+  const psvr2DiscountPercent = await loadPsvr2DiscountPercent();
+  return NextResponse.json({
+    stations: stations.map(station => isPsvr2Station(station) ? { ...station, psvr2DiscountPercent } : station),
+  });
 }
 
 export async function POST(req: NextRequest) {

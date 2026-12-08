@@ -31,9 +31,11 @@ import {
   PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY, type DealPick,
 } from '@/lib/pass-deal';
 import type { PassOfferId } from '@/lib/pass-offers';
+import { PSVR2_PROMOTION_SETTING_KEY, psvr2PromotionSchema, readPsvr2Promotion } from '@/lib/station-booking';
 
 const SETTINGS_SEARCH = {
   home_popup: ['venue', 'home popup daily pass deal gta announcement whatsapp'],
+  psvr2_promotion: ['venue', 'psvr2 playstation vr2 promotion discount offer percentage'],
   ai_config: ['assistant', 'emiily ai api key model daily request limit'],
   controller_price: ['venue', 'extra controller price booking charge'],
   venue_capacity: ['venue', 'venue capacity simultaneous booking screens'],
@@ -47,7 +49,7 @@ const SETTINGS_SEARCH = {
 } as const;
 
 type Setting = { id: string; key: string; value: string; label: string | null };
-type ModalId  = 'home_popup' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
+type ModalId  = 'home_popup' | 'psvr2_promotion' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
 type SettingsCategory = 'all' | 'venue' | 'rentals' | 'assistant';
 const SETTINGS_TABS: Array<{ id: SettingsCategory; label: string }> = [
   { id: 'all', label: 'All settings' }, { id: 'venue', label: 'Venue & Booking' },
@@ -71,6 +73,7 @@ export default function AdminSettingsPage() {
   const [category, setCategory] = useState<SettingsCategory>('all');
   const [search, setSearch] = useState('');
   const [popupDraft, setPopupDraft] = useState<HomePopupConfig | null>(null);
+  const [psvr2PromoDraft, setPsvr2PromoDraft] = useState<{ enabled: boolean; percent: string } | null>(null);
   const [psvr2Stations, setPsvr2Stations] = useState<HomePopupStation[]>([]);
   const [payAsYouGoRates, setPayAsYouGoRates] = useState<PayAsYouGoRates>({ ps5: null, racing: null });
   const [todaysPick, setTodaysPick] = useState<DealPick | null>(null);
@@ -113,11 +116,14 @@ export default function AdminSettingsPage() {
       setPopupDraft(parseHomePopup(settings[HOME_POPUP_SETTING_KEY]));
       setDealDraft({ enabled: parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY]), pool: parseDealPool(settings[PASS_DEAL_POOL_KEY]) });
     }
+    if (id === 'psvr2_promotion') {
+      setPsvr2PromoDraft({ enabled: psvr2Promotion.enabled, percent: String(psvr2Promotion.percent) });
+    }
     setDraft(nextDraft);   // seed draft with current saved values
     setModalId(id);
   };
 
-  const closeModal = () => { setModalId(null); setDraft({}); setPopupDraft(null); setDealDraft(null); };
+  const closeModal = () => { setModalId(null); setDraft({}); setPopupDraft(null); setDealDraft(null); setPsvr2PromoDraft(null); };
 
   const persist = async (payload: { key: string; value: string; label: string }[]) => {
     setSaving(true);
@@ -221,8 +227,17 @@ export default function AdminSettingsPage() {
   };
 
   const homePopup = parseHomePopup(settings[HOME_POPUP_SETTING_KEY]);
-  const psvr2Preset = psvr2Stations.map(createPsvr2PopupPreset).find(preset => preset !== null);
-  const popupPreview = popupDraft ? resolveHomePopup(popupDraft, psvr2Stations) : null;
+  const psvr2Promotion = readPsvr2Promotion(settings[PSVR2_PROMOTION_SETTING_KEY]);
+  const psvr2DiscountPercent = psvr2Promotion.enabled ? psvr2Promotion.percent : 0;
+  const pricedPsvr2Stations = psvr2Stations.map(station => ({ ...station, psvr2DiscountPercent }));
+  const psvr2Preset = pricedPsvr2Stations.map(createPsvr2PopupPreset).find(preset => preset !== null);
+  const popupPreview = popupDraft ? resolveHomePopup(popupDraft, pricedPsvr2Stations) : null;
+  const savePsvr2Promotion = () => {
+    if (!psvr2PromoDraft) return;
+    const promo = psvr2PromotionSchema.safeParse({ ...psvr2PromoDraft, percent: Number(psvr2PromoDraft.percent) });
+    if (!promo.success) return showToast('error', 'Enter a whole discount percentage from 1 to 99.');
+    return persist([{ key: PSVR2_PROMOTION_SETTING_KEY, value: JSON.stringify(promo.data), label: 'PSVR2 Promotion' }]);
+  };
   const passOffers = buildPassOffers(normalizeGuildMembershipPlans(parseJson(settings[GUILD_PLAN_SETTING_KEY])), payAsYouGoRates, settings);
   const dailyDeal = dealFromPick(todaysPick, passOffers, payAsYouGoRates);
   const dealOn = parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY]);
@@ -322,6 +337,14 @@ export default function AdminSettingsPage() {
             value={popupStatus}
             badge={dailyDeal ? 'active' : undefined}
             onEdit={() => openModal('home_popup')}
+          />}
+          {visible('psvr2_promotion') && <SettingCard
+            icon={<AnnouncementIcon kind="psvr2" />}
+            title="PSVR2 Promotion"
+            description="Set the discount for new PlayStation VR2 bookings and walk-ins."
+            value={psvr2Promotion.enabled ? `${psvr2Promotion.percent}% off` : 'Off · Regular prices'}
+            badge={psvr2Promotion.enabled ? 'active' : undefined}
+            onEdit={() => openModal('psvr2_promotion')}
           />}
 
           {/* ── Controller Price ── */}
@@ -583,6 +606,23 @@ export default function AdminSettingsPage() {
                     : 'Choose a valid 30-minute time earlier than normal opening.'
                   : 'Normal public opening hours remain active.'}
               </span>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {modalId === 'psvr2_promotion' && psvr2PromoDraft && (
+        <Modal title="PSVR2 Promotion" icon={<AnnouncementIcon kind="psvr2" />} onClose={closeModal} onSave={savePsvr2Promotion} saving={saving}>
+          <div style={{ display: 'grid', gap: 'var(--space-md)' }}>
+            <PopupSwitch label="Enable PSVR2 promotion" on={psvr2PromoDraft.enabled}
+              hint="Turn it off to restore the regular prices set under Stations."
+              onToggle={() => setPsvr2PromoDraft({ ...psvr2PromoDraft, enabled: !psvr2PromoDraft.enabled })} />
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" htmlFor="psvr2-promotion-percent">Discount percentage</label>
+              <input id="psvr2-promotion-percent" type="number" min={1} max={99} step={1} className="form-input"
+                value={psvr2PromoDraft.percent} aria-describedby="psvr2-promotion-percent-help"
+                onChange={event => setPsvr2PromoDraft({ ...psvr2PromoDraft, percent: event.target.value })} />
+              <small id="psvr2-promotion-percent-help" className="form-helper">Enter a whole percentage from 1 to 99.</small>
             </div>
           </div>
         </Modal>

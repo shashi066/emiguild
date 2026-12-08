@@ -28,17 +28,24 @@ async function route(entry) {
   const filename=path.join(process.cwd(),'booking-fixture-route.cjs');const mod=new Module(filename,module);mod.filename=filename;mod.paths=module.paths;mod._compile(result.outputFiles[0].text,filename);return mod.exports;
 }
 const req=(method,body,origin='http://localhost')=>new NextRequest('http://localhost/api/bookings',{method,headers:{'Content-Type':'application/json',origin},body:JSON.stringify(body)});
-test('PSVR2 December bookings charge half the live rate and preserve booked totals after the IST cutoff', async (t) => {
+test('PSVR2 bookings use the saved promotion and preserve existing totals when it changes', async (t) => {
   const capacityKey = { key: 'venue_capacity' };
-  const previousCapacity = await prisma.setting.findUnique({ where: capacityKey });
+  const promotionKey = { key: 'psvr2_promotion' };
+  const [previousCapacity, previousPromotion] = await Promise.all([
+    prisma.setting.findUnique({ where: capacityKey }),
+    prisma.setting.findUnique({ where: promotionKey }),
+  ]);
   try {
-    const [create, update, walkin, freeze, slots, stations] = await Promise.all([
+    const [create, update, walkin, freeze, slots, stations, stationList, settings, assistant] = await Promise.all([
       route('app/api/bookings/route.ts'),
       route('app/api/bookings/[id]/route.ts'),
       route('app/api/admin/walkin/route.ts'),
       route('app/api/admin/freeze/route.ts'),
       route('app/api/slots/route.ts'),
       route('app/api/stations/[id]/route.ts'),
+      route('app/api/stations/route.ts'),
+      route('app/api/admin/settings/route.ts'),
+      route('lib/assistant/quote.ts'),
     ]);
     const suffix = randomUUID();
     const customer = await prisma.user.create({ data: { name: 'VR fixture', email: `vr-${suffix}@example.test`, password: 'test-only' } });
@@ -51,7 +58,6 @@ test('PSVR2 December bookings charge half the live rate and preserve booked tota
       bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify(regularRates),
     } });
     await prisma.setting.upsert({ where: capacityKey, create: { ...capacityKey, value: '1' }, update: { value: '1' } });
-    // Both sets of bookings are for January sessions. Only the time of purchase changes.
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T18:29:59Z') });
     const date = '2027-01-05';
     const trial = { stationId: headset.id, date, startTime: '14:15', duration: 0.25, expectedPackagePrice: 75 };
@@ -64,8 +70,20 @@ test('PSVR2 December bookings charge half the live rate and preserve booked tota
     };
     const post = (handler, payload, status) => response(handler.POST(req('POST', payload)), status);
     const getSlots = async (id) => (await response(slots.GET(new NextRequest(`http://localhost/api/slots?stationId=${id}&date=${date}`)), 200)).bookings;
+    const setPromotion = (value, status = 200) => response(settings.PUT(req('PUT', [{ ...promotionKey, value: JSON.stringify(value) }])), status);
+    const getStations = async () => (await response(stationList.GET(), 200)).stations;
 
     use(customer);
+    await setPromotion({ enabled: true, percent: 50 }, 403);
+    use(admin, 'ADMIN');
+    await setPromotion({ enabled: true, percent: 50.5 }, 400);
+    await setPromotion({ enabled: true, percent: 100 }, 400);
+    await setPromotion({ enabled: true, percent: 50 });
+
+    use(customer);
+    const publicStations = await getStations();
+    assert.equal(publicStations.find(station => station.id === headset.id).psvr2DiscountPercent, 50);
+    assert.equal(publicStations.find(station => station.id === screen.id).psvr2DiscountPercent, undefined);
     assert.equal((await post(create, { ...trial, date: '2027-01-31' }, 400)).code, 'DATE_OUT_OF_RANGE');
     const first = (await post(create, trial, 201)).booking;
     assert.equal(first.totalPrice, 75);
@@ -102,10 +120,21 @@ test('PSVR2 December bookings charge half the live rate and preserve booked tota
 
     t.mock.timers.setTime(Date.parse('2026-12-31T18:30:00Z'));
     use(customer);
-    assert.equal((await post(create, { ...trial, startTime: '17:00' }, 409)).code, 'PRICE_CHANGED');
-    assert.equal((await post(create, { ...trial, startTime: '17:00', expectedPackagePrice: 150 }, 201)).booking.totalPrice, 150);
-    assert.equal((await post(create, { ...trial, startTime: '17:15', duration: 0.5, expectedPackagePrice: 300 }, 201)).booking.totalPrice, 300);
-    assert.equal((await post(create, { ...trial, startTime: '17:45', duration: 1, expectedPackagePrice: 600 }, 201)).booking.totalPrice, 600);
+    const afterMidnight = (await post(create, { ...trial, startTime: '17:00' }, 201)).booking;
+    assert.equal(afterMidnight.totalPrice, 75);
+    const quoteDraft = { stationId: headset.id, date, startTime: '17:15', duration: 0.25, extraControllers: 0,
+      benefitMode: 'STANDARD', notes: null, hourPassId: null, appliedBenefitType: null };
+    assert.equal((await assistant.quoteBooking(customer.id, quoteDraft)).totalPrice, 75);
+
+    use(admin, 'ADMIN');
+    await setPromotion({ enabled: false, percent: 50 });
+    use(customer);
+    assert.equal((await getStations()).find(station => station.id === headset.id).psvr2DiscountPercent, 0);
+    assert.equal((await assistant.quoteBooking(customer.id, quoteDraft)).totalPrice, 150);
+    assert.equal((await post(create, { ...trial, startTime: '17:15' }, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await post(create, { ...trial, startTime: '17:15', expectedPackagePrice: 150 }, 201)).booking.totalPrice, 150);
+    assert.equal((await post(create, { ...trial, startTime: '17:30', duration: 0.5, expectedPackagePrice: 300 }, 201)).booking.totalPrice, 300);
+    assert.equal((await post(create, { ...trial, startTime: '18:00', duration: 1, expectedPackagePrice: 600 }, 201)).booking.totalPrice, 600);
 
     use(admin, 'ADMIN');
     const moved = (await response(update.PUT(req('PUT', {
@@ -113,6 +142,17 @@ test('PSVR2 December bookings charge half the live rate and preserve booked tota
     }), { params: Promise.resolve({ id: first.id }) }), 200)).booking;
     assert.equal(moved.totalPrice, 75);
     assert.equal(moved.endTime, '16:45');
+
+    await setPromotion({ enabled: true, percent: 25 });
+    const newWalkin = { ...trial, customerName: 'VR walk-in fixture', startTime: '16:45' };
+    assert.equal((await post(walkin, newWalkin, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await post(walkin, { ...newWalkin, expectedPackagePrice: 112 }, 201)).booking.totalPrice, 112);
+    const editDraft = { ...trial, startTime: '19:00', duration: 0.5, requestId: randomUUID(),
+      expectedUpdatedAt: afterMidnight.updatedAt, benefitMode: 'STANDARD' };
+    const editParams = { params: Promise.resolve({ id: afterMidnight.id }) };
+    const submitEdit = (expectedPackagePrice, status) => response(update.PUT(req('PUT', { ...editDraft, expectedPackagePrice }), editParams), status);
+    assert.equal((await submitEdit(150, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await submitEdit(225, 200)).booking.totalPrice, 225);
 
     await prisma.booking.update({ where: { id: first.id }, data: { paymentStatus: 'PAID' } });
     const legacyMove = await response(update.PUT(req('PUT', {
@@ -126,6 +166,8 @@ test('PSVR2 December bookings charge half the live rate and preserve booked tota
     delete globalThis.__bookingFixtureSession;
     if (previousCapacity) await prisma.setting.update({ where: capacityKey, data: { value: previousCapacity.value } });
     else await prisma.setting.deleteMany({ where: capacityKey });
+    if (previousPromotion) await prisma.setting.update({ where: promotionKey, data: { value: previousPromotion.value } });
+    else await prisma.setting.deleteMany({ where: promotionKey });
     await prisma.$disconnect();
     if (globalThis.prisma) await globalThis.prisma.$disconnect();
   }

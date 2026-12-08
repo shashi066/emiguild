@@ -11,6 +11,7 @@ import type { getSpinEligibility } from '@/lib/daily-spin';
 import { canCancelOwnBooking } from './customer-scope';
 import type { AssistantCard, BookingDraft } from '@/types/assistant';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep, type StationBookingProfile } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const availabilitySchema = z.object({
   stationId: z.string().max(100).optional(),
@@ -65,9 +66,10 @@ export async function getAvailability(raw: unknown) {
   if (!stations.length) return { date: firstDate, duration, quantity: args.quantity, slots: [] };
   const specialOpening = await loadActiveSpecialOpening(now);
   const lastDate = [addIndiaCalendarDays(firstDate, args.searchDays - 1)!, maxDate].sort()[0];
-  const [rangeBookings, capacitySetting] = await Promise.all([
+  const [rangeBookings, capacitySetting, psvr2DiscountPercent] = await Promise.all([
     prisma.booking.findMany({ where: { date: { gte: firstDate, lte: lastDate }, status: { not: 'CANCELLED' } }, select: { date: true, stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } } }),
     prisma.setting.findUnique({ where: { key: 'venue_capacity' } }),
+    stations.some(isPsvr2Station) ? loadPsvr2DiscountPercent() : 0,
   ]);
 
   for (let offset = 0; offset < args.searchDays; offset += 1) {
@@ -78,7 +80,7 @@ export async function getAvailability(raw: unknown) {
     const byTime = new Map<string, Array<{ stationId: string; stationName: string; startTime: string; endTime: string; hourlyRate?: number; sessionPrice: number; independent: boolean }>>();
     for (const station of stations) {
       if (!meetsStationMinimumDuration(duration, station.minDuration)) continue;
-      const sessionPrice = stationSessionPrice(station, duration, now);
+      const sessionPrice = stationSessionPrice({ ...station, psvr2DiscountPercent }, duration);
       if (sessionPrice == null) continue;
       const independent = isPsvr2Station(station);
       const step = stationSlotStep(station);

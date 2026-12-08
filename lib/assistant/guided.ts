@@ -9,6 +9,7 @@ import { getAvailability, getGames, prepareBooking, prepareCancellation, prepare
 import { getBookingOptions } from './quote';
 import { dateLabel, priceLabel, timeLabel, guidedStateSchema, HOME_OPTIONS } from './flow-state';
 import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 import type { GuidedState, GuidedView, GuidedOption } from '@/types/assistant';
 
 export async function getGuidedView(raw: unknown, context: { user: { id: string } | null }): Promise<GuidedView> {
@@ -63,8 +64,9 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
   }
 
   const stations = await prisma.station.findMany({ where: { isActive: true }, select: { id: true, name: true, hourlyRate: true, minDuration: true, hasControllers: true, bookingProfile: true, psvr2Rates: true }, orderBy: { position: 'asc' } });
+  const psvr2DiscountPercent = stations.some(isPsvr2Station) ? await loadPsvr2DiscountPercent() : 0;
   const stationPrice = (station: typeof stations[number]) => isPsvr2Station(station)
-    ? getPsvr2Packages(station).map(pkg => `${pkg.minutes} min · ${priceLabel(pkg.price)}`).join(' / ')
+    ? getPsvr2Packages({ ...station, psvr2DiscountPercent }).map(pkg => `${pkg.minutes} min · ${priceLabel(pkg.price)}`).join(' / ')
     : `${priceLabel(station.hourlyRate)}/hr · min ${station.minDuration} hr`;
   if (state.task === 'PRICES') return view('Stations & prices', stations.map((station) => ({
     label: station.name, detail: stationPrice(station), state: { task: 'BOOK', stationId: station.id },
@@ -110,7 +112,7 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
   if (!state.date) return view('Choose a date', dates.map((date) => option(dateLabel(date, today), { date })));
   const vr = isPsvr2Station(station);
   const durations = vr
-    ? getPsvr2Packages(station).map(pkg => pkg.minutes / 60)
+    ? getPsvr2Packages({ ...station, psvr2DiscountPercent }).map(pkg => pkg.minutes / 60)
     : Array.from({ length: 24 }, (_, i) => (i + 1) / 2).filter((d) => d >= station.minDuration);
   if (!durations.length) return view('No sessions available for this station.');
   const available = await getAvailability({ date: state.date, stationId: station.id, stationQuery: null, afterTime: null,
@@ -130,7 +132,7 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
         && (vr || !isVenueAtCapacityDuring(interval, sharedScreenBookings(bookings), capacity?.value));
     });
     return view(vr ? 'Choose a PSVR2 package' : 'Choose duration', valid.map(duration => option(
-      formatSessionDuration(duration), { duration }, priceLabel(stationSessionPrice(station, duration) ?? 0),
+      formatSessionDuration(duration), { duration }, priceLabel(stationSessionPrice({ ...station, psvr2DiscountPercent }, duration) ?? 0),
     )));
   }
   if (vr && state.extraControllers === undefined) return getGuidedView({

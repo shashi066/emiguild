@@ -19,7 +19,7 @@ import {
   formatPublicTimeLabel, getIndiaClock, getSpecialOpeningNotice,
   PUBLIC_BOOKING_CLOSE_MINUTES, PUBLIC_WEEKDAY_OPEN_MINUTES, PUBLIC_WEEKEND_OPEN_MINUTES,
 } from '@/lib/public-booking-time';
-import { getPsvr2Packages, PSVR2_PROFILE, psvr2BookingHref } from '@/lib/station-booking';
+import { effectivePsvr2DiscountPercent, getPsvr2Packages, PSVR2_PROFILE, PSVR2_PROMOTION_SETTING_KEY, psvr2BookingHref } from '@/lib/station-booking';
 import { loadActiveSpecialOpening } from '@/lib/special-opening-server';
 import { getTowerHomePrompt } from '@/lib/tower';
 import { resolvePs5RentalAvailability } from '@/lib/ps5-rental';
@@ -140,7 +140,7 @@ export default async function HomePage() {
     getStats(),
     sessionPromise,
     loadActiveSpecialOpening(now),
-    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', HOME_POPUP_SETTING_KEY] } } }),
+    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY] } } }),
     towerPromptPromise,
     pricingPromise,
     passSalesAvailable(),
@@ -149,8 +149,10 @@ export default async function HomePage() {
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);
   const dailyDeal = pricing?.deal ?? null;
-  const popup = resolveHomePopup(parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY]), vrStations, now);
-  const availableVrStations = vrStations.filter(station => station.isActive && getPsvr2Packages(station, now).length);
+  const psvr2DiscountPercent = effectivePsvr2DiscountPercent(homeSettingsMap[PSVR2_PROMOTION_SETTING_KEY]);
+  const pricedVrStations = vrStations.map(station => ({ ...station, psvr2DiscountPercent }));
+  const popup = resolveHomePopup(parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY]), pricedVrStations);
+  const availableVrStations = pricedVrStations.filter(station => station.isActive && getPsvr2Packages(station).length);
   const stations = [...availableVrStations, ...regularStations];
   const hasVrStations = availableVrStations.length > 0;
   const indiaClock = getIndiaClock(now);
@@ -308,7 +310,7 @@ export default async function HomePage() {
 
           <div className="stations-grid">
             {stations.map((station, i) => {
-              const packages = getPsvr2Packages(station, now);
+              const packages = getPsvr2Packages(station);
               const hasVrSessions = packages.length > 0;
               const description = hasVrSessions && station.description === 'Play in virtual reality with PlayStation VR2. Choose a quick trial or a longer session.'
                 ? 'Play in virtual reality with PlayStation VR2.'

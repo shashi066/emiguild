@@ -74,16 +74,21 @@ export default function WalkinBookingPage() {
   const [filterDate, setFilterDate] = useState('');
   const [filterStation, setFilterStation] = useState('');
 
+  const refreshStations = useCallback(async () => {
+    const response = await fetch('/api/stations', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Could not load stations.');
+    const data = await response.json();
+    setStations(data.stations ?? []);
+  }, []);
+
   useEffect(() => {
-    fetch('/api/stations')
-      .then((r) => r.json())
-      .then((d) => setStations(d.stations ?? []));
+    void refreshStations().catch(() => {});
     fetch('/api/settings')
       .then((r) => r.json())
       .then((d) => {
         if (d.controller_price) setControllerPrice(parseFloat(d.controller_price));
       });
-  }, []);
+  }, [refreshStations]);
 
   const loadBookings = useCallback(async () => {
     setLoading(true);
@@ -356,6 +361,7 @@ export default function WalkinBookingPage() {
       {showForm && (
         <WalkinBookingModal
           stations={stations}
+          refreshStations={refreshStations}
           controllerPrice={controllerPrice}
           onClose={() => setShowForm(false)}
           onCreated={(message) => {
@@ -371,12 +377,13 @@ export default function WalkinBookingPage() {
 
 type WalkinBookingModalProps = {
   stations: Station[];
+  refreshStations: () => Promise<void>;
   controllerPrice: number;
   onClose: () => void;
   onCreated: (message: string) => void;
 };
 
-function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: WalkinBookingModalProps) {
+function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClose, onCreated }: WalkinBookingModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [bookedSlots, setBookedSlots] = useState<BookedSlot[]>([]);
@@ -571,6 +578,9 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
       const data = await response.json();
       if (!response.ok) {
         setError(data.error ?? 'Booking failed.');
+        if (psvr2 && data.code === 'PRICE_CHANGED') {
+          await refreshStations().catch(() => setError('Could not load the new PSVR2 price. Try again.'));
+        }
         return;
       }
       onCreated(`✅ Walk-in booking created for ${data.booking.customerName} — ${data.booking.station.name}`);

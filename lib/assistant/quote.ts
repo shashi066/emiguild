@@ -16,6 +16,7 @@ import {
 } from '@/lib/guild-membership';
 import type { BookingDraft, BookingQuote } from '@/types/assistant';
 import { getPsvr2Packages, isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const CONTROLLER_PASSES = new Set(['BRONZE', 'SILVER', 'GOLD']);
 const SIMULATOR_PASSES = new Set(['BLACK', 'APEX']);
@@ -40,10 +41,13 @@ export async function getBookingOptions(userId: string, stationId: string, date:
     }),
   ]);
   if (!station) throw new AssistantQuoteError('Station not found.', 'STATION_NOT_FOUND', 404);
-  if (isPsvr2Station(station)) return {
-    station: { id: station.id, name: station.name, hasControllers: false, packages: getPsvr2Packages(station, now) },
-    standard: { eligible: true }, hourPasses: [], guild: null,
-  };
+  if (isPsvr2Station(station)) {
+    const psvr2DiscountPercent = await loadPsvr2DiscountPercent();
+    return {
+      station: { id: station.id, name: station.name, hasControllers: false, packages: getPsvr2Packages({ ...station, psvr2DiscountPercent }) },
+      standard: { eligible: true }, hourPasses: [], guild: null,
+    };
+  }
   const hourPasses = passes.filter((pass) => !isGuildMembershipType(pass.passType)).map((pass) => ({
     id: pass.id,
     passType: pass.passType,
@@ -77,7 +81,12 @@ export async function getBookingOptions(userId: string, stationId: string, date:
   };
 }
 
-export async function quoteBooking(userId: string, draft: BookingDraft, db: Prisma.TransactionClient = prisma): Promise<BookingQuote> {
+export async function quoteBooking(
+  userId: string,
+  draft: BookingDraft,
+  db: Prisma.TransactionClient = prisma,
+  transactionPsvr2DiscountPercent?: number,
+): Promise<BookingQuote> {
   const parsed = bookingSchema.safeParse({ ...draft, notes: draft.notes ?? undefined });
   if (!parsed.success) throw new AssistantQuoteError(parsed.error.issues[0]?.message ?? 'Invalid booking details.');
   const now = new Date();
@@ -105,7 +114,8 @@ export async function quoteBooking(userId: string, draft: BookingDraft, db: Pris
   }
   const timeValidation = validatePublicBookingTime(draft.date, draft.startTime, draft.duration, specialOpening, stationSlotStep(station));
   if (!timeValidation.valid) throw new AssistantQuoteError(timeValidation.reason, timeValidation.code);
-  const sessionPrice = stationSessionPrice(station, draft.duration, now);
+  const psvr2DiscountPercent = vr ? transactionPsvr2DiscountPercent ?? await loadPsvr2DiscountPercent(db) : 0;
+  const sessionPrice = stationSessionPrice({ ...station, psvr2DiscountPercent }, draft.duration);
   if (sessionPrice == null) throw new AssistantQuoteError('Choose a 15, 30, or 60 minute PSVR2 package.', 'INVALID_PACKAGE');
   if (vr && (draft.benefitMode !== 'STANDARD' || draft.extraControllers)) {
     throw new AssistantQuoteError('PSVR2 uses standalone package pricing.', 'INVALID_BENEFIT');

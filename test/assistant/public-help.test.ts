@@ -7,6 +7,7 @@ import { assistantAllowance, recordAssistantUsage } from '../../lib/assistant/us
 import { assistantConfigUpdateSchema, encryptAssistantKey, decryptAssistantKey, getAssistantConfigSummary, getAssistantRuntimeConfig, saveAssistantConfig } from '../../lib/assistant/config';
 import { loadPublicKnowledge } from '../../lib/assistant/public-knowledge';
 import { prisma } from '../../lib/prisma';
+import { PSVR2_PROMOTION_SETTING_KEY } from '../../lib/station-booking';
 
 // Prisma delegates are proxies rather than ordinary method descriptors.
 function stub(t: { after: (fn: () => void) => void }, object: any, key: string, implementation: (...args: any[]) => any) {
@@ -189,7 +190,12 @@ test('public knowledge reads narrow projections and no personal tables', async (
   stub(t, prisma.game, 'findMany', async (args: any) => { assert.deepEqual(args.select, { name: true, category: true }); return [{ name: 'Test Game', category: 'Sports' }]; });
   stub(t, prisma.setting, 'findMany', async (args: any) => {
     assert.ok(args.where.key.in.every((key: string) => !key.startsWith('assistant_')));
-    return [{ key: 'controller_price', value: '25' }, { key: 'ps5_rental_status', value: 'DISABLED' }];
+    if (!args.where.key.in.includes('controller_price')) return [];
+    assert.ok(args.where.key.in.includes(PSVR2_PROMOTION_SETTING_KEY));
+    return [
+      { key: 'controller_price', value: '25' }, { key: 'ps5_rental_status', value: 'DISABLED' },
+      { key: PSVR2_PROMOTION_SETTING_KEY, value: JSON.stringify({ enabled: true, percent: 25 }) },
+    ];
   });
   let planSetting = { GUILD_HERO: { isActive: false }, GUILD_MASTER: { isActive: true } };
   stub(t, prisma.setting, 'findUnique', async (args: any) => {
@@ -201,9 +207,9 @@ test('public knowledge reads narrow projections and no personal tables', async (
   assert.deepEqual(result.publicFacts.stations, [
     { name: 'PS1', hourlyRate: 175, minDuration: 0.5, hasControllers: true },
     { name: 'PSVR2', packages: [
-      { minutes: 15, price: 80 },
-      { minutes: 30, price: 130 },
-      { minutes: 60, price: 230 },
+      { minutes: 15, price: 120 },
+      { minutes: 30, price: 195 },
+      { minutes: 60, price: 345 },
     ] },
   ]);
   assert.equal(result.publicFacts.extraControllerPricePerHour, 25);

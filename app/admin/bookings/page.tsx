@@ -34,7 +34,7 @@ import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, stationSession
 import { ADMIN_GAME_REQUEST_MAX_LENGTH } from '@/lib/game-request';
 import { MAX_FNB_QUANTITY } from '@/lib/fnb-rules';
 import { useSession } from 'next-auth/react';
-import { PendingRewardError, submitRewardRequest } from '@/lib/reward-request-client';
+import { PendingRewardError, RewardRequestError, submitRewardRequest } from '@/lib/reward-request-client';
 import { happyBookingProblem, readHappyConfig, type HappyConfig } from '@/lib/happy-ticket-rules';
 import bookingStyles from '@/components/admin/BookingHappyTicket.module.css';
 import AdminBookingModalShell from '@/components/admin/AdminBookingModalShell';
@@ -127,11 +127,13 @@ function EditModal({
   stations,
   onClose,
   onSaved,
+  refreshStations,
 }: {
   booking: Booking;
   stations: Station[];
   onClose: () => void;
   onSaved: (updated: Booking) => void;
+  refreshStations: () => Promise<void>;
 }) {
   const { data: adminSession } = useSession();
   const activeHappy = booking.happyRedemptions?.find(r => r.status === 'APPLIED');
@@ -351,6 +353,9 @@ function EditModal({
       if (e instanceof PendingRewardError) setPendingEdit(payload);
       else setPendingEdit(null);
       setError(e instanceof Error ? e.message : 'Unable to save booking.');
+      if (e instanceof RewardRequestError && e.code === 'PRICE_CHANGED' && psvr2) {
+        await refreshStations().catch(() => setError('Could not load the new PSVR2 price. Try again.'));
+      }
     } finally { saveFlight.current = false; setLoading(false); }
   };
 
@@ -1098,9 +1103,14 @@ export default function AdminBookingsPage() {
     ));
   }, []);
 
-  useEffect(() => {
-    fetch('/api/stations').then((r) => r.json()).then((d) => setStations(d.stations ?? []));
+  const refreshStations = useCallback(async () => {
+    const response = await fetch('/api/stations', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Could not load stations.');
+    const data = await response.json();
+    setStations(data.stations ?? []);
   }, []);
+
+  useEffect(() => { void refreshStations().catch(() => {}); }, [refreshStations]);
 
   const fetchBookings = useCallback(async () => {
     setLoading(true);
@@ -1260,7 +1270,7 @@ export default function AdminBookingsPage() {
   return (
     <div>
       {editModal && (
-        <EditModal booking={editModal} stations={stations} onClose={() => setEditModal(null)} onSaved={handleEditSaved} />
+        <EditModal booking={editModal} stations={stations} onClose={() => setEditModal(null)} onSaved={handleEditSaved} refreshStations={refreshStations} />
       )}
       {fnbModal && (
         <BookingFnbModal

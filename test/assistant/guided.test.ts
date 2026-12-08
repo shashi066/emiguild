@@ -10,6 +10,7 @@ import { getAvailability } from '../../lib/assistant/tools';
 import { canUseAssistant } from '../../lib/assistant/access';
 import { prisma } from '../../lib/prisma';
 import { addIndiaCalendarDays, getIndiaClock } from '../../lib/public-booking-time';
+import { PSVR2_PROMOTION_SETTING_KEY } from '../../lib/station-booking';
 import type { BookingQuote, GuidedState } from '../../types/assistant';
 
 function stub(t: { after: (fn: () => void) => void }, object: any, key: string, implementation: (...args: any[]) => any) {
@@ -124,11 +125,14 @@ test('assistant signs the current PSVR2 package price for a quarter-hour slot', 
     if (previousSecret === undefined) delete process.env.AUTH_SECRET;
     else process.env.AUTH_SECRET = previousSecret;
   });
-  let vr = { ...vrStation };
+  const vr = { ...vrStation };
+  let promotion = { enabled: true, percent: 50 };
   stub(t, prisma.station, 'findMany', async () => [vr]);
   stub(t, prisma.station, 'findFirst', async () => vr);
   stub(t, prisma.setting, 'findMany', async () => []);
-  stub(t, prisma.setting, 'findUnique', async () => ({ value: '1' }));
+  stub(t, prisma.setting, 'findUnique', async ({ where }) => ({
+    value: where.key === PSVR2_PROMOTION_SETTING_KEY ? JSON.stringify(promotion) : '1',
+  }));
   stub(t, prisma.booking, 'findMany', async () => []);
   stub(t, prisma.booking, 'create', async () => { throw new Error('Preparation must never write'); });
   stub(t, prisma.user, 'findUnique', async () => ({ id: 'self', passes: [] }));
@@ -152,9 +156,9 @@ test('assistant signs the current PSVR2 package price for a quarter-hour slot', 
   const signed = verifyActionToken(token);
   assert.equal(signed.action, 'BOOKING');
   assert.equal(signed.quoteHash, quoteFingerprint(quote));
-  vr = { ...vr, psvr2Rates: JSON.stringify({ trial: 160, standard: 250, extended: 450 }) };
+  promotion = { enabled: false, percent: 50 };
   const fresh = await quoteBooking(user.user.id, signed.draft);
-  assert.equal(fresh.totalPrice, 80);
+  assert.equal(fresh.totalPrice, 150);
   assert.notEqual(quoteFingerprint(fresh), signed.quoteHash);
   await assert.rejects(quoteBooking(user.user.id, { ...signed.draft, duration: 0.75 }), { code: 'INVALID_PACKAGE' });
   await assert.rejects(quoteBooking(user.user.id, { ...signed.draft, extraControllers: 1 }), { code: 'INVALID_BENEFIT' });
@@ -167,7 +171,7 @@ test('assistant searches PSVR2 and shared-screen capacity independently', async 
   let occupied: Array<{ date: string; stationId: string; startTime: string; endTime: string; station?: { bookingProfile: string } }> = [];
   stub(t, prisma.station, 'findMany', async () => [station, secondStation, vrStation]);
   stub(t, prisma.setting, 'findMany', async () => []);
-  stub(t, prisma.setting, 'findUnique', async () => ({ value: '1' }));
+  stub(t, prisma.setting, 'findUnique', async ({ where }) => where.key === PSVR2_PROMOTION_SETTING_KEY ? null : { value: '1' });
   stub(t, prisma.booking, 'findMany', async () => occupied);
   const filters = { date: availabilityDate, stationQuery: null, afterTime: '18:00', duration: 1, quantity: 1, searchDays: 1 };
 
@@ -185,7 +189,7 @@ test('assistant searches PSVR2 and shared-screen capacity independently', async 
   const vrOnly = await getAvailability({ ...filters, stationQuery: 'PlayStation VR2', duration: 0.25 });
   assert.deepEqual(vrOnly.slots[0].stations.map(slot => slot.stationId), [vrStation.id]);
   assert.equal(vrOnly.slots[0].startTime, '18:00');
-  assert.equal(vrOnly.slots[0].stations[0].sessionPrice, 150);
+  assert.equal(vrOnly.slots[0].stations[0].sessionPrice, 75);
   assert.equal(vrOnly.slots[1].startTime, '18:15');
 });
 

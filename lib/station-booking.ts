@@ -1,13 +1,28 @@
 import { z } from 'zod';
 
 export const PSVR2_PROFILE = 'PSVR2';
-export const PSVR2_DECEMBER_DISCOUNT_PERCENT = 50;
-const PSVR2_DECEMBER_START = Date.parse('2026-12-01T00:00:00+05:30');
-const PSVR2_DECEMBER_END = Date.parse('2027-01-01T00:00:00+05:30');
+export const PSVR2_PROMOTION_SETTING_KEY = 'psvr2_promotion';
+const DEFAULT_PSVR2_DISCOUNT_PERCENT = 50;
 
-export function nextPsvr2PriceChange(now: number): number | undefined {
-  if (now < PSVR2_DECEMBER_START) return PSVR2_DECEMBER_START;
-  if (now < PSVR2_DECEMBER_END) return PSVR2_DECEMBER_END;
+export const psvr2PromotionSchema = z.object({
+  enabled: z.boolean(),
+  percent: z.number().int().min(1).max(99),
+}).strict();
+
+export function readPsvr2Promotion(value: string | null | undefined): z.infer<typeof psvr2PromotionSchema> {
+  if (value == null) return { enabled: true, percent: DEFAULT_PSVR2_DISCOUNT_PERCENT };
+  try {
+    const parsed = psvr2PromotionSchema.safeParse(JSON.parse(value));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // Use regular prices if a stored setting can't be read.
+  }
+  return { enabled: false, percent: DEFAULT_PSVR2_DISCOUNT_PERCENT };
+}
+
+export function effectivePsvr2DiscountPercent(value: string | null | undefined): number {
+  const promotion = readPsvr2Promotion(value);
+  return promotion.enabled ? promotion.percent : 0;
 }
 
 export const PSVR2_PACKAGES = [
@@ -16,7 +31,7 @@ export const PSVR2_PACKAGES = [
   { key: 'extended', minutes: 60 },
 ] as const;
 
-type Psvr2PackagePrice = typeof PSVR2_PACKAGES[number] & { price: number; regularPrice?: number };
+type Psvr2PackagePrice = typeof PSVR2_PACKAGES[number] & { price: number; regularPrice?: number; discountPercent?: number };
 
 export function psvr2BookingHref(stationId: string, packageKey: typeof PSVR2_PACKAGES[number]['key'] = 'trial') {
   return `/book?station=${encodeURIComponent(stationId)}&package=${packageKey}`;
@@ -25,7 +40,7 @@ export function psvr2BookingHref(stationId: string, packageKey: typeof PSVR2_PAC
 const rate = z.number().int().positive();
 export const psvr2RatesSchema = z.object({ trial: rate, standard: rate, extended: rate }).strict();
 
-export type StationBookingProfile = { bookingProfile?: string; psvr2Rates?: string | null };
+export type StationBookingProfile = { bookingProfile?: string; psvr2Rates?: string | null; psvr2DiscountPercent?: number };
 
 export function isPsvr2Station(station: StationBookingProfile | null | undefined) {
   return station?.bookingProfile === PSVR2_PROFILE;
@@ -41,24 +56,23 @@ export function readPsvr2Rates(value: string | null | undefined) {
   }
 }
 
-export function getPsvr2Packages(station: StationBookingProfile | null | undefined, now: Date = new Date()): Psvr2PackagePrice[] {
+export function getPsvr2Packages(station: StationBookingProfile | null | undefined): Psvr2PackagePrice[] {
   const rates = isPsvr2Station(station) ? readPsvr2Rates(station?.psvr2Rates) : null;
   if (!rates) return [];
-  const instant = now.getTime();
-  const isDecemberOffer = instant >= PSVR2_DECEMBER_START && instant < PSVR2_DECEMBER_END;
+  const discountPercent = station?.psvr2DiscountPercent ?? 0;
 
   return PSVR2_PACKAGES.map(pkg => {
     const regularPrice = rates[pkg.key];
-    const price = isDecemberOffer
-      ? Math.max(1, Math.floor(regularPrice * (100 - PSVR2_DECEMBER_DISCOUNT_PERCENT) / 100))
+    const price = discountPercent > 0
+      ? Math.max(1, Math.floor(regularPrice * (100 - discountPercent) / 100))
       : regularPrice;
-    return price < regularPrice ? { ...pkg, price, regularPrice } : { ...pkg, price };
+    return price < regularPrice ? { ...pkg, price, regularPrice, discountPercent } : { ...pkg, price };
   });
 }
 
-export function stationSessionPrice(station: StationBookingProfile & { hourlyRate: number }, duration: number, now: Date = new Date()) {
+export function stationSessionPrice(station: StationBookingProfile & { hourlyRate: number }, duration: number) {
   if (!isPsvr2Station(station)) return station.hourlyRate * duration;
-  return getPsvr2Packages(station, now).find(pkg => pkg.minutes === duration * 60)?.price ?? null;
+  return getPsvr2Packages(station).find(pkg => pkg.minutes === duration * 60)?.price ?? null;
 }
 
 export function stationSlotStep(station: StationBookingProfile | null | undefined): 15 | 30 {

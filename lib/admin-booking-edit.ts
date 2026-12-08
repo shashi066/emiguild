@@ -12,6 +12,7 @@ import { hasBookingConflict, isVenueAtCapacityDuring, meetsStationMinimumDuratio
 import { addHours } from './utils';
 import { audit, receipt, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from './station-booking';
+import { loadPsvr2DiscountPercent } from './psvr2-promotion-server';
 
 export const happyBookingInclude = {
   user: { select: { id: true, name: true, email: true } }, station: true, userPass: true,
@@ -91,9 +92,10 @@ export async function editHappyBooking(actorId: string, bookingId: string, raw: 
         ? validateAdminWalkinTime(body.startTime, body.duration, slotStep)
         : validatePublicBookingTime(body.date, body.startTime, body.duration, opening, slotStep);
       if (!time.valid) throw new RewardError('INVALID_TIME', time.reason);
-      const currentSessionPrice = stationSessionPrice(station, body.duration);
-      if (currentSessionPrice === null) throw new RewardError('INVALID_PACKAGE', 'Choose an available PSVR2 package.');
       const samePsvr2Package = psvr2 && body.stationId === current.stationId && body.duration === current.duration;
+      const psvr2DiscountPercent = psvr2 && !samePsvr2Package ? await loadPsvr2DiscountPercent(tx) : 0;
+      const currentSessionPrice = stationSessionPrice({ ...station, psvr2DiscountPercent }, body.duration);
+      if (currentSessionPrice === null) throw new RewardError('INVALID_PACKAGE', 'Choose an available PSVR2 package.');
       const sessionPrice = samePsvr2Package ? current.totalPrice : currentSessionPrice;
       if (psvr2 && !samePsvr2Package && body.expectedPackagePrice !== undefined && body.expectedPackagePrice !== sessionPrice) {
         throw new RewardError('PRICE_CHANGED', 'The PSVR2 price changed. Review the current price before saving.', 409);

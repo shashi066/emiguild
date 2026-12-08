@@ -41,9 +41,11 @@ test('failed receipt reads keep recovery pending; uncommitted edits retry identi
     globalThis.fetch = async (_url, init) => {
       if (!init?.method) return Response.json({}, { status: 404 });
       put++; assert.equal(init.method, 'PUT'); assert.deepEqual(JSON.parse(init.body as string), { ...payload, requestId: saved.requestId });
-      return Response.json({ error: 'Booking changed. Refresh first.' }, { status: 409 });
+      return Response.json({ error: 'The PSVR2 price changed.', code: 'PRICE_CHANGED' }, { status: 409 });
     };
-    await assert.rejects(() => submitRewardRequest('admin:booking', 'ADMIN_BOOKING_EDIT', '/api/bookings/booking', payload, 'PUT'), /Booking changed/);
+    await assert.rejects(() => submitRewardRequest('admin:booking', 'ADMIN_BOOKING_EDIT', '/api/bookings/booking', payload, 'PUT'), {
+      message: 'The PSVR2 price changed.', code: 'PRICE_CHANGED',
+    });
     assert.equal(put, 1); assert.equal(values.size, 0);
   } finally {
     globalThis.fetch = priorFetch;

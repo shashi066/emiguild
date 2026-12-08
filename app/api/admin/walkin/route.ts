@@ -20,6 +20,7 @@ import {
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const CONTROLLER_PASS_TYPES = new Set(['BRONZE', 'SILVER', 'GOLD']);
 const SIMULATOR_PASS_TYPES = new Set(['BLACK', 'APEX']);
@@ -253,7 +254,8 @@ export async function POST(req: NextRequest) {
         if (!currentStation?.isActive || !isPsvr2Station(currentStation)) {
           throw new WalkinCreationError('Station not found or inactive', 404, 'STATION_UNAVAILABLE');
         }
-        const packagePrice = stationSessionPrice(currentStation, duration);
+        const psvr2DiscountPercent = await loadPsvr2DiscountPercent(tx);
+        const packagePrice = stationSessionPrice({ ...currentStation, psvr2DiscountPercent }, duration);
         if (packagePrice === null) throw new WalkinCreationError('Choose an available PSVR2 package.', 400, 'INVALID_PACKAGE');
         if (expectedPackagePrice !== undefined && expectedPackagePrice !== packagePrice) {
           throw new WalkinCreationError('The PSVR2 price changed. Review the current price before booking.', 409, 'PRICE_CHANGED');

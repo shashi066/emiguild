@@ -26,23 +26,25 @@ async function run() {
         let pick = {id:'silver', percent:32, price:1737};
         let purchaseMode;
         const stations = [{id:'vr-fixture', bookingProfile:'PSVR2', psvr2Rates: JSON.stringify({trial:150, standard:300, extended:600})}];
+        let psvr2DiscountPercent = 50;
         const root = createRoot(document.getElementById('root'));
         function render() {
           const deal = dealEnabled ? dealFromPick(pick, offers, rates) : null;
-          root.render(<HomePopup {...resolveHomePopup(config, stations)} deal={deal} walkInRate={deal && walkInRateFor(deal.offer, rates)}
+          root.render(<HomePopup {...resolveHomePopup(config, stations.map(station => ({ ...station, psvr2DiscountPercent })))} deal={deal} walkInRate={deal && walkInRateFor(deal.offer, rates)}
             serverNow={Date.now()} purchaseMode={purchaseMode}/>);
         }
         // The countdown asks the router to refresh at midnight; the next day's pick is Gold.
         window.refreshDailyPass = () => { if (Date.now() >= ${afterMidnightIst.getTime()}) pick = {id:'gold', percent:20, price:2666}; render(); };
         window.updatePopup = patch => { config = {...config, ...patch}; render(); };
         window.setDealEnabled = next => { dealEnabled = next; render(); };
+        window.setPsvr2DiscountPercent = next => { psvr2DiscountPercent = next; render(); };
         window.setPick = next => { pick = next; render(); };
         window.setPurchaseMode = next => { purchaseMode = next; render(); };
         window.showAdminSettings = (hasPsvr2 = true) => {
           window.fetch = async (_path, options) => {
-            if (options?.method === 'PUT') window.savedSettings = Object.fromEntries(JSON.parse(options.body).map(item => [item.key, item.value]));
-            return Response.json({ settings: [{key:'home_popup', value: JSON.stringify(config)}, ...Object.entries(window.savedSettings ?? {})
-              .filter(([key]) => key !== 'home_popup').map(([key, value]) => ({key, value}))], payAsYouGoRates: rates,
+            if (options?.method === 'PUT') window.savedSettings = { ...window.savedSettings, ...Object.fromEntries(JSON.parse(options.body).map(item => [item.key, item.value])) };
+            const savedSettings = { home_popup: JSON.stringify(config), ...window.savedSettings };
+            return Response.json({ settings: Object.entries(savedSettings).map(([key, value]) => ({key, value})), payAsYouGoRates: rates,
               psvr2Stations: hasPsvr2 ? stations : [],
               dailyDeal: { id: 'silver', percent: 32, price: 1737, listPrice: 2555, endsAt: ${afterMidnightIst.getTime()} } });
           };
@@ -172,7 +174,7 @@ async function run() {
       const vr = dialog.getByRole('tabpanel', { name: 'PlayStation VR2', exact: true });
       assert.equal(await vr.locator('s').innerText(), '₹150');
       assert.equal(await vr.locator('strong').innerText(), '₹75');
-      assert.ok(await vr.getByText('50% off this December', { exact: true }).isVisible());
+      assert.ok(await vr.getByText('50% off', { exact: true }).isVisible());
       assert.equal(await vr.getByText('Regular price ₹150.', { exact: true }).count(), 1);
       assert.doesNotMatch(await vr.innerText(), /₹300|₹600|December 2026 offer/);
       const book = vr.getByRole('link', { name: 'Book PSVR2', exact: true });
@@ -185,10 +187,15 @@ async function run() {
       const vrOnly = page.getByRole('dialog', { name: 'PlayStation VR2', exact: true });
       await vrOnly.getByText('₹75', { exact: true }).waitFor();
       await page.clock.setFixedTime(new Date('2026-12-31T18:30:00Z'));
-      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      await page.evaluate(() => window.setPsvr2DiscountPercent(50));
+      assert.equal(await vrOnly.locator('strong').innerText(), '₹75', 'January does not end a saved promotion');
+      await page.evaluate(() => window.setPsvr2DiscountPercent(20));
+      await vrOnly.getByText('20% off', { exact: true }).waitFor();
+      assert.equal(await vrOnly.locator('strong').innerText(), '₹120');
+      await page.evaluate(() => window.setPsvr2DiscountPercent(0));
       await vrOnly.getByText(/^Starts from\s*₹150\s*for 15 min$/).waitFor();
       assert.equal(await vrOnly.locator('s').count(), 0);
-      assert.doesNotMatch(await vrOnly.innerText(), /off this December|December 2026 offer/);
+      assert.doesNotMatch(await vrOnly.innerText(), /% off|December 2026 offer/);
       await page.close();
       console.log('PASS the PSVR2 slide shows only the live starting price at 320px');
     }
@@ -299,7 +306,7 @@ async function run() {
     assert.equal(await announcement.getByRole('link', { name: 'Book PSVR2', exact: true }).getAttribute('href'), bookingUrl);
     assert.equal(await announcement.locator('s').innerText(), '₹150');
     assert.equal(await announcement.locator('strong').innerText(), '₹75');
-    assert.ok(await announcement.getByText('50% off this December', { exact: true }).isVisible());
+    assert.ok(await announcement.getByText('50% off', { exact: true }).isVisible());
     assert.ok(await announcement.getByText('VR gaming at the café', { exact: true }).isVisible());
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
     await editor.waitFor({ state: 'detached' });
@@ -315,6 +322,50 @@ async function run() {
     assert.equal(savedPopup.subtitle, 'VR gaming at the café');
     assert.deepEqual(savedPopup.prices, []);
     assert.equal(Object.hasOwn(savedPopup, 'passCards'), false);
+
+    const editPromotion = page.locator('#edit-setting-psvr2-promotion');
+    const promotion = page.getByRole('dialog', { name: 'PSVR2 Promotion', exact: true });
+    const enabled = promotion.getByRole('switch', { name: 'Enable PSVR2 promotion' });
+    const percentage = promotion.getByLabel('Discount percentage');
+    const savePromotion = promotion.getByRole('button', { name: 'Save', exact: true });
+    await editPromotion.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'true');
+    assert.equal(await percentage.inputValue(), '50');
+    await enabled.click();
+    await percentage.fill('100');
+    await savePromotion.click();
+    await page.getByText('Enter a whole discount percentage from 1 to 99.', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.savedSettings.psvr2_promotion), undefined);
+    await promotion.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await promotion.waitFor({ state: 'detached' });
+    await editPromotion.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'true');
+    assert.equal(await percentage.inputValue(), '50');
+    await enabled.click();
+    await percentage.fill('20');
+    await savePromotion.click();
+    await promotion.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => JSON.parse(window.savedSettings.psvr2_promotion)), { enabled: false, percent: 20 });
+
+    await page.locator('#edit-setting-home-popup').click();
+    await editor.getByRole('tab', { name: 'PlayStation VR2', exact: true }).click();
+    assert.equal(await announcement.locator('strong').innerText(), '₹150');
+    assert.equal(await announcement.locator('s').count(), 0);
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await editor.waitFor({ state: 'detached' });
+
+    await editPromotion.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+    assert.equal(await percentage.inputValue(), '20');
+    await enabled.click();
+    await savePromotion.click();
+    await promotion.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => JSON.parse(window.savedSettings.psvr2_promotion)), { enabled: true, percent: 20 });
+    await page.locator('#edit-setting-home-popup').click();
+    await editor.getByRole('tab', { name: 'PlayStation VR2', exact: true }).click();
+    assert.equal(await announcement.locator('strong').innerText(), '₹120');
+    assert.ok(await announcement.getByText('20% off', { exact: true }).isVisible());
+    console.log('PASS Admin can cancel, turn the PSVR2 promotion off, and restore the saved percentage');
     await page.close();
     const noVrPage = await setup({ width: 390, height: 844 });
     await noVrPage.evaluate(() => window.showAdminSettings(false));

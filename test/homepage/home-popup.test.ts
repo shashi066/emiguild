@@ -17,7 +17,6 @@ import { loadPassPricing } from '../../lib/pass-pricing';
 const plans = [DEFAULT_GUILD_MEMBERSHIP_PLANS.GUILD_HERO, DEFAULT_GUILD_MEMBERSHIP_PLANS.GUILD_MASTER];
 const rates = { ps5: 150, racing: 300 };
 const byId = (offers: PassOffer[]) => Object.fromEntries(offers.map(offer => [offer.id, offer]));
-const afterDecemberOffer = new Date('2026-12-31T18:30:00Z');
 const homePopupStartingRate = (...args: Parameters<typeof resolveHomePopup>) => resolveHomePopup(...args).startingRate;
 
 test('missing or malformed popup settings fall back to the default GTA slide', () => {
@@ -77,13 +76,12 @@ test('the PSVR2 preset uses the cheapest configured session and keeps prices liv
   assert.deepEqual(config.prices, []);
   assert.deepEqual(validateHomePopup(config), { ok: true, config });
   assert.equal(popupActionHref(config), config.linkUrl);
-  assert.deepEqual(homePopupStartingRate(config, [headset], afterDecemberOffer), { minutes: 30, price: 180 });
+  assert.deepEqual(homePopupStartingRate(config, [headset]), { minutes: 30, price: 180 });
   const updated = { ...headset, psvr2Rates: JSON.stringify({ trial: 150, standard: 250, extended: 450 }) };
-  const live = resolveHomePopup({ ...config, linkUrl: config.linkUrl + '&date=2026-12-20#slots' }, [updated], afterDecemberOffer);
+  const live = resolveHomePopup({ ...config, linkUrl: config.linkUrl + '&date=2026-12-20#slots' }, [updated]);
   assert.deepEqual(live.startingRate, { minutes: 15, price: 150 });
   assert.equal(new URL(live.config.linkUrl, 'https://emiguild.in').searchParams.get('package'), 'trial');
   assert.match(live.config.linkUrl, /&date=2026-12-20#slots$/);
-  assert.equal(live.refreshAt, undefined);
   assert.equal(resolveHomePopup(config, [{ ...headset, isActive: false }]).config.enabled, false);
   assert.equal(resolveHomePopup(config, []).config.enabled, false);
   assert.equal(resolveHomePopup({ ...config, title: 'Winter headset offer' }, []).config.enabled, false);
@@ -96,14 +94,16 @@ test('the PSVR2 preset uses the cheapest configured session and keeps prices liv
 test('the popup shows the live minimum PSVR2 price with the matching session duration', () => {
   const config = { ...DEFAULT_HOME_POPUP, actionType: 'link' as const, prices: [], linkUrl: 'https://emiguild.in/book?station=psvr2&package=trial' };
   const headset = { id: 'psvr2', bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify({ trial: 150, standard: 250, extended: 450 }) };
-  const live = resolveHomePopup(config, [headset], new Date('2026-12-31T18:29:59Z'));
+  const live = resolveHomePopup(config, [{ ...headset, psvr2DiscountPercent: 50 }]);
   assert.deepEqual(live.startingRate, {
-    minutes: 15, price: 75, regularPrice: 150,
+    minutes: 15, price: 75, regularPrice: 150, discountPercent: 50,
   });
-  assert.equal(live.refreshAt, afterDecemberOffer.getTime());
-  assert.deepEqual(homePopupStartingRate(config, [headset], afterDecemberOffer), { minutes: 15, price: 150 });
+  assert.deepEqual(homePopupStartingRate(config, [{ ...headset, psvr2DiscountPercent: 20 }]), {
+    minutes: 15, price: 120, regularPrice: 150, discountPercent: 20,
+  });
+  assert.deepEqual(homePopupStartingRate(config, [{ ...headset, psvr2DiscountPercent: 0 }]), { minutes: 15, price: 150 });
   const updated = { ...headset, psvr2Rates: JSON.stringify({ trial: 200, standard: 180, extended: 450 }) };
-  assert.deepEqual(homePopupStartingRate(config, [updated], afterDecemberOffer), { minutes: 30, price: 180 });
+  assert.deepEqual(homePopupStartingRate(config, [updated]), { minutes: 30, price: 180 });
   assert.equal(homePopupStartingRate(config, [{ ...headset, id: 'different-station' }]), null);
   assert.equal(homePopupStartingRate(config, [{ ...headset, psvr2Rates: '{invalid' }]), null);
   assert.equal(homePopupStartingRate({ ...config, linkUrl: 'https://emiguild.in/games?station=psvr2' }, [headset]), null);

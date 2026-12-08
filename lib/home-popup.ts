@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { getPsvr2Packages, isPsvr2Station, nextPsvr2PriceChange, PSVR2_PACKAGES, psvr2BookingHref, type StationBookingProfile } from './station-booking';
+import { getPsvr2Packages, isPsvr2Station, PSVR2_PACKAGES, psvr2BookingHref, type StationBookingProfile } from './station-booking';
 
 export const HOME_POPUP_SETTING_KEY = 'home_popup';
 export const HOME_POPUP_MAX_PRICES = 6;
@@ -94,8 +94,8 @@ export const DEFAULT_HOME_POPUP: HomePopupConfig = GTA_DEFAULTS;
 export type HomePopupStation = StationBookingProfile & { id: string; isActive?: boolean };
 type Psvr2Package = ReturnType<typeof getPsvr2Packages>[number];
 
-function lowestPsvr2Package(station?: HomePopupStation, now?: Date): Psvr2Package | null {
-  return getPsvr2Packages(station, now).reduce<Psvr2Package | null>((lowest, current) => (
+function lowestPsvr2Package(station?: HomePopupStation): Psvr2Package | null {
+  return getPsvr2Packages(station).reduce<Psvr2Package | null>((lowest, current) => (
     !lowest || current.price < lowest.price ? current : lowest
   ), null);
 }
@@ -156,13 +156,12 @@ export function popupActionHref(config: HomePopupConfig): string | null {
   return whatsappHref(config);
 }
 
-export type HomePopupStartingRate = { minutes: number; price: number; regularPrice?: number };
+export type HomePopupStartingRate = { minutes: number; price: number; regularPrice?: number; discountPercent?: number };
 
 export function resolveHomePopup(
   config: HomePopupConfig,
   stations: HomePopupStation[],
-  now = new Date(),
-): { config: HomePopupConfig; startingRate: HomePopupStartingRate | null; refreshAt?: number } {
+): { config: HomePopupConfig; startingRate: HomePopupStartingRate | null } {
   const unchanged = { config, startingRate: null };
   if (!config.enabled || config.actionType !== 'link') return unchanged;
   const href = popupActionHref(config);
@@ -178,15 +177,14 @@ export function resolveHomePopup(
     || (!!stationId && (PSVR2_PACKAGES.some(pkg => pkg.key === packageKey)
       || /^(?:PlayStation\s+VR2|PSVR2)\b/i.test(config.title)));
   if (!isVrLink) return unchanged;
-  const cheapest = lowestPsvr2Package(station, now);
+  const cheapest = lowestPsvr2Package(station);
   if (!cheapest || station?.isActive === false) return { ...unchanged, config: { ...config, enabled: false } };
   if (config.prices.length > 0) return unchanged;
 
-  const { key, minutes, price, regularPrice } = cheapest;
+  const { key, minutes, price, regularPrice, discountPercent } = cheapest;
   if (packageKey !== key) url.searchParams.set('package', key);
   return {
     config: { ...config, linkUrl: href.startsWith('/') ? `${url.pathname}${url.search}${url.hash}` : url.href },
-    startingRate: { minutes, price, ...(regularPrice !== undefined && { regularPrice }) },
-    refreshAt: nextPsvr2PriceChange(now.getTime()),
+    startingRate: { minutes, price, ...(regularPrice !== undefined && { regularPrice, discountPercent }) },
   };
 }

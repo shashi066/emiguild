@@ -82,6 +82,7 @@ export default function BookPageInner({
   const [bookingClock, setBookingClock]         = useState(initialIndiaClock);
   const [selectedDate, setSelectedDate]         = useState(initialIndiaClock.date);
   const [selectedStation, setSelectedStation]   = useState<Station | null>(null);
+  const appliedStationLink = useRef<string | null>(null);
   const isVrBooking = isPsvr2Station(selectedStation);
   const [selectedTime, setSelectedTime]         = useState('');
   const [selectedDuration, setSelectedDuration] = useState<number>(1);
@@ -189,9 +190,15 @@ export default function BookPageInner({
   // Pre-select station from URL param after stations load
   useEffect(() => {
     const stationId = searchParams.get('station');
-    if (stationId && stations.length > 0) {
+    if (!stationId) {
+      appliedStationLink.current = null;
+      return;
+    }
+    const link = searchParams.toString();
+    if (appliedStationLink.current !== link) {
       const found = stations.find((st) => st.id === stationId);
       if (found) {
+        appliedStationLink.current = link;
         setSelectedStation(found);
         if (isPsvr2Station(found)) {
           const packages = getPsvr2Packages(found);
@@ -235,9 +242,9 @@ export default function BookPageInner({
   }, [step]);
 
   const controllerCharge = extraControllers * controllerPrice * selectedDuration;
-  const packageOptions = getPsvr2Packages(selectedStation, bookingNow);
+  const packageOptions = getPsvr2Packages(selectedStation);
   const selectedPackage = packageOptions.find(pkg => pkg.minutes === selectedDuration * 60);
-  const sessionCost = selectedStation ? stationSessionPrice(selectedStation, selectedDuration, bookingNow) ?? 0 : 0;
+  const sessionCost = selectedStation ? stationSessionPrice(selectedStation, selectedDuration) ?? 0 : 0;
   const normalPrice = sessionCost + controllerCharge;
   const usesHourPass = !isVrBooking && benefitMode === 'HOUR_PASS';
   const usesGuildMembership = !isVrBooking && benefitMode === 'GUILD';
@@ -317,7 +324,9 @@ export default function BookPageInner({
         if (isVrBooking && data.code === 'PRICE_CHANGED') {
           const updated = await fetch('/api/stations', { cache: 'no-store' });
           if (updated.ok) {
-            const fresh = (await updated.json()).stations?.find((station: Station) => station.id === selectedStation.id);
+            const freshStations = ((await updated.json()).stations ?? []).filter((station: { isActive: boolean }) => station.isActive) as Station[];
+            setStations(freshStations);
+            const fresh = freshStations.find(station => station.id === selectedStation.id);
             if (fresh) setSelectedStation(fresh);
           }
         }
@@ -508,7 +517,7 @@ export default function BookPageInner({
                   ))
                 : stations.map((station) => {
                 const vr = isPsvr2Station(station);
-                const firstSession = getPsvr2Packages(station, bookingNow)[0];
+                const firstSession = getPsvr2Packages(station)[0];
                 return (
                 <button
                   type="button"

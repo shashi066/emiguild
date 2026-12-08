@@ -2,7 +2,6 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useRouter } from 'next/navigation';
 import { ArrowRight, Award, ExternalLink, Gamepad2, MessageCircle, Phone, X } from 'lucide-react';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { DailyPassDealCard } from '@/components/DailyPassDealCard';
@@ -14,7 +13,6 @@ import { popupActionHref, type HomePopupConfig, type HomePopupStartingRate } fro
 import type { DailyPassDeal } from '@/lib/pass-deal';
 import { passCheckoutPath, rememberPassAutoPay } from '@/lib/pass-offers';
 import { openPassPayment } from '@/lib/pass-payments/open-payment';
-import { PSVR2_DECEMBER_DISCOUNT_PERCENT } from '@/lib/station-booking';
 import { formatCurrency } from '@/lib/utils';
 import theme from './pass-theme.module.css';
 import styles from './home-popup.module.css';
@@ -25,7 +23,6 @@ export type PromoPurchaseMode = 'guest' | 'signed-in';
 type PopupContent = {
   config: HomePopupConfig;
   startingRate?: HomePopupStartingRate | null;
-  refreshAt?: number;
   deal: DailyPassDeal | null;
   /** The walk-in hourly rate the deal is compared with. */
   walkInRate: number | null;
@@ -35,40 +32,12 @@ type PopupContent = {
 
 /** Opens on every home visit (founder decision, 2 Dec 2026); the hero button reopens it. */
 export default function HomePopup(props: PopupContent) {
-  const router = useRouter();
   const revealed = useHomeRevealed();
   const [open, setOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const titleId = useId();
   const enabled = props.deal !== null || props.config.enabled;
-  const { serverNow, refreshAt } = props;
-
-  useEffect(() => {
-    if (refreshAt === undefined) return;
-    const boundary = refreshAt;
-    const offset = serverNow - Date.now();
-    let timer: number | undefined;
-    let refreshed = false;
-    function schedule() {
-      window.clearTimeout(timer);
-      const remaining = boundary - (Date.now() + offset);
-      if (remaining > 0) {
-        // Browsers cap a single timeout at roughly 25 days.
-        timer = window.setTimeout(schedule, Math.min(remaining + 1000, 2_147_483_647));
-      } else if (!refreshed) {
-        refreshed = true;
-        router.refresh();
-      }
-    }
-    const restored = (event: PageTransitionEvent) => { if (event.persisted) schedule(); };
-    schedule();
-    window.addEventListener('pageshow', restored);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pageshow', restored);
-    };
-  }, [refreshAt, router, serverNow]);
 
   useEffect(() => {
     if (!enabled || !revealed || dismissed) {
@@ -196,7 +165,7 @@ function GtaCard({ config, startingRate, titleId, onClose, preview }: {
       <span className={styles.startingDuration}>for {startingRate.minutes} min</span>
       {regularPrice !== undefined && <>
         <span className="emi-sr-only">Regular price {formatCurrency(regularPrice)}.</span>
-        <span className={styles.discountLabel}>{PSVR2_DECEMBER_DISCOUNT_PERCENT}% off this December</span>
+        {startingRate.discountPercent !== undefined && <span className={styles.discountLabel}>{startingRate.discountPercent}% off</span>}
       </>}
     </p>}
     {config.prices.length > 0 && <ul className={styles.prices} data-wide-prices={config.prices.some(price => price.amount >= 1000) || undefined} aria-label="Prices">
