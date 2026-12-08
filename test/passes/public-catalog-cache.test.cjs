@@ -80,10 +80,12 @@ test('both admin price-save paths invalidate the public plan cache', async t => 
   assert.equal(heroPrice(await api.loadCachedGuildMembershipPlans()), 799);
 
   const dedicated = await api.PATCH(request('PATCH', { action: 'updatePlan', passType: 'GUILD_HERO', price: 899,
-    validityDays: 30, description: 'Updated Guild membership.', isActive: true }));
+    validityDays: 30, description: 'Updated Guild membership.', isActive: false }));
   assert.equal(dedicated.status, 200);
   assert.equal(state.invalidations.length, 2);
-  assert.equal(heroPrice(await api.loadCachedGuildMembershipPlans()), 899);
+  const plans = await api.loadCachedGuildMembershipPlans();
+  assert.equal(heroPrice(plans), 899);
+  assert.equal(plans.find(plan => plan.type === 'GUILD_HERO').isActive, false);
 
   state.settings.set('guild_membership_plans', JSON.stringify({ GUILD_HERO: { price: 999 } }));
   assert.equal(heroPrice(await api.readGuildMembershipPlans()), 999, 'uncached readers still read current prices');
@@ -132,7 +134,7 @@ test('catalogue read failures do not cache fallback prices or an empty games lis
   const { state, api } = await loadFixture(t);
   t.mock.method(console, 'error', () => {});
   state.failPlanReads = 1; state.failGameReads = 1;
-  assert.equal(heroPrice(await api.loadCachedGuildMembershipPlans()), 499);
+  assert.deepEqual(await api.loadCachedGuildMembershipPlans(), []);
   assert.equal(heroPrice(await api.loadCachedGuildMembershipPlans()), 599);
   await api.loadCachedGuildMembershipPlans(); assert.equal(state.planReads, 2);
   assert.deepEqual(await api.loadCachedActiveGames(), []);

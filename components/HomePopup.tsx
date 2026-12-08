@@ -2,16 +2,18 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Award, ExternalLink, MessageCircle, Phone, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowRight, Award, ExternalLink, Gamepad2, MessageCircle, Phone, X } from 'lucide-react';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { DailyPassDealCard } from '@/components/DailyPassDealCard';
 import { useHomeRevealed } from '@/components/HomeLoadingBoundary';
 import HeroButton from '@/components/HeroButton';
 import { CAFE_PHONE_HREF } from '@/lib/cafe-contact';
-import { popupActionHref, type HomePopupConfig } from '@/lib/home-popup';
+import { popupActionHref, type HomePopupConfig, type HomePopupStartingRate } from '@/lib/home-popup';
 import type { DailyPassDeal } from '@/lib/pass-deal';
 import { passCheckoutPath, rememberPassAutoPay } from '@/lib/pass-offers';
 import { openPassPayment } from '@/lib/pass-payments/open-payment';
+import { PSVR2_DECEMBER_DISCOUNT_PERCENT } from '@/lib/station-booking';
 import { formatCurrency } from '@/lib/utils';
 import theme from './pass-theme.module.css';
 import styles from './home-popup.module.css';
@@ -21,6 +23,8 @@ export type PromoPurchaseMode = 'guest' | 'signed-in';
 
 type PopupContent = {
   config: HomePopupConfig;
+  startingRate?: HomePopupStartingRate | null;
+  refreshAt?: number;
   deal: DailyPassDeal | null;
   /** The walk-in hourly rate the deal is compared with. */
   walkInRate: number | null;
@@ -30,12 +34,40 @@ type PopupContent = {
 
 /** Opens on every home visit (founder decision, 2 Dec 2026); the hero button reopens it. */
 export default function HomePopup(props: PopupContent) {
+  const router = useRouter();
   const revealed = useHomeRevealed();
   const [open, setOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const titleId = useId();
   const enabled = props.deal !== null || props.config.enabled;
+  const { serverNow, refreshAt } = props;
+
+  useEffect(() => {
+    if (refreshAt === undefined) return;
+    const boundary = refreshAt;
+    const offset = serverNow - Date.now();
+    let timer: number | undefined;
+    let refreshed = false;
+    function schedule() {
+      window.clearTimeout(timer);
+      const remaining = boundary - (Date.now() + offset);
+      if (remaining > 0) {
+        // Browsers cap a single timeout at roughly 25 days.
+        timer = window.setTimeout(schedule, Math.min(remaining + 1000, 2_147_483_647));
+      } else if (!refreshed) {
+        refreshed = true;
+        router.refresh();
+      }
+    }
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) schedule(); };
+    schedule();
+    window.addEventListener('pageshow', restored);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pageshow', restored);
+    };
+  }, [refreshAt, router, serverNow]);
 
   useEffect(() => {
     if (!enabled || !revealed || dismissed) {
@@ -64,7 +96,7 @@ export default function HomePopup(props: PopupContent) {
 }
 
 /** The popup body; the admin settings page renders it as a preview. */
-export function HomePopupCard({ config, deal, walkInRate, serverNow, purchaseMode, titleId, onClose, preview = false }: PopupContent & {
+export function HomePopupCard({ config, startingRate, deal, walkInRate, serverNow, purchaseMode, titleId, onClose, preview = false }: PopupContent & {
   titleId?: string;
   onClose?: () => void;
   preview?: boolean;
@@ -76,7 +108,7 @@ export function HomePopupCard({ config, deal, walkInRate, serverNow, purchaseMod
   const carousel = deal !== null && showGta;
   const cardClose = carousel ? undefined : onClose;
 
-  if (!deal && !showGta) return <p className={styles.empty}>Turn on the GTA slide or add an eligible pass to preview the popup.</p>;
+  if (!deal && !showGta) return <p className={styles.empty}>Turn on the announcement or add an eligible pass to preview the popup.</p>;
 
   const dealSlide = deal && <div className={`${theme.theme} ${styles.dealSlide}`} data-closable={cardClose ? true : undefined}>
     {cardClose && <CloseButton onClose={cardClose} className={styles.dealClose} />}
@@ -84,7 +116,7 @@ export function HomePopupCard({ config, deal, walkInRate, serverNow, purchaseMod
       serverNow={serverNow} popup preview={preview} action={<DealActions deal={deal} purchaseMode={purchaseMode} preview={preview} />}
       more={!preview && <a href="/passes">See all passes</a>} />
   </div>;
-  const gtaSlide = showGta && <GtaCard config={config} titleId={carousel ? gtaTitleId : titleId ?? gtaTitleId} onClose={cardClose} preview={preview} />;
+  const gtaSlide = showGta && <GtaCard config={config} startingRate={startingRate} titleId={carousel ? gtaTitleId : titleId ?? gtaTitleId} onClose={cardClose} preview={preview} />;
 
   if (!carousel) return dealSlide || gtaSlide;
   return <PopupCarousel titleId={titleId} onClose={onClose} slides={[
@@ -128,25 +160,60 @@ function CloseButton({ onClose, className = '' }: { onClose: () => void; classNa
   </button>;
 }
 
-/** The original GTA announcement card, unchanged in look. */
-function GtaCard({ config, titleId, onClose, preview }: {
-  config: HomePopupConfig; titleId: string; onClose?: () => void; preview: boolean;
+export function AnnouncementIcon({ kind }: { kind: 'gta' | 'psvr2' }) {
+  return <span className={styles.announcementIcon} data-announcement-icon={kind} aria-hidden="true">
+    {kind === 'gta' ? <Gamepad2 size={18} /> : <span className={styles.visor} />}
+  </span>;
+}
+
+/** The announcement card also shows the live starting price when linked to PSVR2 booking. */
+function GtaCard({ config, startingRate, titleId, onClose, preview }: {
+  config: HomePopupConfig; startingRate?: HomePopupStartingRate | null; titleId: string; onClose?: () => void; preview: boolean;
 }) {
+  const [touchPressed, setTouchPressed] = useState(false);
   const href = popupActionHref(config);
-  return <div className={`${styles.card} ${preview ? styles.preview : ''}`}>
+  const subtitle = startingRate && config.subtitle === '15, 30 or 60 minutes' ? '' : config.subtitle;
+  const icon = startingRate || /^(?:PlayStation\s+VR2|PSVR2)\b/i.test(config.title) ? 'psvr2'
+    : /^GTA\s+(?:6|VI)\b/i.test(config.title) ? 'gta' : null;
+  const note = icon === 'psvr2' && config.note === 'December 2026 offer' ? '' : config.note;
+  const regularPrice = startingRate?.regularPrice;
+  const stopPress = () => setTouchPressed(false);
+  return <div className={`${styles.card} ${startingRate ? styles.vrCard : ''} ${preview ? styles.preview : ''}`}>
     {onClose && <CloseButton onClose={onClose} />}
     {config.eyebrow && <span className={styles.eyebrow}><span className={styles.dot} aria-hidden="true" />{config.eyebrow}</span>}
-    <h2 id={titleId} className={styles.title}>{config.title}</h2>
-    {config.subtitle && <p className={styles.subtitle}>{config.subtitle}</p>}
+    <h2 id={titleId} className={`${styles.title} ${icon ? styles.titleWithIcon : ''}`}>
+      {icon && <AnnouncementIcon kind={icon} />}
+      <span>{config.title}</span>
+    </h2>
+    {subtitle && <p className={styles.subtitle}>{subtitle}</p>}
+    {startingRate && <p className={styles.startingRate}>
+      <span>Starts from</span>{' '}
+      <span className={styles.startingPrices}>
+        {regularPrice !== undefined && <s aria-hidden="true">{formatCurrency(regularPrice)}</s>}
+        <strong>{formatCurrency(startingRate.price)}</strong>
+      </span>{' '}
+      <span className={styles.startingDuration}>for {startingRate.minutes} min</span>
+      {regularPrice !== undefined && <>
+        <span className="emi-sr-only">Regular price {formatCurrency(regularPrice)}.</span>
+        <span className={styles.discountLabel}>{PSVR2_DECEMBER_DISCOUNT_PERCENT}% off this December</span>
+      </>}
+    </p>}
     {config.prices.length > 0 && <ul className={styles.prices} data-wide-prices={config.prices.some(price => price.amount >= 1000) || undefined} aria-label="Prices">
       {config.prices.map((price, index) => <li key={`${price.label}-${index}`} className={styles.price}>
         <span className={styles.priceLabel}>{price.label}</span>
         <strong className={styles.priceAmount}>{formatCurrency(price.amount)}</strong>
       </li>)}
     </ul>}
-    {config.note && <p className={styles.note}>{config.note}</p>}
+    {note && <p className={styles.note}>{note}</p>}
     {href && <a
       className={`${styles.action} ${config.actionType === 'link' ? styles.linkAction : ''}`}
+      data-touch-pressed={touchPressed || undefined}
+      onPointerDown={startingRate ? event => {
+        if (event.pointerType === 'touch') setTouchPressed(true);
+      } : undefined}
+      onPointerUp={startingRate ? stopPress : undefined}
+      onPointerCancel={startingRate ? stopPress : undefined}
+      onLostPointerCapture={startingRate ? stopPress : undefined}
       href={href}
       target="_blank"
       rel="noopener noreferrer"

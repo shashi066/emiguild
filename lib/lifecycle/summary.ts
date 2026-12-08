@@ -20,7 +20,7 @@ export async function getVaultSummary(userId: string, now = new Date()) {
   ]);
   const pending = new Set<string>(tickets.map((ticket) => ticket.source === 'TOWER' ? '/tower' : ticket.source === 'GUESS_36' ? '/guess-36' : '/armory'));
   if (values.daily_spin_enabled !== 'false' && !spin && loot) pending.add('/daily-spin');
-  if (mineActive || (values.guess_36_mines_enabled === 'true' && (eligibility.freeAvailable || eligibility.bonuses.length > 0))) pending.add('/guess-36');
+  if (mineActive || (values.guess_36_mines_enabled === 'true' && (eligibility.unlimitedRetries || eligibility.freeAvailable || eligibility.bonuses.length > 0))) pending.add('/guess-36');
   if (values.tower_enabled !== 'false' && (token || attempt)) pending.add('/tower');
   if (artifacts.game.facts?.dailyAvailable || artifacts.game.facts?.canClaim) pending.add('/armory');
   return { pendingCount: pending.size };

@@ -53,7 +53,8 @@ export function nextMineBoundary(state: MineState, now: number) {
 }
 
 export function hasMineAttempt(state: MineState) {
-  return state.eligibility ? state.eligibility.freeAvailable || state.eligibility.bonuses.length > 0 : !state.legacyUsedToday && !state.run;
+  const eligibility = state.eligibility;
+  return eligibility ? !!eligibility.unlimitedRetries || eligibility.freeAvailable || eligibility.bonuses.length > 0 : !state.legacyUsedToday && !state.run;
 }
 export function skipMineEntry(state: MineState) {
   return !!state.run || !state.enabled;

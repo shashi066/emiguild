@@ -897,7 +897,7 @@ export default function AdminPassesPage() {
                 <div>
                   <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Enable Membership Plan</div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 2 }}>
-                    Available for customers to purchase
+                    Show this plan to customers and accept new purchases. Existing memberships remain usable until they expire.
                   </div>
                 </div>
                 <label style={{ cursor: 'pointer', display: 'inline-block' }}>

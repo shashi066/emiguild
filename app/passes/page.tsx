@@ -19,25 +19,31 @@ import { PassTabs } from './PassTabs';
 import styles from './passes.module.css';
 
 export const metadata: Metadata = {
-  title: 'Gaming Passes and Guild Memberships',
-  description: 'Weekday PS5 and racing simulator hour passes, Guild memberships, and today\'s pass deal at EmiGuild.',
+  title: 'Gaming Passes',
+  description: 'Weekday PS5 and racing simulator hour passes and today\'s pass deal at EmiGuild.',
 };
 
 const TAB_LABELS: Record<PassTab, string> = { ps5: 'PS5', racing: 'Racing', membership: 'Memberships' };
 
-function faq(controllerPrice: number) {
+function faq(controllerPrice: number, memberships: PassOffer[]): [string, string][] {
+  const hasMemberships = memberships.length > 0;
+  const membershipQuestions: [string, string][] = [
+    ['Can I combine a membership with a pass?', 'Use one benefit per booking.'],
+    ['Which bookings can I use a membership for?', memberships.map(offer => (
+      `${offer.name} covers eligible ${offer.id === 'guild-master' ? 'solo and squad' : 'solo'} PS5 bookings.`
+    )).join(' ')],
+  ];
   return [
-  ['Can I use a pass on weekends?', 'No. Hour passes work Monday to Friday, including public holidays. Guild memberships work every day.'],
+  ['Can I use a pass on weekends?', `Hour passes work Monday to Friday, including public holidays.${hasMemberships ? ' Guild memberships work every day.' : ''}`],
   ['Can a PS5 pass be used on racing?', 'No. Bronze, Silver and Gold are for PS5 stations. Black and Apex are for racing simulators.'],
   ['Do unused hours roll over?', 'No. A pass ends 30 days after payment, and unused hours are not refunded.'],
-  ['Can I combine a membership with a pass?', 'No. Use one benefit per booking.'],
-  ['Does Guild Hero cover my friends?', 'No, Guild Hero is for solo bookings. Guild Master also covers squad bookings. Neither covers racing simulators.'],
+  ...(hasMemberships ? membershipQuestions : []),
   ['Can friends play on my pass hours?', `A PS5 pass covers the station's time. Friends can join on extra controllers, charged separately${controllerPrice > 0 ? ` at ${formatCurrency(controllerPrice)} per controller per hour` : ''}.`],
   ['How does the daily deal work?', 'Each day one pass gets 35–50% off what its hours would cost at the walk-in rate. The deal ends at midnight IST, and checkout charges the price you see.'],
   ['Is there a discount for renewing?', `Yes. Buy the same or a bigger pass within ${RENEWAL_WINDOW_DAYS} days of your pass ending, or when it has ${RENEWAL_LOW_HOURS} hours or fewer left, and get ${RENEWAL_DISCOUNT_PERCENT}% off the everyday price. Sign in to see it. It does not combine with the daily deal; you get whichever is cheaper.`],
   ['I bought a pass yesterday and it is on deal today. Can I get the difference?', 'No. Prices change daily, and earlier purchases are not adjusted.'],
   ['I paid but cannot see my pass.', 'Check My Passes, or tap Check status under Pass purchases. Do not pay again. Message the café with your purchase reference if it still does not appear.'],
-  ] as const;
+  ];
 }
 
 function checkoutOffer(offer: PassOffer) {
@@ -121,8 +127,7 @@ function Panel({ tab, offers, rates }: { tab: PassTab; offers: PassOffer[]; rate
     <div className={styles.grid}>
       {plans.map(offer => <div key={offer.id} id={offer.id} className={styles.anchor}>
         <PassPlanCard offer={offer} tag={offer.id === lowest ? 'Lowest everyday ₹/hr' : undefined}
-          action={offer.isActive ? <BuyPassButton offer={checkoutOffer(offer)} />
-            : <button type="button" className="btn btn-ghost" disabled>Currently unavailable</button>} />
+          action={<BuyPassButton offer={checkoutOffer(offer)} />} />
       </div>)}
     </div>
     <Comparison offers={plans} tab={tab} />
@@ -145,7 +150,9 @@ export default async function PassesPage({ searchParams }: {
     console.error('[passes] Renewal prices unavailable:', error);
     return [];
   }) : [];
-  const offers = applyRenewalPrices(pricing.offers, renewalPrices(pricing.offers, renewable, now), rates);
+  const activeOffers = pricing.offers.filter(offer => offer.isActive);
+  const offers = applyRenewalPrices(activeOffers, renewalPrices(activeOffers, renewable, now), rates);
+  const memberships = offers.filter(offer => offer.kind === 'membership');
   const dealOffer = offers.find(offer => offer.id === deal?.id);
   const selection = typeof query.select === 'string' ? query.select : undefined;
   const selectedOffer = offers.find(offer => offer.passType === selection || offer.id === selection);
@@ -153,7 +160,7 @@ export default async function PassesPage({ searchParams }: {
   const controllerPrice = Math.max(0, Number(settings.controller_price) || 0);
   const quoted = typeof query.quote === 'string' ? Number(query.quote) : NaN;
   const autoPayQuote = query.pay === '1' && Number.isSafeInteger(quoted) && quoted > 0 ? quoted : undefined;
-  const tabs = PASS_TABS.map(tab => ({
+  const tabs = PASS_TABS.filter(tab => tab !== 'membership' || memberships.length > 0).map(tab => ({
     id: tab,
     label: TAB_LABELS[tab],
     offerIds: offers.filter(offer => offer.kind === tab).map(offer => offer.id),
@@ -163,11 +170,11 @@ export default async function PassesPage({ searchParams }: {
   return <div className={`${theme.theme} ${styles.page}`}>
     <header className={`container ${styles.pageHeader}`}>
       <Link href="/" className={styles.backHome} prefetch={false}><ArrowLeft size={18} aria-hidden="true" /> Back to home</Link>
-      <p className={styles.eyebrow}>Monthly passes &amp; memberships</p>
+      <p className={styles.eyebrow}>{memberships.length ? 'Monthly passes & memberships' : 'Monthly passes'}</p>
       <h1>Pick how you play.</h1>
-      <p className={styles.lede}>Prepaid weekday hours, or memberships with 50% off PS5 bookings. One payment, no auto-renewal.</p>
+      <p className={styles.lede}>{memberships.length ? 'Prepaid weekday hours, or memberships with 50% off PS5 bookings.' : 'Prepaid weekday hours for PS5 and racing.'} One payment, no auto-renewal.</p>
     </header>
-    <PassCheckout offers={offers.filter(offer => offer.isActive).map(checkoutOffer)} initialSalesAvailable={salesAvailable} signedIn={Boolean(session?.user?.id)}
+    <PassCheckout offers={offers.map(checkoutOffer)} initialSalesAvailable={salesAvailable} signedIn={Boolean(session?.user?.id)}
       selectedType={selectedOffer?.passType} autoPayQuote={autoPayQuote} returnPurchaseId={purchaseId}>
       <div className={`container ${styles.content}`}>
         {/* Hidden when this customer's renewal price on the same pass is cheaper; their card shows that price. */}
@@ -177,7 +184,7 @@ export default async function PassesPage({ searchParams }: {
         <PassTabs tabs={tabs} initialTab={selectedOffer?.kind ?? deal?.offer.kind ?? 'ps5'} />
         <section className={styles.faq} aria-labelledby="pass-faq-title">
           <h2 id="pass-faq-title">Questions</h2>
-          <dl>{faq(controllerPrice).map(([question, answer]) => <div key={question}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
+          <dl>{faq(controllerPrice, memberships).map(([question, answer]) => <div key={question}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
           <p className={styles.footnote}>
             Pay-as-you-go is the lowest current hourly rate for that station type. Extra controllers are charged separately.{' '}
             <Link href="/passes/terms">Purchase and refund terms</Link> · <a href={CAFE_WHATSAPP_HREF}>Message the café</a>

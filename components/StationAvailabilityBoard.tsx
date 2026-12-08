@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { LiveAvailability, LiveStationStatus } from '@/lib/station-availability';
 import { getSpecialOpeningNotice } from '@/lib/public-booking-time';
+import { isPsvr2Station } from '@/lib/station-booking';
 import { shouldDisplayAvailabilityClosed } from '@/components/stationAvailabilityCopy';
 
 type AvailabilityResponse = LiveAvailability & { asOf: string };
@@ -162,8 +163,7 @@ function GanttChart({
   const timelineMinPx  = Math.max(400, totalHours * PX_PER_HOUR);
   const ganttMinWidth  = LABEL_W + timelineMinPx;
 
-  // Flatten all slots for venue-capacity computation
-  const allSlots = stations.flatMap((st) =>
+  const sharedSlots = stations.filter(station => !isPsvr2Station(station)).flatMap((st) =>
     (st.todaySlots ?? []).map((slot) => ({ ...slot, stationId: st.id }))
   );
 
@@ -195,8 +195,9 @@ function GanttChart({
 
           {/* ── Station rows ── */}
           {stations.map((station, idx) => {
-            const venueLimited = computeVenueLimitedPeriods(
-              station.id, allSlots, venueCapacity, opensAt, closesAt,
+            const psvr2 = isPsvr2Station(station);
+            const venueLimited = psvr2 ? [] : computeVenueLimitedPeriods(
+              station.id, sharedSlots, venueCapacity, opensAt, closesAt,
             ).filter((slot) => toMins(slot.endTime) > startMins && toMins(slot.startTime) < closeMins);
 
             return (
@@ -230,7 +231,7 @@ function GanttChart({
                     marginTop:  3,
                   }}>
                     <Gamepad2 size={10} />
-                    {station.hasControllers ? 'PlayStation' : 'Racing sim'}
+                    {psvr2 ? 'Virtual reality' : station.hasControllers ? 'PlayStation' : 'Racing sim'}
                   </div>
                 </div>
 
@@ -448,12 +449,13 @@ export function StationAvailabilityBoard({ mode }: { mode: 'public' | 'admin' })
       availability.specialOpening,
       minutesFromTime(availability.currentTime) ?? 0,
     );
+    const psvr2Available = availability.stations.some(station => isPsvr2Station(station) && station.state === 'AVAILABLE');
     const venueLabel = specialOpeningNotice
       ? `${specialOpeningNotice.title} · ${specialOpeningNotice.detail}`
       : boardClosed
       ? `Closed now · Opens ${openingLabel}`
       : availability.venue.freeScreens === 0
-        ? `All ${availability.venue.capacity} screens occupied`
+        ? `All ${availability.venue.capacity} screens occupied${psvr2Available ? ' · PSVR2 available' : ''}`
         : `${availability.venue.freeScreens} of ${availability.venue.capacity} screens available`;
 
     const updatedLabel = new Date(availability.asOf).toLocaleTimeString('en-IN', {

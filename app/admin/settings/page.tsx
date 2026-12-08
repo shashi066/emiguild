@@ -21,10 +21,10 @@ import { DealPoolEditor } from '@/components/admin/DealPoolEditor';
 import dealPoolStyles from '@/components/admin/deal-pool-editor.module.css';
 import { GUILD_PLAN_SETTING_KEY, normalizeGuildMembershipPlans } from '@/lib/guild-membership';
 import { buildPassOffers, PASS_FINDER_SETTING_KEY, walkInRateFor, type PayAsYouGoRates } from '@/lib/pass-offers';
-import { HomePopupCard } from '@/components/HomePopup';
+import { AnnouncementIcon, HomePopupCard } from '@/components/HomePopup';
 import {
-  HOME_POPUP_DEFAULT_LABELS, HOME_POPUP_MAX_PRICES, HOME_POPUP_SETTING_KEY, isHomePopupAction, parseHomePopup,
-  validateHomePopup, type HomePopupConfig,
+  createPsvr2PopupPreset, DEFAULT_HOME_POPUP, HOME_POPUP_DEFAULT_LABELS, HOME_POPUP_MAX_PRICES, HOME_POPUP_SETTING_KEY,
+  isHomePopupAction, parseHomePopup, resolveHomePopup, validateHomePopup, type HomePopupConfig, type HomePopupStation,
 } from '@/lib/home-popup';
 import {
   DEAL_MAX_PERCENT, DEAL_MIN_PERCENT, dealFromPick, eligibleDealOffers, parseDealEnabled, parseDealPool, pickDailyDeal,
@@ -71,6 +71,7 @@ export default function AdminSettingsPage() {
   const [category, setCategory] = useState<SettingsCategory>('all');
   const [search, setSearch] = useState('');
   const [popupDraft, setPopupDraft] = useState<HomePopupConfig | null>(null);
+  const [psvr2Stations, setPsvr2Stations] = useState<HomePopupStation[]>([]);
   const [payAsYouGoRates, setPayAsYouGoRates] = useState<PayAsYouGoRates>({ ps5: null, racing: null });
   const [todaysPick, setTodaysPick] = useState<DealPick | null>(null);
   const [dealDraft, setDealDraft] = useState<{ enabled: boolean; pool: PassOfferId[] } | null>(null);
@@ -89,6 +90,7 @@ export default function AdminSettingsPage() {
       const map: Record<string, string> = {};
       (data.settings as Setting[]).forEach((s) => { map[s.key] = s.key === 'assistant_release_mode' && s.value === 'BETA' ? 'ON' : s.value; });
       setSettings(map);
+      setPsvr2Stations(data.psvr2Stations ?? []);
       if (data.payAsYouGoRates) setPayAsYouGoRates(data.payAsYouGoRates);
       setTodaysPick(data.dailyDeal ? { id: data.dailyDeal.id, percent: data.dailyDeal.percent, price: data.dailyDeal.price } : null);
     } finally {
@@ -219,6 +221,8 @@ export default function AdminSettingsPage() {
   };
 
   const homePopup = parseHomePopup(settings[HOME_POPUP_SETTING_KEY]);
+  const psvr2Preset = psvr2Stations.map(createPsvr2PopupPreset).find(preset => preset !== null);
+  const popupPreview = popupDraft ? resolveHomePopup(popupDraft, psvr2Stations) : null;
   const passOffers = buildPassOffers(normalizeGuildMembershipPlans(parseJson(settings[GUILD_PLAN_SETTING_KEY])), payAsYouGoRates, settings);
   const dailyDeal = dealFromPick(todaysPick, passOffers, payAsYouGoRates);
   const dealOn = parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY]);
@@ -232,6 +236,7 @@ export default function AdminSettingsPage() {
       ?? dealFromPick(pickDailyDeal(eligibleDealOffers(dealDraft.pool, passOffers, payAsYouGoRates), [0, 0.5], payAsYouGoRates), passOffers, payAsYouGoRates)
     : null;
   const updatePopup = (patch: Partial<HomePopupConfig>) => setPopupDraft((previous) => previous && { ...previous, ...patch });
+  const loadPopupPreset = (preset: HomePopupConfig) => setPopupDraft((previous) => previous && { ...preset, enabled: previous.enabled });
   const updatePopupPrice = (index: number, patch: Partial<HomePopupConfig['prices'][number]>) => setPopupDraft((previous) => previous && {
     ...previous,
     prices: previous.prices.map((price, priceIndex) => priceIndex === index ? { ...price, ...patch } : price),
@@ -313,7 +318,7 @@ export default function AdminSettingsPage() {
           {visible('home_popup') && <SettingCard
             icon={<Megaphone size={20} />}
             title="Home Popup"
-            description="Today's pass deal and the GTA announcement, shown on the homepage and at the top of /passes."
+            description="Manage the Home announcement and today's pass deal. The deal also appears on the Passes page."
             value={popupStatus}
             badge={dailyDeal ? 'active' : undefined}
             onEdit={() => openModal('home_popup')}
@@ -670,21 +675,37 @@ export default function AdminSettingsPage() {
             <PopupSwitch label="Daily pass deal" on={dealDraft.enabled}
               hint={`One pass a day at a random ${DEAL_MIN_PERCENT}–${DEAL_MAX_PERCENT}% off what its hours cost at walk-in, never below its floor, ending at midnight IST. Shown first in the popup and at the top of /passes.`}
               onToggle={() => setDealDraft({ ...dealDraft, enabled: !dealDraft.enabled })} />
-            <PopupSwitch label="GTA announcement slide" on={popupDraft.enabled}
+            <PopupSwitch label="Show announcement" on={popupDraft.enabled}
               hint="Shown after the deal slide, or on its own when there is no deal."
               onToggle={() => updatePopup({ enabled: !popupDraft.enabled })} />
+
+            <div className="form-group" role="group" aria-labelledby="popup-preset-label" style={{ margin: 0 }}>
+              <span className="form-label" id="popup-preset-label">Announcement presets</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadPopupPreset(DEFAULT_HOME_POPUP)}>
+                  <AnnouncementIcon kind="gta" /> Load GTA 6
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={!psvr2Preset}
+                  onClick={() => { if (psvr2Preset) loadPopupPreset(psvr2Preset); }}>
+                  <AnnouncementIcon kind="psvr2" /> Load PlayStation VR2
+                </button>
+              </div>
+              <small className="form-helper">Loading a preset fills the draft. Save to apply it.{!psvr2Preset && ' Enable an active PSVR2 station with session rates to use its preset.'}</small>
+            </div>
 
             <div className={dealPoolStyles.layout}>
               <div style={{ display: 'grid', gap: 'var(--space-md)', alignContent: 'start' }}>
                 <DealPoolEditor pool={dealDraft.pool} offers={passOffers} rates={payAsYouGoRates} onChange={pool => setDealDraft({ ...dealDraft, pool })} />
                 <Link className="btn btn-ghost btn-sm" href="/admin/passes#hour-pass-pricing" style={{ justifySelf: 'start' }}>Edit everyday prices</Link>
 
-                <h3 style={{ margin: '8px 0 0', fontSize: '1rem' }}>GTA announcement</h3>
+                <h3 style={{ margin: '8px 0 0', fontSize: '1rem' }}>Announcement</h3>
                 <PopupField id="popup-eyebrow" label="Small tag" value={popupDraft.eyebrow} maxLength={40} onChange={(eyebrow) => updatePopup({ eyebrow })} />
                 <PopupField id="popup-title" label="Title" value={popupDraft.title} maxLength={60} onChange={(title) => updatePopup({ title })} />
                 <PopupField id="popup-subtitle" label="Subtitle" value={popupDraft.subtitle} maxLength={160} onChange={(subtitle) => updatePopup({ subtitle })} />
                 <div className="form-group" style={{ margin: 0 }}>
                   <span className="form-label">Prices</span>
+                  {popupPreview?.startingRate && <small className="form-helper">The starting price comes from the linked PSVR2 station.</small>}
+                  {popupDraft.enabled && popupPreview?.config.enabled === false && <small className="form-helper">The linked PSVR2 station is unavailable. This announcement is hidden.</small>}
                   <div style={{ display: 'grid', gap: 8 }}>
                     {popupDraft.prices.map((price, index) => (
                       <div key={index} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto', gap: 8, alignItems: 'center' }}>
@@ -716,8 +737,8 @@ export default function AdminSettingsPage() {
               </div>
               <div className={dealPoolStyles.preview}>
                 <span className="form-label">Mobile preview</span>
-                <HomePopupCard config={popupDraft} deal={previewDeal} serverNow={Date.now()}
-                  walkInRate={previewDeal && walkInRateFor(previewDeal.offer, payAsYouGoRates)} preview />
+                {popupPreview && <HomePopupCard {...popupPreview} deal={previewDeal} serverNow={Date.now()}
+                  walkInRate={previewDeal && walkInRateFor(previewDeal.offer, payAsYouGoRates)} preview />}
               </div>
             </div>
           </div>

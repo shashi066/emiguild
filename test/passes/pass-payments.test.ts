@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
 import { getIstDateKey } from '../../lib/armory-clock';
+import { GUILD_PLAN_SETTING_KEY } from '../../lib/guild-membership';
 import { PASS_DEAL_DAY_PREFIX, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY } from '../../lib/pass-deal';
 import type { PaymentLink, ProviderPayment } from '../../lib/pass-payments/provider';
 
@@ -124,7 +125,7 @@ test('pass checkout reconciles captured Razorpay payments on an isolated SQLite 
 
   const { startPassCheckout, controlPassCheckout } = await import('../../lib/pass-payments/checkout');
   const { assignGuildMembership } = await import('../../lib/guild-membership-server');
-  const { getPassPurchase, PASS_ONLINE_SALES_PAUSED } = await import('../../lib/pass-payments/store');
+  const { getPassPurchase, PASS_ONLINE_SALES_PAUSED, reservePassPurchase } = await import('../../lib/pass-payments/store');
   const { POST: deliverWebhook } = await import('../../app/api/payments/razorpay/webhook/route');
   const account = (name: string) => prisma.user.create({ data: { name, email: `${randomUUID()}@example.test`, password: 'test-only' } });
   const status = (id: string) => prisma.passPurchase.findUniqueOrThrow({ where: { id } });
@@ -281,6 +282,40 @@ test('pass checkout reconciles captured Razorpay payments on an isolated SQLite 
       await setPaused(false);
     }
     await assert.rejects(startPassCheckout(buyer.id, hero), { code: 'MEMBERSHIP_ACTIVE' });
+  });
+
+  await t.test('hiding a membership closes unlinked quotes and honours links already issued', async () => {
+    const creatingBuyer = await account('Reserved membership buyer');
+    const retryBuyer = await account('Interrupted membership buyer');
+    const linkedBuyer = await account('Linked membership buyer');
+    const freshBuyer = await account('New membership buyer');
+    const creating = await reservePassPurchase({ userId: creatingBuyer.id, mode: 'test', ...hero });
+    const retry = await reservePassPurchase({ userId: retryBuyer.id, mode: 'test', ...hero });
+    await prisma.passPurchase.update({ where: { id: retry.id }, data: {
+      status: 'ORDER_REQUESTED', updatedAt: new Date(Date.now() - 180_000),
+    } });
+    const linked = await startPassCheckout(linkedBuyer.id, hero);
+    const linksBeforeHide = provider.createCount;
+
+    await setSetting(GUILD_PLAN_SETTING_KEY, JSON.stringify({ GUILD_HERO: { isActive: false } }));
+    try {
+      await assert.rejects(startPassCheckout(freshBuyer.id, hero), { code: 'PASS_UNAVAILABLE' });
+      await assert.rejects(startPassCheckout(creatingBuyer.id, hero), { code: 'PASS_UNAVAILABLE' });
+      await assert.rejects(controlPassCheckout(retryBuyer.id, retry.id, 'resume'), { code: 'PASS_UNAVAILABLE' });
+      for (const id of [creating.id, retry.id]) {
+        const row = await status(id);
+        assert.deepEqual([row.status, row.openKey, row.linkId], ['CANCELLED', null, null]);
+      }
+      assert.equal((await controlPassCheckout(linkedBuyer.id, linked.purchase.id, 'resume')).url, linked.url);
+      const payment = provider.paymentFor(linked.purchase.id);
+      assert.equal((await webhook('payment.captured', payment.id, 'hidden-hero-captured')).status, 200);
+      assert.equal((await status(linked.purchase.id)).status, 'FULFILLED');
+      assert.deepEqual((await passes(linkedBuyer.id)).map(pass => pass.passType), ['GUILD_HERO']);
+      assert.equal(provider.createCount, linksBeforeHide);
+      assert.equal((await startPassCheckout(creatingBuyer.id, bronze)).purchase.status, 'PENDING');
+    } finally {
+      await prisma.setting.delete({ where: { key: GUILD_PLAN_SETTING_KEY } });
+    }
   });
 
   await t.test('a configured hour pass price sets the new Razorpay amount and preserves existing orders', async () => {

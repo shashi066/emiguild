@@ -86,6 +86,8 @@ model Station {
   hourlyRate     Float
   minDuration    Float    @default(1)
   hasControllers Boolean  @default(true)
+  bookingProfile String   @default("STANDARD")
+  psvr2Rates     String?
   imageUrl       String?
   isActive       Boolean  @default(true)
   position       Int      @default(0)

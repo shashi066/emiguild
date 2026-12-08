@@ -38,6 +38,9 @@ con.commit()
 con.executescript(pathlib.Path('prisma/migrations/20261029010000_happy_settings/migration.sqlite.sql').read_text(encoding='utf-8'))
 con.executescript(pathlib.Path('prisma/migrations/20261106000000_guess36_mines/migration.sqlite.sql').read_text(encoding='utf-8'))
 con.executescript(pathlib.Path('prisma/migrations/20261109000000_reward_updates/migration.sqlite.sql').read_text(encoding='utf-8'))
+for migration in sorted(pathlib.Path('prisma/migrations').glob('*/migration.sqlite.sql')):
+ if migration.parent.name > '20261109000000_reward_updates':
+  con.executescript(migration.read_text(encoding='utf-8'))
 import json
 saved=json.loads(con.execute("select value from settings where key='happy_ticket_config'").fetchone()[0])
 assert saved['version']==7 and saved['config']['stationIds']==['baseline-station']

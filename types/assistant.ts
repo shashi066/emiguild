@@ -99,5 +99,5 @@ export type GuidedView = {
   login?: boolean;
   search?: boolean;
   customGame?: boolean;
-  nextFilters?: { stations: Array<{ id: string; name: string }>; dates: string[] };
+  nextFilters?: { stations: Array<{ id: string; name: string; bookingProfile?: string }>; dates: string[] };
 };

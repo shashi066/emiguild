@@ -19,6 +19,7 @@ export async function GET() {
           id: true,
           name: true,
           hasControllers: true,
+          bookingProfile: true,
           position: true,
           isActive: true,
         },
@@ -34,6 +35,7 @@ export async function GET() {
           startTime: true,
           endTime: true,
           status: true,
+          station: { select: { bookingProfile: true } },
         },
       }),
       prisma.setting.findUnique({

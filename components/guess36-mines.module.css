@@ -70,15 +70,41 @@
 .timer[data-level=urgent] strong { color: #ffb3bf; }
 .timer[data-level=urgent] { animation: heartbeat 1s ease-in-out 3; }
 
-/* Live odds: honest numbers for the next pick */
-.odds, .legend { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 14px; min-height: 28px; margin: 0 0 10px; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.odds span, .legend span { display: inline-flex; align-items: center; gap: 4px; }
-.oddsLabel { color: #94a2ba; font-size: .62rem !important; font-weight: 700; letter-spacing: .1em; }
-:is(.odds, .legend) [data-kind=loot] { color: #7eecc0; }
-:is(.odds, .legend) [data-kind=clear] { color: #c8ad6e; }
-:is(.odds, .legend) [data-kind=ko] { color: #ff9aab; }
-.legend { color: #94a2ba; font-weight: 500; }
-.streak { padding: 2px 8px; border: 1px solid #514a70; border-radius: 999px; background: #17172e; color: #c7b7ff; font-size: .68rem; animation: popIn 260ms var(--g36-pop); }
+/* Remaining tiles */
+.remaining {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px;
+  width: min(100%, 300px);
+  min-height: 28px;
+  margin: 0 auto 10px;
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+}
+.remainingLabel { color: #94a2ba; }
+.remaining [data-color] { overflow-wrap: anywhere; }
+.remaining [data-color=RED] { color: #ff9aab; --count-duration: 180ms; --count-glint: .44; }
+.remaining [data-color=GREEN] { color: #7eecc0; --count-duration: 260ms; --count-glint: .5; --count-overshoot: -.1em; }
+.remaining [data-color=YELLOW] { color: #c8ad6e; --count-duration: 210ms; --count-glint: .34; }
+.remainingValue { display: inline-block; inline-size: 2ch; vertical-align: top; font-variant-numeric: tabular-nums; }
+.remainingRoll { position: relative; display: block; overflow: hidden; }
+.remainingDigit { position: relative; display: block; z-index: 1; }
+.remainingPrevious { position: absolute; inset: 0; z-index: 1; opacity: 0; }
+.remainingPrevious::before { content: attr(data-previous-count); }
+.remainingRoll[data-count-roll] .remainingDigit { animation: countRollIn var(--count-duration) var(--g36-out); }
+.remainingRoll[data-count-roll] .remainingPrevious { animation: countRollOut var(--count-duration) var(--g36-out); }
+.remainingRoll[data-count-roll]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse, currentColor, transparent 72%);
+  pointer-events: none;
+  animation: countGlint 320ms var(--g36-out);
+}
 
 /* Board */
 .boardWrap { position: relative; }
@@ -275,6 +301,20 @@
 @keyframes bump { 0% { transform: translateY(6px) scale(.9); opacity: .4; } 60% { transform: translateY(0) scale(1.08); opacity: 1; } 100% { transform: none; } }
 @keyframes heartbeat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.05); } 30% { transform: scale(1); } }
 @keyframes popIn { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+@keyframes countRollIn {
+  0% { opacity: .45; transform: translateY(75%); }
+  68% { opacity: 1; transform: translateY(var(--count-overshoot, 0)); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes countRollOut {
+  from { opacity: .9; transform: none; }
+  to { opacity: 0; transform: translateY(-75%); }
+}
+@keyframes countGlint {
+  0% { opacity: 0; transform: scaleX(.5); }
+  28% { opacity: var(--count-glint); }
+  100% { opacity: 0; transform: scaleX(1.4); }
+}
 @keyframes shake { 0%, 100% { transform: none; } 15% { transform: translateX(-6px); } 30% { transform: translateX(5px); } 45% { transform: translateX(-4px); } 60% { transform: translateX(3px); } 80% { transform: translateX(-1px); } }
 @keyframes armWave { 0% { opacity: .55; transform: scale(.88); } 60% { opacity: 1; transform: translateY(-3px) scale(1.04); } 100% { opacity: 1; transform: none; } }
 @keyframes reel { 0% { opacity: 0; } 10% { opacity: 1; } 33.3% { opacity: 1; } 43.3% { opacity: 0; } 100% { opacity: 0; } }

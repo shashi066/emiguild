@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { displayEmicFromUnits, EMIC_UNIT_FACTOR } from '@/lib/emic';
+import { isGuildMembershipType } from '@/lib/guild-membership';
+import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 
 export const EMIC_REWARD_ORDER_PENDING = 'PENDING';
@@ -119,6 +121,19 @@ async function loadCatalog(client: SettingsClient = prisma) {
   }
 }
 
+async function loadAvailableCatalog(client: Tx) {
+  const [catalog, plans] = await Promise.all([
+    loadCatalog(client),
+    readGuildMembershipPlans(client).catch(() => []),
+  ]);
+  const activePlans = new Set(plans.filter(plan => plan.isActive).map(plan => plan.type));
+  return catalog.filter(item => item.isActive && (
+    item.itemType !== 'GUILD_MEMBERSHIP'
+    || !isGuildMembershipType(item.itemKey)
+    || activePlans.has(item.itemKey)
+  ));
+}
+
 function normalizeSkip(value: unknown) {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
@@ -191,10 +206,9 @@ export async function updateAdminEmicRewardsConfig(value: unknown) {
   return { items };
 }
 
-export async function getEmicRewards(userId?: string, tx?: Tx) {
-  const client = tx ?? prisma;
+async function getEmicRewardState(client: Tx, availableCatalog: Promise<EmicRewardCatalogItem[]> | EmicRewardCatalogItem[], userId?: string) {
   const [catalog, user, orders] = await Promise.all([
-    loadCatalog(client),
+    availableCatalog,
     userId ? client.user.findUnique({ where: { id: userId }, select: { watchPartyCoins: true } }) : Promise.resolve(null),
     userId ? client.watchPartyShopOrder.findMany({
       where: { userId, status: { in: [EMIC_REWARD_ORDER_PENDING, EMIC_REWARD_ORDER_GIVEN] } },
@@ -205,17 +219,21 @@ export async function getEmicRewards(userId?: string, tx?: Tx) {
 
   return {
     walletCoins: userId ? displayEmicFromUnits(user?.watchPartyCoins ?? 0) : null,
-    items: catalog.filter((item) => item.isActive).map(serializePublicItem),
+    items: catalog.map(serializePublicItem),
     orders: orders.map(serializePublicOrder),
   };
+}
+
+export function getEmicRewards(userId?: string) {
+  return getEmicRewardState(prisma, loadAvailableCatalog(prisma), userId);
 }
 
 export async function purchaseEmicReward(userId: string, itemKey: unknown) {
   const normalizedKey = typeof itemKey === 'string' ? itemKey.trim().toUpperCase() : '';
 
   return runSerializableTransaction(async (tx) => {
-    const catalog = await loadCatalog(tx);
-    const config = catalog.find((item) => item.itemKey === normalizedKey && item.isActive);
+    const catalog = await loadAvailableCatalog(tx);
+    const config = catalog.find((item) => item.itemKey === normalizedKey);
     if (!config) throw new EmicRewardsError('INVALID_REWARD_ITEM', 'Choose a valid EMIC reward.');
     const costUnits = config.tokenCost * EMIC_UNIT_FACTOR;
     const debited = await tx.user.updateMany({
@@ -244,7 +262,7 @@ export async function purchaseEmicReward(userId: string, itemKey: unknown) {
     await tx.watchPartyCoinLedger.create({
       data: { userId, amountUnits: -costUnits, balanceAfterUnits: user.watchPartyCoins, reason: 'SHOP_ORDER_PURCHASE', note: `${order.id}:${config.label}` },
     });
-    return getEmicRewards(userId, tx);
+    return getEmicRewardState(tx, catalog, userId);
   });
 }
 

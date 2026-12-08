@@ -19,6 +19,8 @@ import {
   validateGuildBenefitApplication,
 } from '@/lib/guild-membership';
 import {
+  addIndiaCalendarDays,
+  getIndiaClock,
   isBookingStartPastInIndia,
   validatePublicBookingTime,
 } from '@/lib/public-booking-time';
@@ -31,6 +33,7 @@ import {
 import { rewardTransaction as runSerializableTransaction, requestIdSchema, receipt, saveReceipt, requireOrigin, RewardError, rewardFailure } from '@/lib/november';
 import { applyHappyTicket } from '@/lib/happy-tickets';
 import { getActiveFnbSubtotals } from '@/lib/fnb';
+import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
 
 const CONTROLLER_PASS_TYPES = new Set(['BRONZE', 'SILVER', 'GOLD']);
 const SIMULATOR_PASS_TYPES = new Set(['BLACK', 'APEX']);
@@ -180,16 +183,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Validation failed', issues: result.error.issues }, { status: 400 });
     }
 
-    const { stationId, date, startTime, duration, notes } = result.data;
+    const { stationId, date, startTime, duration, notes, expectedPackagePrice } = result.data;
     const requestTime = new Date();
     const specialOpening = await loadActiveSpecialOpening(requestTime);
-    const timeValidation = validatePublicBookingTime(date, startTime, duration, specialOpening);
-    if (!timeValidation.valid) {
-      return NextResponse.json(
-        { error: timeValidation.reason, code: timeValidation.code },
-        { status: 400 },
-      );
-    }
 
     const endTime = addHours(startTime, duration);
     const requestedControllers = Number(body.extraControllers ?? 0);
@@ -253,7 +249,7 @@ export async function POST(req: NextRequest) {
         where: { id: stationId },
         select: { 
           id: true, name: true, hourlyRate: true, minDuration: true,
-          isActive: true, hasControllers: true,
+          isActive: true, hasControllers: true, bookingProfile: true,
         }
       }),
       prisma.user.findUnique({
@@ -282,6 +278,23 @@ export async function POST(req: NextRequest) {
     if (!station || !station.isActive) {
       return NextResponse.json({ error: 'Station not found or inactive' }, { status: 404 });
     }
+    const psvr2 = isPsvr2Station(station);
+    if (psvr2 && benefitMode !== 'STANDARD') {
+      return NextResponse.json(
+        { error: 'Choose standard booking for your PSVR2 package.', code: 'INVALID_BENEFIT' },
+        { status: 400 },
+      );
+    }
+    const timeValidation = validatePublicBookingTime(date, startTime, duration, specialOpening, stationSlotStep(station));
+    if (!timeValidation.valid) {
+      return NextResponse.json(
+        { error: timeValidation.reason, code: timeValidation.code },
+        { status: 400 },
+      );
+    }
+    if (psvr2 && !isAdmin && date > addIndiaCalendarDays(getIndiaClock(requestTime).date, 30)!) {
+      return NextResponse.json({ error: 'Choose a date within the next 30 days.', code: 'DATE_OUT_OF_RANGE' }, { status: 400 });
+    }
     if (!meetsStationMinimumDuration(duration, station.minDuration)) {
       return NextResponse.json(
         {
@@ -297,7 +310,7 @@ export async function POST(req: NextRequest) {
     );
 
     // Server-side guard: ignore controller add-ons for stations that don't support them
-    const safeExtraControllers = station.hasControllers ? extraControllers : 0;
+    const safeExtraControllers = station.hasControllers && !psvr2 ? extraControllers : 0;
     let appliedBenefitType: string | null = null;
     if (benefitMode === 'GUILD') {
       const selectedMembership = activeMembership?.passType === requestedBenefit
@@ -324,10 +337,10 @@ export async function POST(req: NextRequest) {
       appliedBenefitType = validation.benefitType;
     }
 
-    // Reject bookings only if slot start is more than 15 mins in the past (skip for admins)
+    // Shared screens retain their grace period. A short VR session starts on time.
     if (
       !isAdmin
-      && isBookingStartPastInIndia(date, startTime)
+      && isBookingStartPastInIndia(date, startTime, requestTime, psvr2 ? 0 : 15)
     ) {
       return NextResponse.json(
         { error: 'Cannot book a time slot that has already passed.' },
@@ -359,10 +372,25 @@ export async function POST(req: NextRequest) {
         const replay = await receipt<any>(tx, session.user.id, 'HAPPY_BOOKING', happyRequestId, happyPayload);
         if (replay) return { ...replay, recovered: true };
       }
+      let sessionPrice = station.hourlyRate * duration;
+      if (psvr2) {
+        const currentStation = await tx.station.findUnique({ where: { id: stationId } });
+        if (!currentStation?.isActive || !isPsvr2Station(currentStation)) {
+          throw new BookingCreationError('Station not found or inactive', 404, 'STATION_UNAVAILABLE');
+        }
+        const packagePrice = stationSessionPrice(currentStation, duration, requestTime);
+        if (packagePrice === null) {
+          throw new BookingCreationError('Choose an available PSVR2 package.', 400, 'INVALID_PACKAGE');
+        }
+        if (!assistantAction && expectedPackagePrice !== packagePrice) {
+          throw new BookingCreationError('The PSVR2 price changed. Review the current price before booking.', 409, 'PRICE_CHANGED');
+        }
+        sessionPrice = packagePrice;
+      }
       if (assistantAction?.action === 'BOOKING') {
         const freshQuote = await quoteBooking(session.user.id, assistantAction.draft, tx);
         if (quoteFingerprint(freshQuote) !== assistantAction.quoteHash
-          || freshQuote.hourlyRate !== station.hourlyRate || freshQuote.controllerCharge !== controllerCharge) {
+          || (!psvr2 && freshQuote.hourlyRate !== station.hourlyRate) || freshQuote.controllerCharge !== controllerCharge) {
           throw new BookingCreationError('The quote changed. Please review it again.', 409, 'QUOTE_STALE');
         }
       }
@@ -370,7 +398,7 @@ export async function POST(req: NextRequest) {
         tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
         tx.booking.findMany({
           where: { date, status: { not: 'CANCELLED' } },
-          select: { stationId: true, startTime: true, endTime: true },
+          select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } },
         }),
       ]);
 
@@ -384,9 +412,9 @@ export async function POST(req: NextRequest) {
           'STATION_CONFLICT',
         );
       }
-      if (isVenueAtCapacityDuring(
+      if (!psvr2 && isVenueAtCapacityDuring(
         requestedInterval,
-        allBookingsToday,
+        sharedScreenBookings(allBookingsToday),
         capacitySetting?.value,
       )) {
         throw new BookingCreationError(
@@ -434,7 +462,6 @@ export async function POST(req: NextRequest) {
       let userPassId: string | null = null;
       let passHoursDeducted = 0;
       let usedPassType: string | null = null;
-      let sessionPrice = station.hourlyRate * duration;
 
       if (benefitMode === 'HOUR_PASS') {
         const pass = requestedHourPassId
@@ -562,7 +589,7 @@ export async function POST(req: NextRequest) {
       membershipType: appliedBenefitType,
       membershipExpiresAt: appliedBenefitType ? activeMembership?.expiresAt ?? null : null,
       appliedBenefitType,
-      normalPrice: station.hourlyRate * duration + controllerCharge,
+      normalPrice: psvr2 ? booking.totalPrice : station.hourlyRate * duration + controllerCharge,
       notes:            booking.notes,
     };
 

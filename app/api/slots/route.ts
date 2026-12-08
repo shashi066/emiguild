@@ -5,6 +5,7 @@ import {
   getVenueCapacityBlockedIntervals,
   normalizeVenueCapacity,
 } from '@/lib/booking-availability';
+import { isPsvr2Station, sharedScreenBookings } from '@/lib/station-booking';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -24,7 +25,10 @@ export async function GET(req: NextRequest) {
 
   // ── Venue capacity ──────────────────────────────────────────────────────
   // How many simultaneous sessions the venue can host (limited by TVs/screens)
-  const capacitySetting = await prisma.setting.findUnique({ where: { key: 'venue_capacity' } });
+  const [capacitySetting, station] = await Promise.all([
+    prisma.setting.findUnique({ where: { key: 'venue_capacity' } }),
+    prisma.station.findUnique({ where: { id: stationId }, select: { bookingProfile: true } }),
+  ]);
   const venueCapacity = normalizeVenueCapacity(capacitySetting?.value);
 
   // ── All active bookings for this date across every station ─────────────
@@ -34,14 +38,15 @@ export async function GET(req: NextRequest) {
       status: { not: 'CANCELLED' },
       ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
     },
-    select: { stationId: true, startTime: true, endTime: true, status: true },
+    select: { stationId: true, startTime: true, endTime: true, status: true, station: { select: { bookingProfile: true } } },
   });
 
   // ── Bookings specific to this station (always blocked for this station) ─
-  const stationBookings = allBookingsToday.filter(b => b.stationId === stationId);
+  const stationBookings = allBookingsToday.filter(b => b.stationId === stationId)
+    .map(({ stationId, startTime, endTime, status }) => ({ stationId, startTime, endTime, status }));
 
-  const capacityBlockedIntervals = getVenueCapacityBlockedIntervals(
-    allBookingsToday,
+  const capacityBlockedIntervals = isPsvr2Station(station) ? [] : getVenueCapacityBlockedIntervals(
+    sharedScreenBookings(allBookingsToday),
     venueCapacity,
   ).map((interval) => ({ ...interval, status: 'CAPACITY_BLOCKED' }));
 

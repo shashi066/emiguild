@@ -42,6 +42,7 @@ export function mineTicketExpiry(settledAt: Date) {
 
 export type MineRun = {
   id: string; date: string; status: MineStatus; version: number;
+  practice?: true;
   startedAt: string; expiresAt: string; settledAt: string | null;
   tiles: { index: number; color: MineColor }[]; greens: number;
   reward: MineReward | null; nextReward: MineReward | null; ticketId: string | null;

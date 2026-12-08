@@ -10,20 +10,21 @@ import { AssistantQuoteError, quoteBooking } from '@/lib/assistant/quote';
 import type { getSpinEligibility } from '@/lib/daily-spin';
 import { canCancelOwnBooking } from './customer-scope';
 import type { AssistantCard, BookingDraft } from '@/types/assistant';
+import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep, type StationBookingProfile } from '@/lib/station-booking';
 
 const availabilitySchema = z.object({
   stationId: z.string().max(100).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   stationQuery: z.string().max(80).nullable(),
   afterTime: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
-  duration: z.number().min(0.5).max(12).nullable(),
+  duration: z.number().min(0.25).max(12).multipleOf(0.25).nullable(),
   quantity: z.number().int().min(1).max(6),
   searchDays: z.number().int().min(1).max(30),
 });
 
 const bookingDraftSchema = z.object({
   stationId: z.string().min(1), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), startTime: z.string().regex(/^\d{2}:\d{2}$/),
-  duration: z.number().min(0.5).max(12), extraControllers: z.number().int().min(0).max(3), notes: z.string().max(160).nullable(),
+  duration: z.number().min(0.25).max(12).multipleOf(0.25), extraControllers: z.number().int().min(0).max(3), notes: z.string().max(160).nullable(),
   benefitMode: z.enum(['STANDARD', 'HOUR_PASS', 'GUILD']), hourPassId: z.string().nullable(), appliedBenefitType: z.string().nullable(),
 }).superRefine((draft, context) => {
   if (draft.benefitMode === 'STANDARD' && (draft.hourPassId || draft.appliedBenefitType)) {
@@ -41,18 +42,20 @@ function card(kind: AssistantCard['kind'], title: string, data?: Record<string, 
   return { id: crypto.randomUUID(), kind, title, data };
 }
 
-function stationMatches(station: { name: string; hasControllers: boolean }, query: string | null) {
+export function stationMatches(station: StationBookingProfile & { name: string; hasControllers: boolean }, query: string | null | undefined) {
   if (!query) return true;
   const term = query.trim().toLowerCase();
   if (!term) return true;
+  if (/ps\s*vr|playstation\s*vr|virtual reality|^vr2?$/.test(term)) return isPsvr2Station(station);
   if (term.includes('ps5') || term.includes('playstation') || term === 'ps') return station.hasControllers;
-  if (term.includes('race') || term.includes('racing') || term.includes('sim')) return !station.hasControllers;
+  if (term.includes('race') || term.includes('racing') || term.includes('sim')) return !station.hasControllers && !isPsvr2Station(station);
   return station.name.toLowerCase().includes(term);
 }
 
 export async function getAvailability(raw: unknown) {
   const args = availabilitySchema.parse(raw);
-  const clock = getIndiaClock();
+  const now = new Date();
+  const clock = getIndiaClock(now);
   const firstDate = args.date ?? clock.date;
   const maxDate = addIndiaCalendarDays(clock.date, 30)!;
   if (firstDate < clock.date || firstDate > maxDate) throw new AssistantQuoteError('Availability can be searched only within the next 30 days.', 'DATE_OUT_OF_RANGE');
@@ -60,10 +63,10 @@ export async function getAvailability(raw: unknown) {
   const stations = (await prisma.station.findMany({ where: { isActive: true }, orderBy: { position: 'asc' } }))
     .filter((station) => (!args.stationId || station.id === args.stationId) && stationMatches(station, args.stationQuery));
   if (!stations.length) return { date: firstDate, duration, quantity: args.quantity, slots: [] };
-  const specialOpening = await loadActiveSpecialOpening(new Date());
+  const specialOpening = await loadActiveSpecialOpening(now);
   const lastDate = [addIndiaCalendarDays(firstDate, args.searchDays - 1)!, maxDate].sort()[0];
   const [rangeBookings, capacitySetting] = await Promise.all([
-    prisma.booking.findMany({ where: { date: { gte: firstDate, lte: lastDate }, status: { not: 'CANCELLED' } }, select: { date: true, stationId: true, startTime: true, endTime: true } }),
+    prisma.booking.findMany({ where: { date: { gte: firstDate, lte: lastDate }, status: { not: 'CANCELLED' } }, select: { date: true, stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } } }),
     prisma.setting.findUnique({ where: { key: 'venue_capacity' } }),
   ]);
 
@@ -71,30 +74,42 @@ export async function getAvailability(raw: unknown) {
     const date = addIndiaCalendarDays(firstDate, offset);
     if (!date || date > maxDate) break;
     const bookings = rangeBookings.filter((booking) => booking.date === date);
-    const byTime = new Map<string, Array<{ stationId: string; stationName: string; startTime: string; endTime: string; hourlyRate: number }>>();
+    const screenBookings = sharedScreenBookings(bookings);
+    const byTime = new Map<string, Array<{ stationId: string; stationName: string; startTime: string; endTime: string; hourlyRate?: number; sessionPrice: number; independent: boolean }>>();
     for (const station of stations) {
       if (!meetsStationMinimumDuration(duration, station.minDuration)) continue;
-      for (const startTime of getPublicTimeSlotsForDate(date, 30, specialOpening)) {
+      const sessionPrice = stationSessionPrice(station, duration, now);
+      if (sessionPrice == null) continue;
+      const independent = isPsvr2Station(station);
+      const step = stationSlotStep(station);
+      for (const startTime of getPublicTimeSlotsForDate(date, step, specialOpening)) {
         if (args.afterTime && startTime < args.afterTime) continue;
-        if (isBookingStartPastInIndia(date, startTime)) continue;
-        const validation = validatePublicBookingTime(date, startTime, duration, specialOpening);
+        if (isBookingStartPastInIndia(date, startTime, now, independent ? 0 : 15)) continue;
+        const validation = validatePublicBookingTime(date, startTime, duration, specialOpening, step);
         if (!validation.valid) continue;
         const interval = { startTime, endTime: addHours(startTime, duration) };
         if (hasBookingConflict(interval, bookings.filter((booking) => booking.stationId === station.id))) continue;
-        if (isVenueAtCapacityDuring(interval, bookings, capacitySetting?.value)) continue;
+        if (!independent && isVenueAtCapacityDuring(interval, screenBookings, capacitySetting?.value)) continue;
         const list = byTime.get(startTime) ?? [];
-        list.push({ stationId: station.id, stationName: station.name, startTime, endTime: interval.endTime, hourlyRate: station.hourlyRate });
+        list.push({ stationId: station.id, stationName: station.name, startTime, endTime: interval.endTime, sessionPrice, independent, ...(!independent && { hourlyRate: station.hourlyRate }) });
         byTime.set(startTime, list);
       }
     }
     const slots = [...byTime.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
       .map(([startTime, entries]) => {
         const remainingCapacity = getVenueRemainingCapacity(
           { startTime, endTime: entries[0]?.endTime ?? startTime },
-          bookings,
+          screenBookings,
           capacitySetting?.value,
         );
-        return { startTime, entries, availableCount: Math.min(entries.length, remainingCapacity) };
+        const independent = entries.filter(entry => entry.independent);
+        const shared = entries.filter(entry => !entry.independent).slice(0, remainingCapacity);
+        return {
+          startTime,
+          entries: independent.length && args.quantity > 1 ? [...shared, ...independent] : entries,
+          availableCount: shared.length + independent.length,
+        };
       })
       .filter(({ availableCount }) => availableCount >= args.quantity)
       .map(({ startTime, entries, availableCount }) => ({ startTime, availableCount, stations: entries }));

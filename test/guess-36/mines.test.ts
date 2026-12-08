@@ -3,6 +3,7 @@ import test, { after } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../../lib/prisma';
 import { revealMine, collectMine, getMineState, getMineAdmin, MINES_ENABLED_KEY } from '../../lib/guess-36-mines';
+import { grantGuessReviewBonus } from '../../lib/guess-36-bonuses';
 import { generateMineBoard, MINE_RULES, mineTicketExpiry, parseMineBoard, parseMineRevealed } from '../../lib/guess-36-mines-rules';
 import { drawGuess36Round, getGuess36Current, redeemGuess36Ticket, getGuess36AdminData } from '../../lib/guess-36';
 import { guess36Progress } from '../../lib/lifecycle/games';
@@ -55,6 +56,43 @@ test('red loses uncollected progress, including a first-tile trap; no zero-green
  run=await pick(u.id,run,0);run=await pick(u.id,run,5);assert.equal(run.status,'LOST');assert.equal(run.reward,null);assert.equal(run.ticketId,null);
  const retry=await pick(u.id,run,1);assert.equal(retry.status,'LOST');assert.equal(retry.tiles.length,3);
  const other=await owner();assert.equal((await start(other.id,5)).status,'LOST');
+});
+test('local test retries work after the daily run is used and preserve the daily and bonus attempts', { skip: !url.startsWith('file:') }, async t => {
+ const previous = process.env.GUESS36_UNLIMITED_RETRIES;
+ t.after(() => {
+  if (previous === undefined) delete process.env.GUESS36_UNLIMITED_RETRIES;
+  else process.env.GUESS36_UNLIMITED_RETRIES = previous;
+ });
+ delete process.env.GUESS36_UNLIMITED_RETRIES;
+ const used = await owner();
+ await start(used.id, 5);
+ const firstPick = { date, index: 5, requestId: randomUUID() };
+ await assert.rejects(() => revealMine(used.id, firstPick, now, fixed), /already played/);
+
+ process.env.GUESS36_UNLIMITED_RETRIES = 'true';
+ const first = await revealMine(used.id, firstPick, now, fixed);
+ assert.equal(first.status, 'LOST');
+ const second = await revealMine(used.id, { ...firstPick, requestId: randomUUID() }, now, fixed);
+ assert.equal(second.status, 'LOST');
+ assert.notEqual(second.id, first.id);
+ assert.equal((await revealMine(used.id, firstPick, now, fixed)).id, first.id);
+ assert.equal((await getMineState(used.id, now)).eligibility.unlimitedRetries, true);
+
+ const fresh = await owner();
+ const bonus = await grantGuessReviewBonus(fresh.id, date, now);
+ const practice = await revealMine(fresh.id, { ...firstPick, index: 0, requestId: randomUUID() }, now, fixed);
+ const state = await getMineState(fresh.id, now);
+ assert.equal(state.eligibility.freeAvailable, true);
+ assert.deepEqual(state.eligibility.bonuses.map(value => value.id), [bonus.id]);
+
+ delete process.env.GUESS36_UNLIMITED_RETRIES;
+ const result = await collectMine(fresh.id, { runId: practice.id, version: practice.version }, now);
+ assert.equal(result.practice, true);
+ assert.equal(result.status, 'COLLECTED');
+ assert.ok(result.reward);
+ assert.equal(result.ticketId, null);
+ assert.equal(await prisma.armoryTicket.count({ where: { userId: fresh.id, source: 'GUESS_36' } }), 0);
+ await assert.rejects(() => revealMine(used.id, { ...firstPick, requestId: randomUUID() }, now, fixed), /already played/);
 });
 test('duplicate and conflicting reveals are serialized; collection races cannot duplicate awards',async()=>{
  const u=await owner();let run=await start(u.id);

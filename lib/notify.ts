@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { formatSessionDuration } from '@/lib/station-booking';
 
 // Supports multiple recipients — comma-separated in env var
 // e.g. ADMIN_NOTIFY_EMAIL="owner@gmail.com,manager@gmail.com"
@@ -116,7 +117,7 @@ function bookingCalendarInvite(payload: UserBookingEmailPayload, bookingsUrl: st
   const timestamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const description = [
     `Booking #${payload.bookingId.slice(-8).toUpperCase()}`,
-    `${payload.duration} hour session at ${payload.stationName}`,
+    `${formatSessionDuration(payload.duration)} session at ${payload.stationName}`,
     `View booking: ${bookingsUrl}`,
     'Map: https://maps.app.goo.gl/BguSp1D4LwCuX2PD9',
   ].join('\n');
@@ -193,7 +194,7 @@ export async function notifyAdminNewBooking(payload: BookingNotifyPayload) {
           ${safeCustomerPhone ? `<tr><td style="padding:8px 0;color:#9ca3af;">Phone</td><td style="padding:8px 0;">${safeCustomerPhone}</td></tr>` : ''}
           <tr><td style="padding:8px 0;color:#9ca3af;">Station</td><td style="padding:8px 0;font-weight:600;">${safeStationName}</td></tr>
           <tr><td style="padding:8px 0;color:#9ca3af;">Date</td><td style="padding:8px 0;">${safeDate}</td></tr>
-          <tr><td style="padding:8px 0;color:#9ca3af;">Time</td><td style="padding:8px 0;">${safeStartTime} → ${safeEndTime} (${duration}h)</td></tr>
+          <tr><td style="padding:8px 0;color:#9ca3af;">Time</td><td style="padding:8px 0;">${safeStartTime} → ${safeEndTime} (${formatSessionDuration(duration)})</td></tr>
           ${extraControllers > 0 ? `<tr><td style="padding:8px 0;color:#9ca3af;">Controllers</td><td style="padding:8px 0;">+${extraControllers}</td></tr>` : ''}
           ${safePassType && passHoursDeducted ? `<tr><td style="padding:8px 0;color:#9ca3af;">Payment</td><td style="padding:8px 0;font-weight:700;color:#00e676;">${safePassType} Pass · ${passHoursDeducted}h used</td></tr>` : ''}
           ${safeMembershipType ? `<tr><td style="padding:8px 0;color:#9ca3af;">Guild Membership</td><td style="padding:8px 0;font-weight:700;color:#f4cf58;">${safeMembershipType}${membershipExpiresAt ? ` · expires ${new Date(membershipExpiresAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}` : ''}</td></tr>` : ''}
@@ -249,7 +250,7 @@ export async function notifyUserNewBooking(payload: UserBookingEmailPayload) {
           <tr><td style="padding:8px 0;color:#9ca3af;width:140px;">Booking ID</td><td style="padding:8px 0;font-weight:600;color:#c4b5fd;">#${bookingId}</td></tr>
           <tr><td style="padding:8px 0;color:#9ca3af;">Station</td><td style="padding:8px 0;font-weight:600;">${stationName}</td></tr>
           <tr><td style="padding:8px 0;color:#9ca3af;">Date</td><td style="padding:8px 0;">${fmtDate(payload.date)}</td></tr>
-          <tr><td style="padding:8px 0;color:#9ca3af;">Time</td><td style="padding:8px 0;">${fmt(payload.startTime)} → ${fmt(payload.endTime)} (${payload.duration}h)</td></tr>
+          <tr><td style="padding:8px 0;color:#9ca3af;">Time</td><td style="padding:8px 0;">${fmt(payload.startTime)} → ${fmt(payload.endTime)} (${formatSessionDuration(payload.duration)})</td></tr>
           ${payload.extraControllers > 0 ? `<tr><td style="padding:8px 0;color:#9ca3af;">Extra Controllers</td><td style="padding:8px 0;">${payload.extraControllers}</td></tr>` : ''}
           ${payload.membershipType ? `<tr><td style="padding:8px 0;color:#9ca3af;">Guild Membership</td><td style="padding:8px 0;font-weight:700;color:#f4cf58;">${escapeHtml(membershipLabel(payload.membershipType))}${payload.membershipExpiresAt ? ` · expires ${new Date(payload.membershipExpiresAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}` : ''}</td></tr>` : ''}
           <tr><td style="padding:8px 0;color:#9ca3af;">Payment</td><td style="padding:8px 0;">${paymentLabel}</td></tr>

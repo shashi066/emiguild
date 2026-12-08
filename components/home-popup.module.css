@@ -64,7 +64,105 @@
   line-height: 1.1;
   overflow-wrap: anywhere;
 }
+.titleWithIcon {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.card:not(:has(> .close)) .titleWithIcon { padding-right: 0; }
+.announcementIcon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+}
+.announcementIcon[data-announcement-icon='gta'] { color: #ff8abd; }
+.announcementIcon[data-announcement-icon='psvr2'] { color: #c4b5ff; }
+.titleWithIcon > .announcementIcon {
+  width: clamp(28px, 8vw, 36px);
+  height: clamp(28px, 8vw, 36px);
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.visor {
+  position: relative;
+  width: 18px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px 4px 6px 6px;
+}
+.visor::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 2px;
+  width: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 7px 0 currentColor;
+}
 .subtitle { margin: 0; color: var(--color-text-secondary); font-size: .95rem; line-height: 1.5; }
+.vrCard {
+  gap: 14px;
+  border-color: #30294e;
+  background: radial-gradient(ellipse at top right, #242044, transparent 65%), #0c0b15;
+}
+.vrCard .title {
+  color: #f3efff;
+  font-size: clamp(1.5rem, 6vw, 2rem);
+}
+.vrCard:not(:has(> .close)) .title { padding-right: 0; }
+.vrCard > .linkAction {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #6248d8;
+  box-shadow: 0 3px 0 #392683;
+  touch-action: manipulation;
+}
+.vrCard > .linkAction:is(:hover, :focus-visible) { background: #674ddd; }
+.vrCard > .linkAction:focus-visible { outline: 2px solid #e9e0ff; outline-offset: 3px; }
+.vrCard > .linkAction:is(:active, [data-touch-pressed]) { background: #5339bd; box-shadow: 0 1px 0 #392683; }
+.startingRate {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 18px 14px;
+  border: 1px solid #40365e;
+  border-radius: var(--radius-md);
+  background: #171426;
+  color: #d4cbea;
+  font-weight: 700;
+}
+.startingRate:has(> .discountLabel) {
+  border-color: #375d58;
+  background: linear-gradient(115deg, #15262b, #171426 75%);
+}
+.startingPrices {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.startingPrices s {
+  color: #b8aecf;
+  font-size: .9rem;
+  font-weight: 500;
+}
+.startingRate strong {
+  color: #f5f1ff;
+  font-size: clamp(1.75rem, 7vw, 2.25rem);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.startingRate:has(> .discountLabel) strong { color: #8cf5d2; }
+.startingDuration { font-size: .875rem; font-weight: 500; }
+.discountLabel { flex-basis: 100%; color: #c6b9dc; font-size: .8rem; }
 .prices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
@@ -182,6 +280,8 @@
 /* In a slide each card is a column, so its button sits at the bottom instead of leaving a gap mid-card. */
 .slide > .card { display: flex; flex-direction: column; }
 .slide > .card > .action { margin-top: auto; }
+.slide > .vrCard > .startingRate { margin-block: auto; }
+.slide > .vrCard > .action { margin-top: 0; }
 .slide > .dealSlide { display: flex; }
 .slide > .dealSlide > section { flex: 1; }
 .swipeHint { margin: 0; color: rgba(255, 255, 255, 0.75); font-size: .8rem; text-align: center; }
@@ -189,6 +289,38 @@
 @media (hover: hover) and (pointer: fine) { .swipeHint { display: none; } }
 
 @keyframes enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  /* The inactive carousel slide is inert. Play the reveal only when VR is in view. */
+  .vrCard:not(.preview, [inert] .vrCard) > .startingRate {
+    animation: vrRateIn 260ms cubic-bezier(.2, .75, .25, 1) both;
+  }
+  .vrCard:not(.preview, [inert] .vrCard) > .linkAction::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 35%, #ffffff1a 49%, transparent 64%);
+    animation: vrButtonSweep 620ms ease-out 140ms both;
+  }
+  .vrCard > .linkAction { transition: transform 150ms ease-out, background-color 150ms ease-out; }
+  @media (hover: hover) and (pointer: fine) {
+    .vrCard > .linkAction:hover { transform: translateY(-2px); }
+  }
+  .vrCard > .linkAction:is(:active, [data-touch-pressed]) {
+    transform: translateY(2px) scale(.98);
+    transition-duration: 90ms;
+  }
+}
+@keyframes vrRateIn {
+  from { opacity: .8; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes vrButtonSweep {
+  from { opacity: 0; transform: translateX(-100%); }
+  35%, 65% { opacity: 1; }
+  to { opacity: 0; transform: translateX(100%); }
+}
 @media (max-width: 360px) {
   .carouselBar { justify-content: flex-start; padding: 2px 52px 2px 0; }
   .tabs button { padding: 0 12px; font-size: .85rem; }

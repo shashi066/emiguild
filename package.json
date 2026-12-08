@@ -22,7 +22,7 @@
     "test:armory-grant": "tsx --test test/armory/admin-grant.test.ts",
     "test:admin-users": "tsx --test test/admin-users/user-details.test.ts",
     "test:guild-membership": "tsx --test test/passes/pass-rules.test.ts test/passes/guild-membership.test.ts",
-    "test:passes": "tsx --test test/passes/pass-rules.test.ts test/passes/guild-membership.test.ts test/passes/hour-pass.test.ts",
+    "test:passes": "tsx --test test/passes/pass-rules.test.ts test/passes/guild-membership.test.ts test/passes/hour-pass.test.ts test/passes/visibility-render.test.cjs",
     "test:pass-payments": "tsx --test test/passes/pass-payments.test.ts test/passes/razorpay-provider.test.ts",
     "test:home-popup": "tsx --test test/homepage/home-popup.test.ts && node --test test/passes/public-catalog-cache.test.cjs",
     "test:home-popup-browser": "node test/homepage/home-popup-browser.cjs && node test/passes/pass-checkout-browser.cjs",

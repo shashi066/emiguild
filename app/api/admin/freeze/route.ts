@@ -9,6 +9,7 @@ import {
   isVenueAtCapacityDuring,
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
+import { isPsvr2Station, sharedScreenBookings, stationSlotStep } from '@/lib/station-booking';
 
 class FreezeCreationError extends Error {
   constructor(
@@ -24,7 +25,7 @@ const freezeSchema = z.object({
   stationId: z.string().min(1),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
-  duration: z.number().int().min(1).max(12),
+  duration: z.number().min(0.25).max(12).multipleOf(0.25),
   reason: z.string().trim().max(300).optional(),
 });
 
@@ -67,13 +68,6 @@ export async function POST(req: NextRequest) {
     }
 
     const { stationId, date, startTime, duration, reason } = result.data;
-    const timeValidation = validateAdminWalkinTime(startTime, duration);
-    if (!timeValidation.valid) {
-      return NextResponse.json(
-        { error: timeValidation.reason, code: timeValidation.code },
-        { status: 400 },
-      );
-    }
     const endTime = addHours(startTime, duration);
 
     const requestedInterval = { startTime, endTime };
@@ -83,7 +77,7 @@ export async function POST(req: NextRequest) {
         tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
         tx.booking.findMany({
           where: { date, status: { not: 'CANCELLED' } },
-          select: { stationId: true, startTime: true, endTime: true, status: true },
+          select: { stationId: true, startTime: true, endTime: true, status: true, station: { select: { bookingProfile: true } } },
         }),
       ]);
       if (!station || !station.isActive) {
@@ -92,6 +86,14 @@ export async function POST(req: NextRequest) {
           404,
           'STATION_NOT_FOUND',
         );
+      }
+      const psvr2 = isPsvr2Station(station);
+      if (!psvr2 && !Number.isInteger(duration)) {
+        throw new FreezeCreationError('Choose a whole-hour hold for this station.', 400, 'INVALID_SLOT_INTERVAL');
+      }
+      const timeValidation = validateAdminWalkinTime(startTime, duration, stationSlotStep(station));
+      if (!timeValidation.valid) {
+        throw new FreezeCreationError(timeValidation.reason, 400, timeValidation.code);
       }
 
       const stationConflict = allBookingsToday.find((booking) => (
@@ -108,9 +110,9 @@ export async function POST(req: NextRequest) {
           'STATION_CONFLICT',
         );
       }
-      if (isVenueAtCapacityDuring(
+      if (!psvr2 && isVenueAtCapacityDuring(
         requestedInterval,
-        allBookingsToday,
+        sharedScreenBookings(allBookingsToday),
         capacitySetting?.value,
       )) {
         throw new FreezeCreationError(

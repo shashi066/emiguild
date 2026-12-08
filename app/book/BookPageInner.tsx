@@ -1,12 +1,12 @@
 'use client';
 
-import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
 import {
   Calendar, Monitor, Clock, CheckCircle, ChevronRight,
-  ChevronLeft, AlertCircle, Snowflake, Gamepad2, Minus, Award, ArrowLeft,
+  ChevronLeft, AlertCircle, Snowflake, Gamepad2, Glasses, Minus, Award, ArrowLeft,
 } from 'lucide-react';
 import {
   CLOSING_HOUR, formatTime, formatDate,
@@ -31,12 +31,11 @@ import {
 import { happyBookingProblem, readHappyConfig } from '@/lib/happy-ticket-rules';
 import { submitRewardRequest } from '@/lib/reward-request-client';
 import { CUSTOMER_GAME_REQUEST_MAX_LENGTH } from '@/lib/game-request';
+import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, stationSessionPrice, stationSlotStep, type StationBookingProfile } from '@/lib/station-booking';
 
-type Station = {
+type Station = StationBookingProfile & {
   id: string;
   name: string;
-  description: string;
-  specs: string;
   hourlyRate: number;
   minDuration: number;
   hasControllers: boolean;
@@ -74,6 +73,7 @@ export default function BookPageInner({
   const [stations, setStations] = useState<Station[]>([]);
   const [stationsLoading, setStationsLoading] = useState(true);
   const [bookedSlots, setBookedSlots] = useState<BookedSlot[]>([]);
+  const [slotRequestFailed, setSlotRequestFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -81,6 +81,7 @@ export default function BookPageInner({
   const [bookingClock, setBookingClock]         = useState(initialIndiaClock);
   const [selectedDate, setSelectedDate]         = useState(initialIndiaClock.date);
   const [selectedStation, setSelectedStation]   = useState<Station | null>(null);
+  const isVrBooking = isPsvr2Station(selectedStation);
   const [selectedTime, setSelectedTime]         = useState('');
   const [selectedDuration, setSelectedDuration] = useState<number>(1);
   const [extraControllers, setExtraControllers] = useState(0);
@@ -111,9 +112,10 @@ export default function BookPageInner({
     return () => { alive = false; };
   }, [session?.user?.id, searchParams]);
   const happyTicket = happyTickets.find(t => t.id === happyTicketId);
-  const usesHappyTicket = benefitMode === 'HAPPY_TICKET';
+  const usesHappyTicket = !isVrBooking && benefitMode === 'HAPPY_TICKET';
+  const bookingNow = new Date(`${bookingClock.date}T${bookingClock.time}:00+05:30`);
   const happyProblem = happyTicket && selectedStation && selectedTime ? happyBookingProblem({ config: readHappyConfig(happyTicket.rulesSnapshot), stationId: selectedStation.id, hasControllers: selectedStation.hasControllers,
-    date: selectedDate, startTime: selectedTime, duration: selectedDuration, expiresAt: new Date(happyTicket.expiresAt), now: new Date(`${bookingClock.date}T${bookingClock.time}:00+05:30`) }) : 'Choose a ticket and session.';
+    date: selectedDate, startTime: selectedTime, duration: selectedDuration, expiresAt: new Date(happyTicket.expiresAt), now: bookingNow }) : 'Choose a ticket and session.';
   const controllerSectionRef = useRef<HTMLDivElement>(null);
 
   // Advance the booking UI from the server-rendered instant with a monotonic
@@ -190,48 +192,63 @@ export default function BookPageInner({
       const found = stations.find((st) => st.id === stationId);
       if (found) {
         setSelectedStation(found);
+        if (isPsvr2Station(found)) {
+          const packages = getPsvr2Packages(found);
+          const pkg = packages.find(item => item.key === searchParams.get('package')) ?? packages[0];
+          setSelectedDuration((pkg?.minutes ?? 15) / 60);
+          setBenefitMode('STANDARD');
+          const date = searchParams.get('date');
+          if (date && date >= initialIndiaClock.date && date <= (addIndiaCalendarDays(initialIndiaClock.date, 30) ?? initialIndiaClock.date) && addIndiaCalendarDays(date, 0)) setSelectedDate(date);
+        }
         setStep(3);
       }
     }
-  }, [searchParams, stations]);
+  }, [searchParams, stations, initialIndiaClock.date]);
 
   // Load booked slots when station or date changes
-  const loadSlots = useCallback(async () => {
-    if (!selectedStation || !selectedDate) return;
-    setLoading(true);
-    try {
-      const res = await fetch(
-        `/api/slots?stationId=${selectedStation.id}&date=${selectedDate}`
-      );
-      const data = await res.json();
-      setBookedSlots(data.bookings ?? []);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedStation, selectedDate]);
-
+  const selectedStationId = selectedStation?.id;
   useEffect(() => {
-    loadSlots();
-  }, [loadSlots]);
+    if (!selectedStationId || !selectedDate) return;
+    const request = new AbortController();
+    setLoading(true);
+    setSlotRequestFailed(false);
+    const params = new URLSearchParams({ stationId: selectedStationId, date: selectedDate });
+    fetch('/api/slots?' + params, { signal: request.signal })
+      .then(res => {
+        if (!res.ok) throw new Error('Could not check availability.');
+        return res.json();
+      })
+      .then(data => { if (!request.signal.aborted) setBookedSlots(data.bookings ?? []); })
+      .catch(() => {
+        if (!request.signal.aborted) {
+          setSlotRequestFailed(true);
+          setSelectedTime('');
+        }
+      })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
+  }, [selectedStationId, selectedDate]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [step]);
 
   const controllerCharge = extraControllers * controllerPrice * selectedDuration;
-  const sessionCost = selectedStation ? selectedStation.hourlyRate * selectedDuration : 0;
+  const packageOptions = getPsvr2Packages(selectedStation, bookingNow);
+  const selectedPackage = packageOptions.find(pkg => pkg.minutes === selectedDuration * 60);
+  const sessionCost = selectedStation ? stationSessionPrice(selectedStation, selectedDuration, bookingNow) ?? 0 : 0;
   const normalPrice = sessionCost + controllerCharge;
-  const usesHourPass = benefitMode === 'HOUR_PASS';
-  const usesGuildMembership = benefitMode === 'GUILD';
+  const usesHourPass = !isVrBooking && benefitMode === 'HOUR_PASS';
+  const usesGuildMembership = !isVrBooking && benefitMode === 'GUILD';
   const guildMembershipPrice = getGuildMembershipDiscountedTotal(normalPrice);
   const totalPrice = usesHourPass
     ? controllerCharge
     : usesGuildMembership
       ? guildMembershipPrice
       : usesHappyTicket ? Math.max(0, normalPrice - (selectedStation?.hourlyRate ?? 0)) : normalPrice;
-  const stationPassAllowed = selectedStation != null;
+  const stationPassAllowed = selectedStation != null && !isVrBooking;
   const hourPasses = activePasses.filter((pass) => !isGuildMembershipType(pass.passType));
-  const compatiblePass = selectedStation
+  const compatiblePass = selectedStation && !isVrBooking
     ? hourPasses.find((pass) =>
         selectedStation.hasControllers
           ? ['BRONZE', 'SILVER', 'GOLD'].includes(pass.passType)
@@ -262,21 +279,26 @@ export default function BookPageInner({
   }, [benefitMode, canUseHourPass, membershipEligibility.eligible]);
 
   const handleSubmit = async () => {
+    if (!selectedStation || (isVrBooking && !selectedPackage)) return;
     if (!session) {
-      router.push('/login');
+      if (selectedPackage) {
+        const bookingUrl = '/book?' + new URLSearchParams({ station: selectedStation.id, package: selectedPackage.key, date: selectedDate });
+        router.push('/login?' + new URLSearchParams({ callbackUrl: bookingUrl }));
+      } else router.push('/login');
       return;
     }
     setError('');
     setSubmitting(true);
     try {
       const payload = {
-          stationId:       selectedStation!.id,
+          stationId:       selectedStation.id,
           date:            selectedDate,
           startTime:       selectedTime,
           duration:        selectedDuration,
           extraControllers,
           notes,
-          benefitMode,
+          benefitMode: isVrBooking ? 'STANDARD' : benefitMode,
+          ...(selectedPackage && { expectedPackagePrice: selectedPackage.price }),
           hourPassId: usesHourPass ? compatiblePass?.id ?? null : null,
           appliedBenefitType: usesGuildMembership ? activeMembership?.passType ?? null : null,
           usePass: usesHourPass,
@@ -291,6 +313,13 @@ export default function BookPageInner({
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? 'Booking failed. Please try again.');
+        if (isVrBooking && data.code === 'PRICE_CHANGED') {
+          const updated = await fetch('/api/stations', { cache: 'no-store' });
+          if (updated.ok) {
+            const fresh = (await updated.json()).stations?.find((station: Station) => station.id === selectedStation.id);
+            if (fresh) setSelectedStation(fresh);
+          }
+        }
         setSubmitting(false);
         return;
       }
@@ -305,13 +334,14 @@ export default function BookPageInner({
   const canProceed = () => {
     if (step === 1) return !!selectedDate;
     if (step === 2) return !!selectedStation;
-    if (step === 3) return !!selectedTime && (!usesHappyTicket || !happyProblem);
+    if (step === 3) return !!selectedTime && (!isVrBooking || !!selectedPackage) && (!usesHappyTicket || !happyProblem);
     return true;
   };
 
   const selectStation = (station: Station) => {
     setSelectedStation(station);
     setSelectedDuration(station.minDuration ?? 1);
+    if (isPsvr2Station(station)) setBenefitMode('STANDARD');
     setSelectedTime('');
     setExtraControllers(0);
     setTimeout(
@@ -475,7 +505,10 @@ export default function BookPageInner({
                       </div>
                     </div>
                   ))
-                : stations.map((station) => (
+                : stations.map((station) => {
+                const vr = isPsvr2Station(station);
+                const firstSession = getPsvr2Packages(station, bookingNow)[0];
+                return (
                 <button
                   type="button"
                   key={station.id}
@@ -484,7 +517,7 @@ export default function BookPageInner({
                   aria-pressed={selectedStation?.id === station.id}
                 >
                   <span className="booking-station-icon" aria-hidden="true">
-                    {STATION_ICONS[station.position] || '🖥️'}
+                    {vr ? <Glasses size={24} /> : STATION_ICONS[station.position] || '🖥️'}
                   </span>
 
                   <span className="booking-station-details">
@@ -498,18 +531,18 @@ export default function BookPageInner({
                         />
                       )}
                     </span>
-                    <span className={`booking-station-type ${station.hasControllers ? '' : 'racing'}`}>
+                    {!vr && <span className={`booking-station-type ${station.hasControllers ? '' : 'racing'}`}>
                       <Gamepad2 size={12} aria-hidden="true" />
                       {station.hasControllers ? 'PlayStation' : 'Racing simulator'}
-                    </span>
+                    </span>}
                   </span>
 
                   <span className="booking-station-rate">
-                    <strong>{formatCurrency(station.hourlyRate)}</strong>
-                    <span>per hour</span>
+                    <strong>{firstSession ? formatCurrency(firstSession.price) : vr ? 'Unavailable' : formatCurrency(station.hourlyRate)}</strong>
+                    {firstSession ? <span>{firstSession.minutes} min</span> : !vr && <span>per hour</span>}
                   </span>
                 </button>
-              ))}
+              ); })}
             </div>
 
             {/* ── Controller Selector (appears after station is picked, only if station supports controllers) ── */}
@@ -614,9 +647,14 @@ export default function BookPageInner({
             <div className="form-group" style={{ marginBottom: 'var(--space-xl)' }}>
               <label className="form-label">Session Duration</label>
               <div style={{ display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
-                {getDurationOptions(selectedStation?.minDuration ?? 1).map((opt) => (
+                {(isVrBooking ? packageOptions.map(pkg => ({
+                  value: pkg.minutes / 60,
+                  label: `${pkg.minutes} min · ${formatCurrency(pkg.price)}`,
+                  regularPrice: pkg.regularPrice,
+                })) : getDurationOptions(selectedStation?.minDuration ?? 1)).map((opt) => (
                   <button
                     key={opt.value}
+                    aria-pressed={selectedDuration === opt.value}
                     className={`btn ${
                       selectedDuration === opt.value ? 'btn-primary' : 'btn-ghost'
                     } btn-sm`}
@@ -626,6 +664,10 @@ export default function BookPageInner({
                     }}
                   >
                     {opt.label}
+                    {'regularPrice' in opt && typeof opt.regularPrice === 'number' && <>
+                      <s className="psvr2-regular-price" aria-hidden="true">{formatCurrency(opt.regularPrice)}</s>
+                      <span className="emi-sr-only">Regular price {formatCurrency(opt.regularPrice)}</span>
+                    </>}
                   </button>
                 ))}
               </div>
@@ -641,25 +683,27 @@ export default function BookPageInner({
               >
                 Loading availability...
               </div>
+            ) : slotRequestFailed ? (
+              <p className="alert alert-error" role="alert">Availability could not be checked. Change the date or station to try again.</p>
             ) : (
               <>
                 <div className="form-label" style={{ marginBottom: 'var(--space-sm)' }}>
                   Available Start Times
                 </div>
                 <div className="time-slots-grid">
-                  {getTimeSlotsForDate(selectedDate, 30, specialOpening).map((time) => {
+                  {getTimeSlotsForDate(selectedDate, stationSlotStep(selectedStation), specialOpening).map((time) => {
                     const [slotH, slotM] = time.split(':').map(Number);
                     const slotStartMinsVal = slotH * 60 + slotM;
                     const slotEndMinsVal = slotStartMinsVal + Math.round(selectedDuration * 60);
                     // Hide slots where booking would run past closing time (11 PM = 1380 mins)
                     if (slotEndMinsVal > CLOSING_HOUR * 60) return null;
 
-                    // Block past slots — allow up to 15 min after slot start
+                    // Shared-screen bookings retain their existing grace period.
                     const isPast = (
                       selectedDate < bookingClock.date
                       || (
                         selectedDate === bookingClock.date
-                        && slotStartMinsVal + 15 <= bookingClock.minutes
+                        && slotStartMinsVal + (isVrBooking ? 0 : 15) <= bookingClock.minutes
                       )
                     );
 
@@ -732,7 +776,7 @@ export default function BookPageInner({
 
             {selectedTime && (
               <>
-                {hourPasses.length > 0 && !compatiblePass && (
+                {!isVrBooking && hourPasses.length > 0 && !compatiblePass && (
                   <div className="alert alert-info" style={{ marginTop: 'var(--space-lg)' }}>
                     <Award size={16} />
                     {selectedStation?.hasControllers
@@ -741,7 +785,7 @@ export default function BookPageInner({
                   </div>
                 )}
 
-                {(activeMembership || compatiblePass) && (() => {
+                {!isVrBooking && (activeMembership || compatiblePass) && (() => {
                   const PASS_COLOR: Record<string, string> = {
                     BRONZE: '#cd7f32',
                     SILVER: '#c0c0c0',
@@ -862,7 +906,7 @@ export default function BookPageInner({
                   );
                 })()}
 
-                {happyTickets.length > 0 && <div className="card" style={{ padding: 14, marginTop: 14 }}>
+                {!isVrBooking && happyTickets.length > 0 && <div className="card" style={{ padding: 14, marginTop: 14 }}>
                   <label htmlFor="happy-booking-ticket">Happy Ticket · 1 free base PS5 hour</label>
                   <select id="happy-booking-ticket" className="form-input" value={happyTicketId} onChange={e => { setHappyTicketId(e.target.value); setBenefitMode(e.target.value ? 'HAPPY_TICKET' : 'STANDARD'); }} style={{ minHeight: 44, width: '100%', marginTop: 8 }}>
                     <option value="">Choose a ticket</option>{happyTickets.map(t => <option key={t.id} value={t.id}>Expires {new Date(Date.parse(t.expiresAt) - 1).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</option>)}
@@ -937,7 +981,7 @@ export default function BookPageInner({
               <div className="booking-detail-item">
                 <div className="booking-detail-label">Duration</div>
                 <div className="booking-detail-value">
-                  {selectedDuration === 0.5 ? '30 min' : `${selectedDuration} Hour${selectedDuration > 1 ? 's' : ''}`}
+                  {selectedPackage ? `${selectedPackage.minutes} min` : formatSessionDuration(selectedDuration)}
                 </div>
               </div>
 
@@ -960,7 +1004,7 @@ export default function BookPageInner({
               <div className="booking-detail-item" style={{ background: usesHourPass ? 'rgba(0,230,118,0.04)' : 'rgba(255,255,255,0.02)', borderColor: usesHourPass ? 'rgba(0,230,118,0.2)' : 'rgba(255,255,255,0.06)' }}>
                 <div className="booking-detail-label">Session Cost</div>
                 <div className="booking-detail-value" style={{ fontSize: '0.95rem' }}>
-                  {usesHourPass ? (
+                  {isVrBooking ? formatCurrency(sessionCost) : usesHourPass ? (
                     <span>
                       <s style={{ opacity: 0.4, marginRight: 8 }}>{formatCurrency(selectedStation!.hourlyRate)} × {selectedDuration}h = {formatCurrency(sessionCost)}</s>
                       <span style={{ color: 'var(--color-accent-success)', fontWeight: 700 }}>₹0 (Pass)</span>

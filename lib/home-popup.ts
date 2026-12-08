@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getPsvr2Packages, isPsvr2Station, nextPsvr2PriceChange, PSVR2_PACKAGES, psvr2BookingHref, type StationBookingProfile } from './station-booking';
 
 export const HOME_POPUP_SETTING_KEY = 'home_popup';
 export const HOME_POPUP_MAX_PRICES = 6;
@@ -16,12 +17,20 @@ export function isHomePopupAction(value: string): value is HomePopupAction {
 }
 
 const text = (max: number) => z.string().trim().max(max);
+const POPUP_SITE_ORIGIN = 'https://emiguild.in';
 
-/** Accepts "emiguildwars.in" or a full URL; only http(s) links pass. Returns '' when invalid. */
+/** Accepts a same-site station booking link, a domain, or a full HTTP(S) URL. */
 export function normalizePopupLink(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return '';
   try {
+    if (trimmed.startsWith('/')) {
+      if (!trimmed.startsWith('/book?')) return '';
+      const url = new URL(trimmed, POPUP_SITE_ORIGIN);
+      if (url.origin !== POPUP_SITE_ORIGIN || url.pathname !== '/book' || !url.searchParams.get('station')?.trim()) return '';
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+    if (trimmed.startsWith('\\')) return '';
     const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
     return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname.includes('.') ? url.toString() : '';
   } catch {
@@ -74,13 +83,39 @@ export const homePopupSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['whatsappNumber'], message: 'WhatsApp number must be 10–15 digits, country code included (e.g. 919989562474).' });
   }
   if (popup.actionType === 'link' && !normalizePopupLink(popup.linkUrl)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['linkUrl'], message: 'Enter a valid website link, e.g. emiguildwars.in or https://emiguildwars.in.' });
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['linkUrl'], message: 'Enter a valid website or station booking link.' });
   }
 }).transform((popup) => ({ ...popup, linkUrl: normalizePopupLink(popup.linkUrl) }));
 
 export type HomePopupConfig = z.output<typeof homePopupSchema>;
 
 export const DEFAULT_HOME_POPUP: HomePopupConfig = GTA_DEFAULTS;
+
+export type HomePopupStation = StationBookingProfile & { id: string; isActive?: boolean };
+type Psvr2Package = ReturnType<typeof getPsvr2Packages>[number];
+
+function lowestPsvr2Package(station?: HomePopupStation, now?: Date): Psvr2Package | null {
+  return getPsvr2Packages(station, now).reduce<Psvr2Package | null>((lowest, current) => (
+    !lowest || current.price < lowest.price ? current : lowest
+  ), null);
+}
+
+export function createPsvr2PopupPreset(station?: HomePopupStation): HomePopupConfig | null {
+  const entryPackage = lowestPsvr2Package(station);
+  if (!station || station.isActive === false || !entryPackage) return null;
+  return {
+    ...DEFAULT_HOME_POPUP,
+    title: 'PlayStation VR2',
+    eyebrow: '',
+    subtitle: '',
+    note: '',
+    prices: [],
+    actionType: 'link',
+    buttonLabel: 'Book PSVR2',
+    linkUrl: psvr2BookingHref(station.id, entryPackage.key),
+    whatsappMessage: '',
+  };
+}
 
 /** Validates a stored or submitted popup; returns the first problem as a readable message. */
 export function validateHomePopup(input: unknown): { ok: true; config: HomePopupConfig } | { ok: false; error: string } {
@@ -94,7 +129,14 @@ export function validateHomePopup(input: unknown): { ok: true; config: HomePopup
 export function parseHomePopup(value: string | null | undefined): HomePopupConfig {
   if (!value) return DEFAULT_HOME_POPUP;
   try {
-    const result = validateHomePopup(JSON.parse(value));
+    let stored: unknown = JSON.parse(value);
+    // The temporary PSVR2 campaign kept the original announcement as an archived JSON string.
+    if (stored && typeof stored === 'object' && 'campaign' in stored && stored.campaign === 'psvr2') {
+      stored = 'previousAnnouncement' in stored && typeof stored.previousAnnouncement === 'string'
+        ? JSON.parse(stored.previousAnnouncement)
+        : null;
+    }
+    const result = validateHomePopup(stored);
     return result.ok ? result.config : DEFAULT_HOME_POPUP;
   } catch {
     return DEFAULT_HOME_POPUP;
@@ -112,4 +154,39 @@ export function popupActionHref(config: HomePopupConfig): string | null {
   if (config.actionType === 'none') return null;
   if (config.actionType === 'link') return normalizePopupLink(config.linkUrl) || null;
   return whatsappHref(config);
+}
+
+export type HomePopupStartingRate = { minutes: number; price: number; regularPrice?: number };
+
+export function resolveHomePopup(
+  config: HomePopupConfig,
+  stations: HomePopupStation[],
+  now = new Date(),
+): { config: HomePopupConfig; startingRate: HomePopupStartingRate | null; refreshAt?: number } {
+  const unchanged = { config, startingRate: null };
+  if (!config.enabled || config.actionType !== 'link') return unchanged;
+  const href = popupActionHref(config);
+  if (!href) return unchanged;
+  const url = new URL(href, POPUP_SITE_ORIGIN);
+  const siteHost = ['emiguild.in', 'www.emiguild.in'].includes(url.hostname);
+  const localHost = process.env.NODE_ENV !== 'production' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if ((!siteHost && !localHost) || url.pathname !== '/book') return unchanged;
+  const stationId = url.searchParams.get('station');
+  const station = stations.find(item => item.id === stationId);
+  const packageKey = url.searchParams.get('package');
+  const isVrLink = isPsvr2Station(station)
+    || (!!stationId && (PSVR2_PACKAGES.some(pkg => pkg.key === packageKey)
+      || /^(?:PlayStation\s+VR2|PSVR2)\b/i.test(config.title)));
+  if (!isVrLink) return unchanged;
+  const cheapest = lowestPsvr2Package(station, now);
+  if (!cheapest || station?.isActive === false) return { ...unchanged, config: { ...config, enabled: false } };
+  if (config.prices.length > 0) return unchanged;
+
+  const { key, minutes, price, regularPrice } = cheapest;
+  if (packageKey !== key) url.searchParams.set('package', key);
+  return {
+    config: { ...config, linkUrl: href.startsWith('/') ? `${url.pathname}${url.search}${url.hash}` : url.href },
+    startingRate: { minutes, price, ...(regularPrice !== undefined && { regularPrice }) },
+    refreshAt: nextPsvr2PriceChange(now.getTime()),
+  };
 }

@@ -5,9 +5,10 @@ import { addHours } from '@/lib/utils';
 import { hasBookingConflict, isVenueAtCapacityDuring } from '@/lib/booking-availability';
 import { getSpinEligibility } from '@/lib/daily-spin';
 import { canCancelOwnBooking } from './customer-scope';
-import { getAvailability, getGames, prepareBooking, prepareCancellation, prepareDailySpin } from './tools';
+import { getAvailability, getGames, prepareBooking, prepareCancellation, prepareDailySpin, stationMatches } from './tools';
 import { getBookingOptions } from './quote';
 import { dateLabel, priceLabel, timeLabel, guidedStateSchema, HOME_OPTIONS } from './flow-state';
+import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
 import type { GuidedState, GuidedView, GuidedOption } from '@/types/assistant';
 
 export async function getGuidedView(raw: unknown, context: { user: { id: string } | null }): Promise<GuidedView> {
@@ -61,13 +62,18 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
     });
   }
 
-  const stations = await prisma.station.findMany({ where: { isActive: true }, select: { id: true, name: true, hourlyRate: true, minDuration: true, hasControllers: true }, orderBy: { position: 'asc' } });
+  const stations = await prisma.station.findMany({ where: { isActive: true }, select: { id: true, name: true, hourlyRate: true, minDuration: true, hasControllers: true, bookingProfile: true, psvr2Rates: true }, orderBy: { position: 'asc' } });
+  const stationPrice = (station: typeof stations[number]) => isPsvr2Station(station)
+    ? getPsvr2Packages(station).map(pkg => `${pkg.minutes} min · ${priceLabel(pkg.price)}`).join(' / ')
+    : `${priceLabel(station.hourlyRate)}/hr · min ${station.minDuration} hr`;
   if (state.task === 'PRICES') return view('Stations & prices', stations.map((station) => ({
-    label: station.name, detail: `${priceLabel(station.hourlyRate)}/hr · min ${station.minDuration} hr`, state: { task: 'BOOK', stationId: station.id },
+    label: station.name, detail: stationPrice(station), state: { task: 'BOOK', stationId: station.id },
   })));
 
   if (state.task === 'NEXT') {
-    if (!state.search) return view('Find the next available slot', [], { nextFilters: { stations, dates } });
+    if (!state.search) return view('Find the next available slot', [], {
+      nextFilters: { stations: stations.map(({ id, name, bookingProfile }) => ({ id, name, bookingProfile })), dates },
+    });
     const result = await getAvailability({ date: state.date ?? null, stationId: state.stationId, stationQuery: state.stationQuery ?? null,
       afterTime: state.afterTime ?? null, duration: state.duration ?? 1, quantity: state.quantity ?? 1, searchDays: 30 });
     const offset = state.offset ?? 0;
@@ -80,10 +86,10 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
     };
     const choices: GuidedOption[] = quantity > 1 ? [{
       label: `Book these ${quantity} stations`,
-      detail: slot.stations.slice(0, quantity).map((s) => `${s.stationName} · ${priceLabel(s.hourlyRate * result.duration)}`).join(' / '),
+      detail: slot.stations.slice(0, quantity).map((s) => `${s.stationName} · ${priceLabel(s.sessionPrice)}`).join(' / '),
       state: { ...bookingSelection, stationId: slot.stations[0].stationId, queue: slot.stations.slice(1, quantity).map((s) => s.stationId) },
     }] : slot.stations.map((s) => ({
-      label: `Book ${s.stationName}`, detail: priceLabel(s.hourlyRate * result.duration),
+      label: `Book ${s.stationName}`, detail: priceLabel(s.sessionPrice),
       state: { ...bookingSelection, stationId: s.stationId },
     }));
     if (offset + 1 < result.slots.length) choices.push(option('More times', { offset: offset + 1 }));
@@ -96,14 +102,17 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
   // Booking choices are recomputed from current authoritative data at every step.
   const station = stations.find((s) => s.id === state.stationId);
   if (!station) {
-    const matching = stations.filter((s) => !state.stationQuery || s.name.toLowerCase().includes(state.stationQuery.toLowerCase())
-      || (/ps5|playstation/i.test(state.stationQuery) && s.hasControllers) || (/racing|simulator/i.test(state.stationQuery) && !s.hasControllers));
+    const matching = stations.filter(s => stationMatches(s, state.stationQuery));
     const exact = stations.find((s) => s.name.toLowerCase() === state.stationQuery?.trim().toLowerCase());
     if (exact) return getGuidedView({ ...state, stationId: exact.id, stationQuery: undefined }, context);
-    return view('Choose a station', (matching.length ? matching : stations).map((s) => option(s.name, { stationId: s.id, stationQuery: undefined }, `${priceLabel(s.hourlyRate)}/hr`)));
+    return view('Choose a station', (matching.length ? matching : stations).map((s) => option(s.name, { stationId: s.id, stationQuery: undefined }, stationPrice(s))));
   }
   if (!state.date) return view('Choose a date', dates.map((date) => option(dateLabel(date, today), { date })));
-  const durations = Array.from({ length: 24 }, (_, i) => (i + 1) / 2).filter((d) => d >= station.minDuration);
+  const vr = isPsvr2Station(station);
+  const durations = vr
+    ? getPsvr2Packages(station).map(pkg => pkg.minutes / 60)
+    : Array.from({ length: 24 }, (_, i) => (i + 1) / 2).filter((d) => d >= station.minDuration);
+  if (!durations.length) return view('No sessions available for this station.');
   const available = await getAvailability({ date: state.date, stationId: station.id, stationQuery: null, afterTime: null,
     duration: state.duration ?? durations[0], quantity: 1, searchDays: 1 });
   if (!state.startTime) return view('Choose a time', available.slots.map((slot) => option(timeLabel(slot.startTime), { startTime: slot.startTime })),
@@ -111,17 +120,22 @@ export async function getGuidedView(raw: unknown, context: { user: { id: string 
   if (!available.slots.some((slot) => slot.startTime === state.startTime)) throw new Error('That slot is no longer available. Change the time to continue.');
   if (state.duration === undefined) {
     const [bookings, capacity, opening] = await Promise.all([
-      prisma.booking.findMany({ where: { date: state.date, status: { not: 'CANCELLED' } }, select: { stationId: true, startTime: true, endTime: true } }),
+      prisma.booking.findMany({ where: { date: state.date, status: { not: 'CANCELLED' } }, select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } } }),
       prisma.setting.findUnique({ where: { key: 'venue_capacity' } }), loadActiveSpecialOpening(),
     ]);
     const valid = durations.filter((duration) => {
       const interval = { startTime: state.startTime!, endTime: addHours(state.startTime!, duration) };
-      return validatePublicBookingTime(state.date!, state.startTime!, duration, opening).valid
+      return validatePublicBookingTime(state.date!, state.startTime!, duration, opening, stationSlotStep(station)).valid
         && !hasBookingConflict(interval, bookings.filter((b) => b.stationId === station.id))
-        && !isVenueAtCapacityDuring(interval, bookings, capacity?.value);
+        && (vr || !isVenueAtCapacityDuring(interval, sharedScreenBookings(bookings), capacity?.value));
     });
-    return view('Choose duration', valid.map((duration) => option(`${duration} hr`, { duration }, priceLabel(station.hourlyRate * duration))));
+    return view(vr ? 'Choose a PSVR2 package' : 'Choose duration', valid.map(duration => option(
+      formatSessionDuration(duration), { duration }, priceLabel(stationSessionPrice(station, duration) ?? 0),
+    )));
   }
+  if (vr && state.extraControllers === undefined) return getGuidedView({
+    ...state, extraControllers: 0, gameChosen: true, benefitMode: 'STANDARD',
+  }, context);
   if (state.extraControllers === undefined) {
     if (!station.hasControllers) return getGuidedView({ ...state, extraControllers: 0 }, context);
     const setting = await prisma.setting.findUnique({ where: { key: 'controller_price' } });

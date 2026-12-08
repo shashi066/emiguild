@@ -6,8 +6,10 @@ import {
   Calendar, Clock, Monitor, X, CheckCircle,
 } from 'lucide-react';
 import { formatDate, formatTime, getTodayString } from '@/lib/utils';
+import { getAdminWalkinTimeSlots, validateAdminWalkinTime } from '@/lib/admin-walkin-time';
+import { formatSessionDuration, isPsvr2Station, type StationBookingProfile } from '@/lib/station-booking';
 
-type Station = { id: string; name: string };
+type Station = StationBookingProfile & { id: string; name: string };
 
 type FrozenSlot = {
   id: string;
@@ -51,6 +53,11 @@ export default function FreezeSlotPage() {
     duration: 2,
     reason: '',
   });
+  const psvr2 = isPsvr2Station(stations.find(station => station.id === form.stationId));
+  const durationOptions = psvr2 ? [0.25, 0.5, 0.75, ...DURATION_OPTIONS] : DURATION_OPTIONS;
+  const startTimes = psvr2
+    ? getAdminWalkinTimeSlots(15).filter(time => validateAdminWalkinTime(time, form.duration, 15).valid)
+    : TIME_SLOTS;
 
   // Load stations
   useEffect(() => {
@@ -313,7 +320,7 @@ export default function FreezeSlotPage() {
                             <Clock size={14} style={{ color: 'var(--color-accent-primary)' }} />
                             {formatTime(slot.startTime)} — {formatTime(slot.endTime)}
                             <span style={{ color: 'var(--color-text-muted)' }}>
-                              ({slot.duration}h)
+                              ({formatSessionDuration(slot.duration)})
                             </span>
                           </span>
 
@@ -386,7 +393,17 @@ export default function FreezeSlotPage() {
                   id="freeze-station"
                   className="form-input"
                   value={form.stationId}
-                  onChange={(e) => setForm({ ...form, stationId: e.target.value })}
+                  onChange={(e) => {
+                    const stationId = e.target.value;
+                    const nextPsvr2 = isPsvr2Station(stations.find(station => station.id === stationId));
+                    setForm({
+                      ...form, stationId,
+                      ...(nextPsvr2 !== psvr2 && {
+                        startTime: '10:00',
+                        duration: nextPsvr2 ? 0.25 : 2,
+                      }),
+                    });
+                  }}
                   required
                 >
                   <option value="">Select a station...</option>
@@ -417,11 +434,12 @@ export default function FreezeSlotPage() {
                   <select
                     id="freeze-start"
                     className="form-input"
-                    value={form.startTime}
+                    value={startTimes.includes(form.startTime) ? form.startTime : ''}
                     onChange={(e) => setForm({ ...form, startTime: e.target.value })}
                     required
                   >
-                    {TIME_SLOTS.map((t) => (
+                    {!startTimes.includes(form.startTime) && <option value="">Select a time</option>}
+                    {startTimes.map((t) => (
                       <option key={t} value={t}>{formatTime(t)}</option>
                     ))}
                   </select>
@@ -434,8 +452,8 @@ export default function FreezeSlotPage() {
                     value={form.duration}
                     onChange={(e) => setForm({ ...form, duration: Number(e.target.value) })}
                   >
-                    {DURATION_OPTIONS.map((d) => (
-                      <option key={d} value={d}>{d} hour{d > 1 ? 's' : ''}</option>
+                    {durationOptions.map((d) => (
+                      <option key={d} value={d}>{formatSessionDuration(d)}</option>
                     ))}
                   </select>
                 </div>
@@ -472,7 +490,7 @@ export default function FreezeSlotPage() {
                   <strong>{stations.find((s) => s.id === form.stationId)?.name}</strong>{' '}
                   on <strong>{formatDate(form.date)}</strong>{' '}
                   from <strong>{formatTime(form.startTime)}</strong> for{' '}
-                  <strong>{form.duration} hour{form.duration > 1 ? 's' : ''}</strong>.
+                  <strong>{formatSessionDuration(form.duration)}</strong>.
                 </div>
               )}
 

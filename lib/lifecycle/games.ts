@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { detectCompleteSet, getForgeAvailability } from '@/lib/armory';
 import { getSpinState } from '@/lib/daily-spin';
+import { hasMineAttempt } from '@/lib/guess-36-client';
 import { getMineState } from '@/lib/guess-36-mines';
 import { getTowerProgressSnapshot } from '@/lib/tower';
 import { GameId, GameProgress, VaultItem, formatEndOfDay } from './rules';
@@ -21,12 +22,14 @@ export async function guess36Progress(userId: string, now: Date): Promise<GameRe
   const run = state.run;
   const active = run?.status === 'ACTIVE';
   const eligibility = state.eligibility;
-  const available = state.enabled && (eligibility.freeAvailable || eligibility.bonuses.length > 0);
+  const available = state.enabled && hasMineAttempt(state);
   const nextBonus = eligibility.bonuses[0];
   return { items: [], game: game('guess36', {
     status: active ? 'active' : available ? 'available' : state.enabled ? 'completed' : 'disabled',
-    summary: active ? `${run.greens}/5 rewards found` : available ? 'Your Guild Expedition is ready' : run?.reward ? `${run.reward.name} secured` : state.enabled ? 'No runs available' : 'New runs are paused',
-    details: [eligibility.freeAvailable ? '1 free daily run available.' : 'Free daily run used.', `${eligibility.bonuses.length} bonus run${eligibility.bonuses.length === 1 ? '' : 's'} available.${nextBonus ? ` Next expires ${formatEndOfDay(nextBonus.expiresAt)} IST.` : ''}`, 'Collect before red. Redeem rewards by the end of the following IST day.'],
+    summary: active ? `${run.greens}/5 rewards found` : available ? 'Your Guild Expedition is ready' : run?.practice && !run.ticketId ? 'Test run complete' : run?.reward ? `${run.reward.name} secured` : state.enabled ? 'No runs available' : 'New runs are paused',
+    details: [eligibility.unlimitedRetries ? 'Testing mode allows unlimited retries.' : eligibility.freeAvailable ? '1 free daily run available.' : 'Free daily run used.', `${eligibility.bonuses.length} bonus run${eligibility.bonuses.length === 1 ? '' : 's'} available.${nextBonus ? ` Next expires ${formatEndOfDay(nextBonus.expiresAt)} IST.` : ''}`, eligibility.unlimitedRetries || run?.practice
+      ? 'Practice rewards appear on the result screen only.'
+      : 'Collect before red. Redeem rewards by the end of the following IST day.'],
     facts: { dailyAvailable: state.enabled && eligibility.freeAvailable, usedToday: !available && !active, expedition: { ...eligibility, enabled: state.enabled, recoveryKey: state.recoveryKey } },
     deadline: { at: active ? run.expiresAt : nextBonus?.expiresAt ?? state.nextDayAt, label: active ? 'Run ends' : nextBonus ? 'Next bonus expires' : 'Daily reset' },
     action: active ? 'Resume Expedition' : available ? 'Play Expedition' : 'Open Guess 36',

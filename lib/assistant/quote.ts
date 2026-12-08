@@ -15,6 +15,7 @@ import {
   validateGuildBenefitApplication,
 } from '@/lib/guild-membership';
 import type { BookingDraft, BookingQuote } from '@/types/assistant';
+import { getPsvr2Packages, isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
 
 const CONTROLLER_PASSES = new Set(['BRONZE', 'SILVER', 'GOLD']);
 const SIMULATOR_PASSES = new Set(['BLACK', 'APEX']);
@@ -39,6 +40,10 @@ export async function getBookingOptions(userId: string, stationId: string, date:
     }),
   ]);
   if (!station) throw new AssistantQuoteError('Station not found.', 'STATION_NOT_FOUND', 404);
+  if (isPsvr2Station(station)) return {
+    station: { id: station.id, name: station.name, hasControllers: false, packages: getPsvr2Packages(station, now) },
+    standard: { eligible: true }, hourPasses: [], guild: null,
+  };
   const hourPasses = passes.filter((pass) => !isGuildMembershipType(pass.passType)).map((pass) => ({
     id: pass.id,
     passType: pass.passType,
@@ -79,11 +84,6 @@ export async function quoteBooking(userId: string, draft: BookingDraft, db: Pris
   const today = getIndiaClock(now).date;
   if (draft.date < today || draft.date > addIndiaCalendarDays(today, 30)!) throw new AssistantQuoteError('Choose a date within the next 30 days.', 'DATE_OUT_OF_RANGE');
   const specialOpening = await loadActiveSpecialOpening(now);
-  const timeValidation = validatePublicBookingTime(draft.date, draft.startTime, draft.duration, specialOpening);
-  if (!timeValidation.valid) throw new AssistantQuoteError(timeValidation.reason, timeValidation.code);
-  if (isBookingStartPastInIndia(draft.date, draft.startTime, now)) {
-    throw new AssistantQuoteError('Cannot book a time slot that has already passed.', 'PAST_SLOT');
-  }
   const [station, user, controllerSetting, capacitySetting, bookings] = await Promise.all([
     db.station.findFirst({ where: { id: draft.stationId, isActive: true } }),
     db.user.findUnique({
@@ -94,11 +94,22 @@ export async function quoteBooking(userId: string, draft: BookingDraft, db: Pris
     db.setting.findUnique({ where: { key: 'venue_capacity' } }),
     db.booking.findMany({
       where: { date: draft.date, status: { not: 'CANCELLED' } },
-      select: { stationId: true, startTime: true, endTime: true },
+      select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } },
     }),
   ]);
   if (!station) throw new AssistantQuoteError('Station not found or inactive.', 'STATION_NOT_FOUND', 404);
   if (!user) throw new AssistantQuoteError('Customer account not found.', 'USER_NOT_FOUND', 404);
+  const vr = isPsvr2Station(station);
+  if (isBookingStartPastInIndia(draft.date, draft.startTime, now, vr ? 0 : 15)) {
+    throw new AssistantQuoteError('Cannot book a time slot that has already passed.', 'PAST_SLOT');
+  }
+  const timeValidation = validatePublicBookingTime(draft.date, draft.startTime, draft.duration, specialOpening, stationSlotStep(station));
+  if (!timeValidation.valid) throw new AssistantQuoteError(timeValidation.reason, timeValidation.code);
+  const sessionPrice = stationSessionPrice(station, draft.duration, now);
+  if (sessionPrice == null) throw new AssistantQuoteError('Choose a 15, 30, or 60 minute PSVR2 package.', 'INVALID_PACKAGE');
+  if (vr && (draft.benefitMode !== 'STANDARD' || draft.extraControllers)) {
+    throw new AssistantQuoteError('PSVR2 uses standalone package pricing.', 'INVALID_BENEFIT');
+  }
   if (!meetsStationMinimumDuration(draft.duration, station.minDuration)) {
     throw new AssistantQuoteError(`This station requires a minimum ${station.minDuration}-hour session.`, 'MINIMUM_DURATION');
   }
@@ -107,13 +118,12 @@ export async function quoteBooking(userId: string, draft: BookingDraft, db: Pris
   if (hasBookingConflict(interval, bookings.filter((booking) => booking.stationId === station.id))) {
     throw new AssistantQuoteError('This time slot is already booked.', 'STATION_CONFLICT', 409);
   }
-  if (isVenueAtCapacityDuring(interval, bookings, capacitySetting?.value)) {
+  if (!vr && isVenueAtCapacityDuring(interval, sharedScreenBookings(bookings), capacitySetting?.value)) {
     throw new AssistantQuoteError('The venue is fully booked at this time.', 'VENUE_FULL', 409);
   }
   const extraControllers = station.hasControllers ? Math.min(3, Math.max(0, Math.trunc(draft.extraControllers))) : 0;
   const controllerUnitPrice = Number(controllerSetting?.value ?? 0) || 0;
   const controllerCharge = extraControllers * controllerUnitPrice * draft.duration;
-  const sessionPrice = station.hourlyRate * draft.duration;
   const normalPrice = sessionPrice + controllerCharge;
   let totalPrice = normalPrice;
   let discount = 0;

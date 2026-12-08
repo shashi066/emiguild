@@ -1,4 +1,5 @@
 import { normalizeVenueCapacity } from "./booking-availability";
+import { PUBLIC_BOOKING_CLOSE_MINUTES, PUBLIC_WEEKDAY_OPEN_MINUTES } from "./public-booking-time";
 
 export type OccupancyBooking = {
   date: string;
@@ -20,6 +21,7 @@ export type OccupancyBucket = OccupancyMetric & {
   to: string;
 };
 const DAY = 86400000;
+const WEEKDAY_OPENING_CHANGE_DATE = "2026-12-07";
 export const OCCUPANCY_DAYS = [
   "Monday",
   "Tuesday",
@@ -107,8 +109,10 @@ export function calculateOccupancy(
   }));
   for (let date = from; date <= to; date = shiftDate(date, 1)) {
     const day = (new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7;
-    const open = day >= 5 ? 13 * 60 : 16 * 60,
-      close = 23 * 60;
+    const open = day >= 5 ? 13 * 60
+      : date < WEEKDAY_OPENING_CHANGE_DATE ? 16 * 60
+      : PUBLIC_WEEKDAY_OPEN_MINUTES;
+    const close = PUBLIC_BOOKING_CLOSE_MINUTES;
     const intervals = (byDate.get(date) ?? []).flatMap((b) => {
       const start = Math.max(open, minutes(b.startTime)),
         end = Math.min(close, minutes(b.endTime));

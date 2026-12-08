@@ -19,11 +19,18 @@ const guide = [
  { title: 'Clear continues. K.O. ends the run.', description: 'Loot and clear tiles allow another pick on the same board. A K.O. loses your uncollected reward. Tile positions provide no clues.' },
  { title: 'Your time and reward', description: 'Time continues if you leave. At timeout, your current reward is secured and confirmed when you reconnect. Redeem by the end of the following IST day; show the reward to staff. Bronze Pass activation follows existing pass rules.' },
 ];
+const testGuide = [
+ { title: 'Unlimited test runs', description: 'After each result, choose Play again for a fresh board. Test runs preserve your daily run and bonuses. Your first pick starts the 90-second timer.' },
+ ...guide.slice(1, 3),
+ { title: 'Practice results', description: 'You can test collecting, finding all five rewards, or running out of time. Practice rewards appear on your result screen only.' },
+];
 const RAIL = ['15m', '30m', '1h', '2h', 'Bronze'];
+const COUNT_COLORS = [
+ { color: 'RED', label: 'Red' },
+ { color: 'GREEN', label: 'Green' },
+ { color: 'YELLOW', label: 'Yellow' },
+] as const;
 const RUN_SECONDS = 90;
-const TILES = 36;
-const REDS = 5;
-const GREENS = 5;
 // Presentation-only window for the just-confirmed action; never delays input.
 const FLASH_MS = 1300;
 const RING = 2 * Math.PI * 26;
@@ -42,14 +49,13 @@ const bigReward = (reward: MineReward) => {
  const hours = reward.value / 60;
  return { num: hours, unit: hours === 1 ? 'HOUR' : 'HOURS' };
 };
-const pct = (part: number, whole: number) => whole > 0 ? Math.round((part / whole) * 100) : 0;
 const prefersReducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 // Deterministic scatter so particles look random without Math.random in render.
 const scatter = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };
 const CONFETTI_COLORS = ['#2ee6a6', '#00d4ff', '#6c63ff', '#ffd36a', '#ff7ab6', '#ffffff'];
 
 /** Feedback for an action this client just performed and the server confirmed. */
-type Flash = { runId: string; version: number; index?: number; color?: MineColor; secured?: boolean };
+type Flash = { runId: string; version: number; index?: number; color?: MineColor; secured?: boolean; singleReveal?: boolean };
 
 function CountUp({ to, animate }: { to: number; animate: boolean }) {
  const [value, setValue] = useState(animate ? 0 : to);
@@ -139,14 +145,17 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
   const color = confirmed?.tiles.find(tile => tile.index === index)?.color;
   if (!confirmed || !color || alreadyRevealed) return;
   const secured = confirmed.status !== 'ACTIVE' && !!confirmed.reward;
-  showFlash({ runId: confirmed.id, version: confirmed.version, index, color, secured });
+  // Recovery can deliver several reveals at once. A roll shows a single confirmed change.
+  const singleReveal = (!run || confirmed.id === run.id) && confirmed.tiles.length === (run?.tiles.length ?? 0) + 1;
+  showFlash({ runId: confirmed.id, version: confirmed.version, index, color, secured, singleReveal });
   if (color === 'GREEN') flyGem(tileRefs.current[index], nodeRefs.current[confirmed.greens - 1]);
  };
  const collect = async () => {
   const confirmed = await act();
   if (confirmed && confirmed.status !== 'ACTIVE' && confirmed.reward) showFlash({ runId: confirmed.id, version: confirmed.version, secured: true });
  };
- const start = () => { clearTimeout(flashTimer.current); setFlash(null); play(); };
+ const clearFlash = () => { clearTimeout(flashTimer.current); setFlash(null); };
+ const start = () => { clearFlash(); play(); };
  const viewReward = () => {
   ticketHeading.current?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   ticketHeading.current?.focus({ preventScroll: true });
@@ -155,8 +164,17 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
  if (!state) return <section className={styles.game}><h1 className="font-orbitron">Guild Expedition</h1><p role="alert">{error || 'Loading your game...'}</p><button className="btn btn-secondary" disabled={busy} onClick={() => void refresh()}>{busy ? 'Checking...' : 'Retry'}</button></section>;
 
  const available = hasMineAttempt(state);
+ const unlimitedRetries = state.eligibility?.unlimitedRetries;
+ const runLabel = unlimitedRetries ? 'test run' : state.eligibility?.freeAvailable === false ? 'bonus run' : 'free run';
+ const startLabel = runLabel === 'free run' ? 'free daily run' : runLabel;
  const used = !available && !active;
  const tiles = new Map(run?.tiles.map(t => [t.index, t.color]));
+ const remaining: Record<MineColor, number> = {
+  RED: state.rules.reds,
+  GREEN: state.rules.greens,
+  YELLOW: state.rules.tiles - state.rules.reds - state.rules.greens,
+ };
+ for (const color of tiles.values()) remaining[color]--;
  const canPick = !busy && !uncertain && state.authenticated && !inspecting && ((active && seconds > 0) || (!run && available && state.enabled && armed));
  const availableTickets = availableMineTickets(state, now);
  const ended = !!run && !active;
@@ -170,13 +188,6 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
  const holding = run?.reward ?? null;
  const lostStake = lost && greens > 0 ? state.rules.rewards[greens - 1] : null;
  const nextReward = run?.nextReward ?? (!run ? state.rules.rewards[0] : null);
- // Honest live odds for the next pick, from what is still hidden.
- const revealed = run?.tiles ?? [];
- const hidden = TILES - revealed.length;
- const greensLeft = GREENS - revealed.filter(t => t.color === 'GREEN').length;
- const redsLeft = REDS - revealed.filter(t => t.color === 'RED').length;
- let streak = 0;
- for (let i = revealed.length - 1; i >= 0 && revealed[i].color === 'YELLOW'; i--) streak++;
  const timeLeft = active ? seconds : RUN_SECONDS;
  const timerLevel = !active ? 'idle' : seconds <= 15 ? 'urgent' : seconds <= 30 ? 'warn' : 'calm';
  const railState = (index: number) => index < greens - 1 ? 'found'
@@ -219,19 +230,28 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
      </div>}
     </div>
 
-    {!ended ? <div className={styles.odds} aria-label={`Next pick odds: ${pct(greensLeft, hidden)} percent loot, ${pct(redsLeft, hidden)} percent K.O.`}>
-     <span className={styles.oddsLabel}>{active ? 'NEXT PICK' : 'ODDS'}</span>
-     <span data-kind="loot"><Gamepad2 size={14} aria-hidden="true" /> {pct(greensLeft, hidden)}%</span>
-     <span data-kind="clear"><Flag size={13} aria-hidden="true" /> {pct(hidden - greensLeft - redsLeft, hidden)}%</span>
-     <span data-kind="ko"><Bomb size={13} aria-hidden="true" /> {pct(redsLeft, hidden)}%</span>
-     {active && streak >= 3 && <span key={streak} className={styles.streak}>Streak ×{streak}</span>}
-    </div> : <p className={styles.legend}><span data-kind="loot"><Gamepad2 size={13} aria-hidden="true" /> 5 loot</span><span data-kind="clear"><Flag size={12} aria-hidden="true" /> 26 clear</span><span data-kind="ko"><Bomb size={12} aria-hidden="true" /> 5 K.O.</span></p>}
+    <div className={styles.remaining} role="group" aria-label="Remaining tiles">
+     <span className={styles.remainingLabel} aria-hidden="true">Remaining</span>
+     {COUNT_COLORS.map(({ color, label }) => {
+      const count = remaining[color];
+      const reveal = !inspecting && feedback?.singleReveal && feedback.color === color ? feedback : null;
+      return <span key={color} data-color={color}>
+       {label}{' '}
+       <strong className={styles.remainingValue}>
+        <span className={styles.remainingRoll} key={reveal ? `${reveal.runId}:${reveal.version}` : undefined} data-count-roll={!!reveal || undefined}>
+         <span className={styles.remainingDigit}>{count}</span>
+         {reveal && <span className={styles.remainingPrevious} data-previous-count={count + 1} aria-hidden="true" />}
+        </span>
+       </strong>
+      </span>;
+     })}
+    </div>
 
     <div className={styles.boardWrap}>
      <div className={styles.board} role="group" aria-label="36 hidden tiles"
       data-live={live || undefined}
       data-armed={armed || undefined} data-impact={impact} data-ended={ended || undefined}>
-      {Array.from({ length: TILES }, (_, index) => {
+      {Array.from({ length: state.rules.tiles }, (_, index) => {
        const color = tiles.get(index);
        const fresh = feedback?.index === index;
        const label = color === 'GREEN' ? 'Loot' : color === 'RED' ? 'K.O.' : 'Clear';
@@ -257,7 +277,7 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
       {seal && <div className={styles.seal}>
        {seal === 'ready'
         ? <button type="button" className={styles.sealBadge} data-mode="ready" disabled={busy || uncertain} onClick={start}
-           aria-label={state.eligibility?.freeAvailable === false ? 'Start bonus run' : 'Start free daily run'}>
+           aria-label={`Start ${startLabel}`}>
            <Play size={18} fill="currentColor" aria-hidden="true" /> Tap to start
           </button>
         : <div className={styles.sealBadge} data-mode="locked">
@@ -316,21 +336,25 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
    </> : run ? <div className={styles.result} role="status" data-outcome={bronze ? 'bronze' : timedOut && run.reward ? 'secured' : outcome} data-fresh={feedback?.secured || undefined}>
     {feedback?.secured && <Confetti gold={bronze} />}
     <div className={styles.resultIcon} aria-hidden="true">{lost ? <Bomb size={26} /> : bronze ? <Trophy size={26} /> : timedOut ? <Clock3 size={26} /> : run.reward ? <Check size={26} strokeWidth={3} /> : <Gamepad2 size={26} />}</div>
-    <p className={styles.resultKicker}>{lost ? 'K.O.' : bronze ? 'All 5 loot found' : timedOut ? 'Time is up' : run.reward ? 'Reward secured' : 'Run finished'}</p>
+    <p className={styles.resultKicker}>{lost ? 'K.O.' : bronze ? 'All 5 loot found' : timedOut ? 'Time is up' : run.practice ? 'Test run complete' : run.reward ? 'Reward secured' : 'Run finished'}</p>
     {resultReward && !lost ? <div className={`${styles.resultValue} font-orbitron`}>
      <CountUp to={resultReward.num} animate={!!feedback?.secured} /><small>{resultReward.unit}</small>
     </div> : <h2 className={`${styles.resultTitle} font-orbitron`}>{lost ? 'Game Over' : 'No reward'}</h2>}
     <p className={styles.resultCopy}>{lost
      ? lostStake ? <>You were holding <b>{shortReward(lostStake)}</b>. Collect earlier next time.</> : 'No loot found this time.'
+     : run.practice && run.reward && !run.ticketId ? 'Practice rewards appear on this screen only.'
      : timedOut && run.reward ? 'Your reward was collected automatically when time ran out.'
      : run.reward ? run.ticket?.status === 'REDEEMED' ? 'Reward already redeemed.' : run.ticket && Date.parse(run.ticket.expiresAt) <= now ? 'Reward redemption deadline has passed.' : 'Added to your Reward Tickets. Show it to staff to redeem.'
      : 'No reward found.'}</p>
     {run.ticketId && !lost && <div className={styles.stub} data-fresh={feedback?.secured || undefined}><Ticket size={15} aria-hidden="true" /> Ticket printed{run.ticket?.expiresAt ? <> · redeem by {time(new Date(Date.parse(run.ticket.expiresAt) - 1).toISOString())} IST</> : null}</div>}
     <div className={styles.resultActions}>
-     {available && state.enabled && <button type="button" className={`btn ${styles.cta}`} data-ready="true" disabled={busy || uncertain} onClick={start}>Play again · {state.eligibility?.freeAvailable ? 'free run' : 'bonus run'}</button>}
+     {available && state.enabled && <button type="button" className={`btn ${styles.cta}`} data-ready="true" disabled={busy || uncertain} onClick={start}>Play again · {runLabel}</button>}
      <div className={styles.resultLinks}>
       {run.ticketId && <button type="button" className="btn btn-secondary btn-sm" onClick={viewReward}>View ticket</button>}
-      <button type="button" className="btn btn-ghost btn-sm" disabled={busy || uncertain} onClick={() => void refresh({ view: inspecting ? 'recover' : 'board', id: run.id })}>{inspecting ? 'Back to game' : 'View board'}</button>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={busy || uncertain} onClick={() => {
+       clearFlash();
+       void refresh({ view: inspecting ? 'recover' : 'board', id: run.id });
+      }}>{inspecting ? 'Back to game' : 'View board'}</button>
       {run.date < state.date && !available && <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void refresh({ view: 'current' })}>Today&apos;s expedition</button>}
      </div>
     </div>
@@ -338,11 +362,12 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
     : !state.enabled ? <p className={styles.caption}>New runs are paused. Existing rewards remain available.</p>
     : !available ? <p className={styles.caption}>No runs available. Claim a review bonus or return tomorrow.</p>
     : <button type="button" className={`btn ${styles.cta}`} data-ready={(!armed && !opening) || undefined} data-armed={(armed || opening) || undefined} onClick={start} disabled={armed || opening}>
-     {armed || opening ? 'Pick a tile' :<><Sparkles size={18} aria-hidden="true" /> {state.eligibility?.freeAvailable === false ? 'Play bonus run' : 'Play free daily run'}</>}
+     {armed || opening ? 'Pick a tile' : <><Sparkles size={18} aria-hidden="true" /> Play {startLabel}</>}
     </button>}
 
    {state.authenticated && <div className={styles.footer}>
-    {state.eligibility && <p className={styles.caption}>{state.eligibility.freeAvailable ? '1 free run available' : 'Free daily run used'} · {state.eligibility.bonuses.length} bonus {state.eligibility.bonuses.length === 1 ? 'run' : 'runs'}{state.eligibility.bonuses[0] ? ` · Next bonus expires ${time(new Date(Date.parse(state.eligibility.bonuses[0].expiresAt) - 1).toISOString())} IST` : ''}</p>}
+    {unlimitedRetries ? <p className={styles.caption}>Testing mode · Unlimited retries</p>
+     : state.eligibility && <p className={styles.caption}>{state.eligibility.freeAvailable ? '1 free run available' : 'Free daily run used'} · {state.eligibility.bonuses.length} bonus {state.eligibility.bonuses.length === 1 ? 'run' : 'runs'}{state.eligibility.bonuses[0] ? ` · Next bonus expires ${time(new Date(Date.parse(state.eligibility.bonuses[0].expiresAt) - 1).toISOString())} IST` : ''}</p>}
     {state.enabled && state.eligibility && <ExpeditionReviewButton key={state.recoveryKey} review={state.eligibility.review} recoveryKey={state.recoveryKey} disabled={busy || uncertain} onGranted={() => void refresh()} />}
     {used && <p className={styles.caption}>Next run: {time(state.nextDayAt)} IST</p>}
     {!active && !ended && <p className={styles.warning}>A K.O. loses any reward you have not collected. Your first pick can be a K.O.</p>}
@@ -356,7 +381,7 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
    </div> : <p className={styles.empty}>{run?.ticketId ? run.ticket?.status === 'REDEEMED' ? 'Reward already redeemed.' : 'Reward redemption deadline has passed.' : 'Collect a reward to get your first ticket.'}</p>}
   </section>}
   <p className={styles.srOnly} role="status" aria-live="polite">{pending === 'refresh' ? 'Refreshing expedition.' : typeof pending === 'number' ? 'Checking tile.' : pending === 'collect' ? 'Collecting reward.' : announcement}</p>
-  {info && <InfoGuideModal eyebrow="Guess 36" title="Guild Expedition" subtitle="One free daily expedition." titleId="mine-guide" steps={guide} onClose={() => setInfo(false)} lightweight />}
+  {info && <InfoGuideModal eyebrow="Guess 36" title="Guild Expedition" subtitle={unlimitedRetries ? 'Unlimited test runs.' : 'One free daily expedition.'} titleId="mine-guide" steps={unlimitedRetries ? testGuide : guide} onClose={() => setInfo(false)} lightweight />}
  </div>;
 }
 

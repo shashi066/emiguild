@@ -178,21 +178,40 @@ test('saved API key is preserved by model/limit edits, removable, and absent fro
 });
 
 test('public knowledge reads narrow projections and no personal tables', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T04:30:00Z') });
   stub(t, prisma.station, 'findMany', async (args: any) => {
-    assert.deepEqual(Object.keys(args.select).sort(), ['hasControllers', 'hourlyRate', 'minDuration', 'name']);
-    return [{ name: 'PS1', hourlyRate: 175, minDuration: 0.5, hasControllers: true }];
+    assert.deepEqual(Object.keys(args.select).sort(), ['bookingProfile', 'hasControllers', 'hourlyRate', 'minDuration', 'name', 'psvr2Rates']);
+    return [
+      { name: 'PS1', hourlyRate: 175, minDuration: 0.5, hasControllers: true },
+      { name: 'PSVR2', bookingProfile: 'PSVR2', hourlyRate: 450, psvr2Rates: JSON.stringify({ trial: 160, standard: 260, extended: 460 }) },
+    ];
   });
   stub(t, prisma.game, 'findMany', async (args: any) => { assert.deepEqual(args.select, { name: true, category: true }); return [{ name: 'Test Game', category: 'Sports' }]; });
   stub(t, prisma.setting, 'findMany', async (args: any) => {
     assert.ok(args.where.key.in.every((key: string) => !key.startsWith('assistant_')));
     return [{ key: 'controller_price', value: '25' }, { key: 'ps5_rental_status', value: 'DISABLED' }];
   });
-  stub(t, prisma.setting, 'findUnique', async (args: any) => { assert.equal(args.where.key, 'guild_membership_plans'); return null; });
+  let planSetting = { GUILD_HERO: { isActive: false }, GUILD_MASTER: { isActive: true } };
+  stub(t, prisma.setting, 'findUnique', async (args: any) => {
+    assert.equal(args.where.key, 'guild_membership_plans');
+    return { value: JSON.stringify(planSetting) };
+  });
   for (const delegate of [prisma.user, prisma.booking, prisma.userPass]) stub(t, delegate, 'findMany', async () => { throw new Error('Private table queried'); });
   const result = await loadPublicKnowledge();
-  assert.equal(result.publicFacts.stations[0].hourlyRate, 175);
+  assert.deepEqual(result.publicFacts.stations, [
+    { name: 'PS1', hourlyRate: 175, minDuration: 0.5, hasControllers: true },
+    { name: 'PSVR2', packages: [
+      { minutes: 15, price: 80 },
+      { minutes: 30, price: 130 },
+      { minutes: 60, price: 230 },
+    ] },
+  ]);
   assert.equal(result.publicFacts.extraControllerPricePerHour, 25);
   assert.equal(result.publicFacts.rental.status, 'DISABLED');
+  assert.deepEqual(result.publicFacts.guildPlans.map(plan => plan.name), ['Guild Master']);
+  assert.doesNotMatch(JSON.stringify(result.topics), /Guild Hero|Guild Master/);
+  planSetting = { GUILD_HERO: { isActive: false }, GUILD_MASTER: { isActive: false } };
+  assert.deepEqual((await loadPublicKnowledge()).publicFacts.guildPlans, []);
 });
 
 test('allowance resets at midnight IST and accounting uses the reserved day', async (t) => {

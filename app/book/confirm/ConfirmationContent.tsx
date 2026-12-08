@@ -9,12 +9,14 @@ import {
 } from 'lucide-react';
 import { formatTime, formatDate, formatCurrency } from '@/lib/utils';
 import { guildMembershipName, isGuildMembershipType } from '@/lib/guild-membership';
+import { isPsvr2Station, type StationBookingProfile } from '@/lib/station-booking';
 
 interface Booking {
   id: string;
   date: string;
   startTime: string;
   endTime: string;
+  duration: number;
   totalPrice: number;
   extraControllers: number;
   notes: string | null;
@@ -23,7 +25,7 @@ interface Booking {
   discount: number;
   happyDiscount: number;
   appliedBenefitType: string | null;
-  station: { name: string };
+  station: StationBookingProfile & { name: string };
 }
 
 export default function ConfirmationContent() {
@@ -133,6 +135,12 @@ export default function ConfirmationContent() {
               </div>
               <div className="booking-detail-value">{formatTime(booking.endTime)}</div>
             </div>
+            {isPsvr2Station(booking.station) && (
+              <div className="booking-detail-item">
+                <div className="booking-detail-label">Duration</div>
+                <div className="booking-detail-value">{booking.duration * 60} min</div>
+              </div>
+            )}
             {booking.extraControllers > 0 && (
               <div className="booking-detail-item" style={{ gridColumn: '1 / -1' }}>
                 <div className="booking-detail-label">

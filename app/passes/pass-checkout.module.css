@@ -61,6 +61,10 @@
 }
 
 
+.historyWrapper {
+  margin-top: 24px;
+}
+
 .history summary {
   cursor: pointer;
   min-height: 44px;

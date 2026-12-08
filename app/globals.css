@@ -1650,6 +1650,17 @@ input.form-input[type="time"]:focus {
   line-height: 1.5;
 }
 
+.station-packages {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  list-style: none;
+}
+.psvr2-regular-price { font-size: .85em; white-space: nowrap; }
+
 .station-footer {
   display: flex;
   align-items: center;

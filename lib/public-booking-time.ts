@@ -1,6 +1,6 @@
 export const INDIA_TIME_ZONE = 'Asia/Kolkata';
 
-export const PUBLIC_WEEKDAY_OPEN_MINUTES = 16 * 60;
+export const PUBLIC_WEEKDAY_OPEN_MINUTES = 13 * 60;
 export const PUBLIC_WEEKEND_OPEN_MINUTES = 11 * 60;
 export const PUBLIC_BOOKING_CLOSE_MINUTES = 23 * 60;
 export const PUBLIC_BOOKING_SLOT_STEP_MINUTES = 30;
@@ -215,7 +215,7 @@ export function addIndiaCalendarDays(date: string, days: number): string | null 
 
 export function getPublicTimeSlotsForDate(
   date: string,
-  stepMinutes: 30 | 60 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
+  stepMinutes: 15 | 30 | 60 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
   specialOpening?: ActiveSpecialOpening | null,
 ): string[] {
   const hours = getPublicBookingHoursForDate(date, specialOpening);
@@ -226,7 +226,7 @@ export function getPublicTimeSlotsForDate(
 
 export function getPublicTimeSlotsForDay(
   dayKind: PublicBookingHours['dayKind'],
-  stepMinutes: 30 | 60 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
+  stepMinutes: 15 | 30 | 60 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
 ): string[] {
   const openMinutes = dayKind === 'WEEKEND'
     ? PUBLIC_WEEKEND_OPEN_MINUTES
@@ -236,7 +236,7 @@ export function getPublicTimeSlotsForDay(
 
 export function getPublicTimeSlotsForHours(
   openMinutes: number,
-  stepMinutes: 30 | 60 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
+  stepMinutes: 15 | 30 | 60 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
 ): string[] {
   const slots: string[] = [];
   for (
@@ -254,6 +254,7 @@ export function validatePublicBookingTime(
   startTime: string,
   duration: number,
   specialOpening?: ActiveSpecialOpening | null,
+  slotMinutes: 15 | 30 = PUBLIC_BOOKING_SLOT_STEP_MINUTES,
 ): PublicBookingTimeValidation {
   const hours = getPublicBookingHoursForDate(date, specialOpening);
   if (!hours) {
@@ -275,15 +276,15 @@ export function validatePublicBookingTime(
 
   if (
     !Number.isFinite(duration)
-    || duration < 0.5
+    || duration < slotMinutes / 60
     || duration > 12
-    || startMinutes % PUBLIC_BOOKING_SLOT_STEP_MINUTES !== 0
-    || !Number.isInteger(duration * 2)
+    || startMinutes % slotMinutes !== 0
+    || !Number.isInteger(duration * (60 / slotMinutes))
   ) {
     return {
       valid: false,
       code: 'INVALID_SLOT_INTERVAL',
-      reason: 'Online bookings must use 30-minute intervals.',
+      reason: `Online bookings must use ${slotMinutes}-minute intervals.`,
     };
   }
 

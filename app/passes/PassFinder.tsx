@@ -23,6 +23,8 @@ export function PassFinder({ offers, rates, controllerPrice }: { offers: PassOff
       </select></label>
     </div>
     <p aria-live="polite">{plan ? <><a href={plan.id ? `#${plan.id}` : '/book'}>{plan.name}</a> · Estimated total {formatCurrency(plan.cost)}</> : 'An estimate needs a live station rate and 1–120 hours.'}</p>
-    <p className={styles.muted}>Compares one pass or membership plus any hours billed at the standard rate. Uses the lowest live station rate.</p>
+    <p className={styles.muted}>
+      Compares one pass{offers.some(offer => offer.kind === 'membership' && offer.isActive) ? ' or membership' : ''} plus any hours billed at the standard rate. Uses the lowest live station rate.
+    </p>
   </details>;
 }

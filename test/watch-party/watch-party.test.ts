@@ -25,11 +25,13 @@ import {
 import { buildWatchPartyInviteEmail } from '../../lib/notify';
 import {
   cancelEmicRewardOrder,
+  getAdminEmicRewardsConfig,
   getAdminEmicRewardOrders,
   getEmicRewards,
   markEmicRewardGiven,
   purchaseEmicReward,
 } from '../../lib/emic-rewards';
+import { GUILD_PLAN_SETTING_KEY } from '../../lib/guild-membership';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -782,6 +784,53 @@ test('watch party shop orders debit EMIC and can be marked given without assigni
     const afterGivenQueue = await getAdminEmicRewardOrders();
     assert.equal(afterGivenQueue.orders.some((item) => item.id === order.id), false);
   } finally {
+    await cleanup(suffix);
+  }
+});
+
+test('the EMIC catalogue hides disabled plans and preserves earlier orders', async () => {
+  const suffix = `shop-hidden-membership-${Date.now()}`;
+  const { admin, user } = await makeUsers(suffix);
+  const where = { key: GUILD_PLAN_SETTING_KEY };
+  const savedSetting = await prisma.setting.findUnique({ where });
+  const setHeroVisibility = (isActive: boolean) => {
+    const value = JSON.stringify({ GUILD_HERO: { isActive }, GUILD_MASTER: { isActive: true } });
+    return prisma.setting.upsert({
+      where,
+      create: { ...where, value },
+      update: { value },
+    });
+  };
+  try {
+    await setHeroVisibility(true);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { watchPartyCoins: 150_000 },
+    });
+    const placed = await purchaseEmicReward(user.id, 'GUILD_HERO');
+    const [order] = placed.orders;
+    await setHeroVisibility(false);
+
+    const guest = await getEmicRewards();
+    assert.equal(guest.items.some(item => item.itemKey === 'GUILD_HERO'), false);
+    assert.equal(guest.items.some(item => item.itemKey === 'GUILD_MASTER'), true);
+    assert.equal(guest.items.some(item => item.itemKey === 'DRINK_20'), true);
+    assert.equal((await getAdminEmicRewardsConfig()).items.find(item => item.itemKey === 'GUILD_HERO')?.isActive, true);
+
+    await assert.rejects(
+      purchaseEmicReward(user.id, 'GUILD_HERO'),
+      hasWatchPartyError('INVALID_REWARD_ITEM', 'Choose a valid EMIC reward.'),
+    );
+    const after = await getEmicRewards(user.id);
+    assert.equal(after.walletCoins, placed.walletCoins);
+    assert.deepEqual(after.orders, [order]);
+    assert.equal((await markEmicRewardGiven(admin.id, order.id)).status, 'GIVEN');
+
+    await setHeroVisibility(true);
+    assert.equal((await getEmicRewards()).items.some(item => item.itemKey === 'GUILD_HERO'), true);
+  } finally {
+    if (savedSetting) await prisma.setting.update({ where, data: { value: savedSetting.value } });
+    else await prisma.setting.deleteMany({ where });
     await cleanup(suffix);
   }
 });

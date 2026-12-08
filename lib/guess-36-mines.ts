@@ -10,6 +10,7 @@ import { MINE_RULES, generateMineBoard, parseMineBoard, parseMineRevealed, mineR
 
 export const MINES_ENABLED_KEY = 'guess_36_mines_enabled';
 const SOURCE = 'GUESS_36';
+const PRACTICE_ATTEMPT_PREFIX = 'TEST:';
 type Tx = Prisma.TransactionClient;
 type Entry = Guess36Entry & { round: { roundDate: string } };
 function rulesFor(entry: Guess36Entry): typeof MINE_RULES {
@@ -23,6 +24,7 @@ export function publicMineRun(entry: Entry, ticket: { id: string; status: string
   const greens = revealed.filter(i => board[i] === 'GREEN').length;
   const active = entry.mineStatus === 'ACTIVE';
   return { id: entry.id, date: entry.round.roundDate, status: entry.mineStatus as MineStatus,
+    ...(entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX) && { practice: true }),
     version: entry.mineVersion, startedAt: entry.mineStartedAt!.toISOString(), expiresAt: entry.mineExpiresAt!.toISOString(),
     settledAt: entry.mineSettledAt?.toISOString() ?? null,
     tiles: (showBoard && !active ? board.map((_, i) => i) : revealed).map(index => ({ index, color: board[index] })), greens,
@@ -40,7 +42,7 @@ async function settle(tx: Tx, entry: Entry, status: Exclude<MineStatus, 'ACTIVE'
   const changed = await tx.guess36Entry.updateMany({ where: { id: entry.id, mineStatus: 'ACTIVE', mineVersion: entry.mineVersion },
     data: { mineStatus: status, mineSettledAt: at, mineReward: reward ? JSON.stringify(reward) : null, mineVersion: { increment: 1 } } });
   if (changed.count !== 1) throw new RewardError('STALE_RUN', 'Your run changed. Check result.', 409);
-  if (reward) await tx.armoryTicket.create({ data: { userId: entry.userId, setId: null,
+  if (reward && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) await tx.armoryTicket.create({ data: { userId: entry.userId, setId: null,
     code: `G36-${crypto.randomBytes(9).toString('hex').toUpperCase()}`, source: SOURCE, sourceRefId: entry.id,
     claimDate: getIstDateKey(at), claimedAt: at, expiresAt: mineTicketExpiry(at),
     rewardSnapshot: JSON.stringify({ source: 'Guess 36 Guild Expedition', mode: 'MINES', reward,
@@ -96,13 +98,14 @@ export async function revealMine(userId: string, input: { date: string; index: n
       if ((await tx.setting.findUnique({ where: { key: MINES_ENABLED_KEY } }))?.value !== 'true') throw new RewardError('PAUSED', 'New runs are paused.', 403);
       const eligibility = await getMineEligibility(userId, now, tx);
       // Older clients without a durable request ID can only address their FREE attempt.
-      const bonus = !eligibility.freeAvailable && input.requestId ? eligibility.bonuses[0] : undefined;
-      if (!eligibility.freeAvailable && !bonus) throw new RewardError('DAILY_USED', 'Today is already played. Claim a review bonus or return tomorrow.', 409);
+      const testRun = eligibility.unlimitedRetries && !!input.requestId;
+      const bonus = !testRun && !eligibility.freeAvailable && input.requestId ? eligibility.bonuses[0] : undefined;
+      if (!testRun && !eligibility.freeAvailable && !bonus) throw new RewardError('DAILY_USED', 'Today is already played. Claim a review bonus or return tomorrow.', 409);
       let round = await tx.guess36Round.findUnique({ where: { roundDate: input.date } });
       if (!round) round = await tx.guess36Round.create({ data: { roundDate: input.date, minesSnapshot: JSON.stringify(MINE_RULES) } });
       else if (!round.minesSnapshot) round = await tx.guess36Round.update({ where: { id: round.id }, data: { minesSnapshot: JSON.stringify(MINE_RULES) } });
       entry = await tx.guess36Entry.create({ data: { roundId: round.id, userId, gameMode: 'MINES', selectionType: null,
-        attemptKey: bonus ? `REVIEW:${bonus.id}` : 'FREE', reviewReceiptId: bonus?.id,
+        attemptKey: testRun ? `${PRACTICE_ATTEMPT_PREFIX}${startId}` : bonus ? `REVIEW:${bonus.id}` : 'FREE', reviewReceiptId: bonus?.id,
         mineBoard: JSON.stringify(generateMineBoard(randomInt)), mineStatus: 'ACTIVE', mineRules: round.minesSnapshot,
         mineStartedAt: now, mineExpiresAt: new Date(now.getTime() + 90_000) }, include: { round: { select: { roundDate: true } } } });
       started = true;
@@ -163,7 +166,7 @@ export async function getMineState(userId: string | null, at?: Date, inspectId?:
     }
   }
   const [today, active, tickets] = await Promise.all([
-    userId ? prisma.guess36Entry.findFirst({ where: { userId, round: { roundDate: date } }, orderBy: [{ mineStartedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], include: { round: { select: { roundDate: true } } } }) : null,
+    userId ? prisma.guess36Entry.findFirst({ where: { userId, attemptKey: { not: { startsWith: PRACTICE_ATTEMPT_PREFIX } }, round: { roundDate: date } }, orderBy: [{ mineStartedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], include: { round: { select: { roundDate: true } } } }) : null,
     userId ? prisma.guess36Entry.findFirst({ where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE' }, include: { round: { select: { roundDate: true } } } }) : null,
     userId ? prisma.armoryTicket.findMany({ where: { userId, source: SOURCE, status: 'UNUSED', expiresAt: { gt: now } }, select: { id: true, rewardSnapshot: true, expiresAt: true }, orderBy: { claimedAt: 'desc' }, take: 20 }) : [],
   ]);

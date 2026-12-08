@@ -1,11 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { calculateOccupancy, sumOccupancy, weekStart } from "./occupancy";
 import { getTodayString } from "./utils";
+import { PSVR2_PROFILE } from "./station-booking";
 
 export async function getAdminOccupancy(from: string, to: string) {
   const [bookings, setting] = await Promise.all([
     prisma.booking.findMany({
-      where: { date: { gte: from, lte: to }, status: "CHECKED_IN" },
+      where: { date: { gte: from, lte: to }, status: "CHECKED_IN", station: { bookingProfile: { not: PSVR2_PROFILE } } },
       select: {
         date: true,
         stationId: true,
