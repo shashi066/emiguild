@@ -6,8 +6,9 @@ import { useSession } from 'next-auth/react';
 import Link from 'next/link';
 import {
   Calendar, Monitor, Clock, CheckCircle, ChevronRight,
-  ChevronLeft, AlertCircle, Snowflake, Gamepad2, Glasses, Minus, Award, ArrowLeft,
+  ChevronLeft, AlertCircle, Snowflake, Gamepad2, Minus, Award, ArrowLeft,
 } from 'lucide-react';
+import Psvr2Icon from '@/components/Psvr2Icon';
 import {
   CLOSING_HOUR, formatTime, formatDate,
   formatCurrency, isSlotAvailable, addHours, getTimeSlotsForDate,
@@ -517,7 +518,7 @@ export default function BookPageInner({
                   aria-pressed={selectedStation?.id === station.id}
                 >
                   <span className="booking-station-icon" aria-hidden="true">
-                    {vr ? <Glasses size={24} /> : STATION_ICONS[station.position] || '🖥️'}
+                    {vr ? <Psvr2Icon size={24} /> : STATION_ICONS[station.position] || '🖥️'}
                   </span>
 
                   <span className="booking-station-details">

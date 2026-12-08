@@ -8,6 +8,7 @@ import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { DailyPassDealCard } from '@/components/DailyPassDealCard';
 import { useHomeRevealed } from '@/components/HomeLoadingBoundary';
 import HeroButton from '@/components/HeroButton';
+import Psvr2Icon from '@/components/Psvr2Icon';
 import { CAFE_PHONE_HREF } from '@/lib/cafe-contact';
 import { popupActionHref, type HomePopupConfig, type HomePopupStartingRate } from '@/lib/home-popup';
 import type { DailyPassDeal } from '@/lib/pass-deal';
@@ -162,7 +163,7 @@ function CloseButton({ onClose, className = '' }: { onClose: () => void; classNa
 
 export function AnnouncementIcon({ kind }: { kind: 'gta' | 'psvr2' }) {
   return <span className={styles.announcementIcon} data-announcement-icon={kind} aria-hidden="true">
-    {kind === 'gta' ? <Gamepad2 size={18} /> : <span className={styles.visor} />}
+    {kind === 'gta' ? <Gamepad2 size={18} /> : <Psvr2Icon />}
   </span>;
 }
 

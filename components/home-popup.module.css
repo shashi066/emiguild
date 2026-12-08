@@ -87,24 +87,6 @@
   border-radius: 10px;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
-.visor {
-  position: relative;
-  width: 18px;
-  height: 12px;
-  border: 1.5px solid currentColor;
-  border-radius: 4px 4px 6px 6px;
-}
-.visor::before {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 2px;
-  width: 4px;
-  height: 3px;
-  border-radius: 2px;
-  background: currentColor;
-  box-shadow: 7px 0 currentColor;
-}
 .subtitle { margin: 0; color: var(--color-text-secondary); font-size: .95rem; line-height: 1.5; }
 .vrCard {
   gap: 14px;
