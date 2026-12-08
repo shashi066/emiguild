@@ -8,7 +8,7 @@ import { isSameOrigin, lifecycleJson } from './lifecycle/http';
 export const rewardTransaction = armoryTransaction;
 export type RewardTx = Prisma.TransactionClient;
 export const requestIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{16,80}$/);
-export const NOVEMBER_FLAGS = ['legendary_pity_30_enabled', 'tower_loss_rewards_enabled', 'happy_tickets_enabled', 'guild_resets_enabled'] as const;
+export const NOVEMBER_FLAGS = ['legendary_pity_30_enabled', 'happy_tickets_enabled', 'guild_resets_enabled'] as const;
 export type NovemberFlag = typeof NOVEMBER_FLAGS[number];
 
 export class RewardError extends Error {

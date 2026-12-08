@@ -385,7 +385,10 @@ test('keeps the mobile progression hierarchy simple, numbered, and accessible', 
   assert.equal(source.includes("presentation === 'cleared') return <span className=\"floor-state"), false);
   assert.equal(source.includes("presentation === 'lost') return <span className=\"floor-state"), false);
   assert.equal(source.includes('Fresh climb next time'), false);
-  assert.equal(source.includes('Red card ends this climb. Come back stronger next time.'), true);
+  assert.equal(source.includes('available. Take it or risk the next floor.'), true);
+  assert.equal(source.includes('Red card ended this climb. No reward this run.'), true);
+  assert.equal(source.includes('Red card ended this climb. Reward added to Vault.'), true);
+  assert.equal(source.includes("attempt.rewardAddedToVault ? rewardLabel(attempt.securedReward) : 'No reward this run'"), true);
   assert.equal(source.includes('You have ${duration} to complete your climb and take a reward.'), true);
   assert.equal(source.includes('When time runs out, your climb ends and all unclaimed rewards are lost.'), true);
   assert.equal(source.includes('<Link href="/my-bookings" className="btn btn-primary btn-lg"><BookOpen size={18} /> View My Bookings</Link>'), true);
@@ -436,6 +439,8 @@ test('shows the six-step Tower guide with lightweight optional visuals', () => {
   assert.equal(towerGuide.includes('counter Reward Ticket'), true);
   assert.equal(towerGuide.includes('before expiry'), true);
   assert.equal(towerGuide.includes('formatGuideDuration(runDurationSeconds)'), true);
+  assert.equal(towerGuide.includes('A red card ends your climb and forfeits any unclaimed reward.'), true);
+  assert.equal(towerGuide.includes('lossProtection'), false);
   assert.equal(towerGuide.includes('You have ${duration}'), true);
   assert.equal(towerGuide.includes('120 seconds'), false);
   assert.equal(towerGuide.includes("state: 'hidden'"), true);

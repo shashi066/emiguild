@@ -284,15 +284,22 @@ test('Happy claim/reset handlers preserve recovery and expose compact admin refi
   }finally{delete globalThis.__bookingFixtureSession;await prisma.$disconnect();if(globalThis.prisma)await globalThis.prisma.$disconnect();}
 });
 
-test('generic settings editor cannot expose or overwrite ticket eligibility',async()=>{
+test('admin settings protect ticket eligibility and reject the retired Tower switch',async()=>{
   const admin=await prisma.user.create({data:{name:'Settings admin',email:`settings-${randomUUID()}@example.test`,password:'fixture',role:'ADMIN'}});
   globalThis.__bookingFixtureSession={user:{id:admin.id,role:'ADMIN'}};
   const settings=await route('app/api/admin/settings/route.ts');
+  const switches=await route('app/api/admin/happy-tickets/route.ts');
+  const retiredKey='tower_loss_rewards_enabled';
+  await prisma.setting.upsert({where:{key:retiredKey},create:{key:retiredKey,value:'false'},update:{value:'false'}});
   const before=await prisma.setting.findUnique({where:{key:'happy_ticket_config'}});
   const response=await settings.PUT(req('PUT',[{key:'happy_ticket_config',value:'{}'}]));
   assert.equal(response.status,400);
   const listing=await (await settings.GET()).json();
   assert.ok(!listing.settings.some(s=>s.key==='happy_ticket_config'));
+  assert.ok(!listing.settings.some(s=>s.key===retiredKey));
   assert.equal((await prisma.setting.findUnique({where:{key:'happy_ticket_config'}}))?.value,before?.value);
+  assert.equal((await settings.PUT(req('PUT',[{key:retiredKey,value:'true'}]))).status,400);
+  assert.equal((await switches.POST(req('POST',{kind:'FLAG',input:{key:retiredKey,enabled:true}}))).status,400);
+  assert.equal((await prisma.setting.findUnique({where:{key:retiredKey}}))?.value,'false');
   await prisma.$disconnect();
 });

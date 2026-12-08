@@ -68,7 +68,6 @@ type TowerAttemptState = {
   totalLevels: number;
   status: 'IN_PROGRESS' | 'LOST' | 'COMPLETED' | 'CLAIMED' | 'TIMED_OUT' | 'EXPIRED';
   securedReward: TowerReward | null;
-  lossProtection?: boolean;
   rewardAddedToVault?: boolean;
   canClaim: boolean;
   expiresAt: string;
@@ -81,7 +80,6 @@ type TowerAttemptState = {
   cards: TowerCard[];
 };
 type TowerState = {
-  lossRewardsEnabled?: boolean;
   review?: TowerReviewState;
   enabled: boolean;
   runDurationSeconds: number;
@@ -110,7 +108,7 @@ function formatGuideDuration(totalSeconds: number) {
   return `${minuteLabel} ${seconds} seconds`;
 }
 
-function getTowerGuideSteps(runDurationSeconds: number, lossProtection = true) {
+function getTowerGuideSteps(runDurationSeconds: number) {
   const duration = formatGuideDuration(runDurationSeconds);
   return [
   {
@@ -135,7 +133,7 @@ function getTowerGuideSteps(runDurationSeconds: number, lossProtection = true) {
   },
   {
     title: 'Red Card',
-    description: lossProtection ? 'A Red Card ends your climb. Your last cleared floor reward is added to Vault once. A first-floor loss gives no reward.' : 'A Red Card ends your climb immediately, and you lose all unclaimed rewards.',
+    description: 'A red card ends your climb and forfeits any unclaimed reward.',
     visual: { kind: 'cards', state: 'red', label: 'Red card' },
   },
   {
@@ -181,16 +179,18 @@ function initialRemaining(attempt: TowerAttemptState | null | undefined) {
 }
 
 function attemptMessage(attempt: TowerAttemptState | null, result: PickResult | null) {
-  if (result?.result === 'LOSS') return 'Red card ends this climb. Come back stronger next time.';
+  const loss = result?.result === 'LOSS' ? result.attempt : attempt?.status === 'LOST' ? attempt : null;
+  if (loss) return loss.rewardAddedToVault
+    ? 'Red card ended this climb. Reward added to Vault.'
+    : 'Red card ended this climb. No reward this run.';
   if (result?.result === 'SAFE' && result.completed) return 'Top floor cleared. Take your reward.';
-  if (result?.result === 'SAFE') return `${rewardLabel(result.reward)} secured. Take it or climb.`;
-  if (attempt?.status === 'LOST') return 'Red card ends this climb. Come back stronger next time.';
+  if (result?.result === 'SAFE') return `${rewardLabel(result.reward)} available. Take it or risk the next floor.`;
   if (attempt?.status === 'COMPLETED') return 'Tower cleared. Your top reward is ready.';
   if (attempt?.status === 'CLAIMED') return 'Reward taken. The full tower is revealed.';
   if (attempt?.status === 'TIMED_OUT') return 'Time is up. Your next climb is a fresh start.';
   if (attempt?.status === 'EXPIRED') return 'This Tower attempt expired.';
   if (attempt?.status === 'IN_PROGRESS' && attempt.canClaim && attempt.securedReward) {
-    return `${rewardLabel(attempt.securedReward)} secured. Take it or climb.`;
+    return `${rewardLabel(attempt.securedReward)} available. Take it or risk the next floor.`;
   }
   return 'Choose one card on the highlighted floor.';
 }
@@ -249,8 +249,8 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   const timerEnded = Boolean(timedStatus && remainingMs === 0);
   const announcement = attemptMessage(attempt, result);
   const guideSteps = useMemo(
-    () => getTowerGuideSteps(attempt?.climbDurationSeconds ?? state.runDurationSeconds, attempt?.lossProtection ?? state.lossRewardsEnabled ?? true),
-    [attempt?.climbDurationSeconds, attempt?.lossProtection, state.runDurationSeconds, state.lossRewardsEnabled],
+    () => getTowerGuideSteps(attempt?.climbDurationSeconds ?? state.runDurationSeconds),
+    [attempt?.climbDurationSeconds, state.runDurationSeconds],
   );
   const pendingAnnouncement = isPicking
     ? 'Revealing your card.'
@@ -602,7 +602,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         <p className="sr-only" aria-live="assertive">{timerAnnouncement}</p>
 
         {attempt?.status === 'LOST' && <section className={`tower-result ${attempt.rewardAddedToVault ? 'rewarded' : ''}`} role="status" aria-label="Tower run result">
-          <div className="tower-result-heading"><span className="tower-result-icon" aria-hidden="true">{attempt.rewardAddedToVault ? <Gift size={22}/> : <Castle size={22}/>}</span><div><span>Run complete</span><h2>Tower run complete</h2></div><span className="tower-result-floor">Floor <strong>{attempt.level}</strong></span></div>
+          <div className="tower-result-heading"><span className="tower-result-icon" aria-hidden="true">{attempt.rewardAddedToVault ? <Gift size={22}/> : <Castle size={22}/>}</span><div><span>Run complete</span><h2>Red card ended your climb</h2></div><span className="tower-result-floor">Floor <strong>{attempt.level}</strong></span></div>
           <div className="tower-result-reward"><span>Reward earned</span><strong>{attempt.rewardAddedToVault ? rewardLabel(attempt.securedReward) : 'No reward this run'}</strong></div>
           {attempt.rewardAddedToVault && <div className="tower-result-footer"><span><Check size={14} aria-hidden="true"/> Added to Vault</span><Link className="tower-secondary-button" href="/vault">View in Vault</Link></div>}
         </section>}

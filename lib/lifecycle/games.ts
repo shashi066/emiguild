@@ -105,8 +105,7 @@ export async function towerProgress(userId: string, now: Date): Promise<GameResu
   const details = [`${tokens.length} Tower Token${tokens.length === 1 ? '' : 's'} available.`];
   if (attempt) {
     details.push(`Current floor: ${attempt.level} of ${attempt.totalLevels}.`);
-    if (attempt.securedReward) details.push(`Secured: ${attempt.securedReward.name}.`);
-    if (attempt.canClaim) details.push('Your secured reward is available to claim.');
+    if (attempt.canClaim && attempt.securedReward) details.push(`Available to claim: ${attempt.securedReward.name}.`);
   }
   const items: VaultItem[] = state.enabled ? tokens.map((token) => ({ id: `token:${token.id}`, kind: 'token', sourceRef: `TowerToken:${token.id}`,
     title: '1 Tower Token available', description: 'A token in your account is ready to use.', href: '/tower', action: 'Open Tower', validUntil: token.expiresAt.toISOString(), expires: true })) : [];

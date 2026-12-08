@@ -30,6 +30,7 @@ const INTERNAL_SETTING_KEYS = new Set([
   'tower_defaults_version',
   'tower_run_duration_seconds',
   'tower_red_cards_per_floor',
+  'tower_loss_rewards_enabled',
   'guess_36_enabled',
   'guess_36_mines_enabled',
   'guess_36_rewards',

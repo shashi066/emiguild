@@ -6,7 +6,7 @@ Current source of truth: 9 November 2026. Latest additions: [reward updates](rew
 
 - Happy Tickets: five claimable tickets per account, one claim every 24 hours, same-day IST claimed-ticket expiry. Daily stock is reduced once through either claiming or midnight expiry, including offline days. Banked resets belong to each existing recipient; later signups do not inherit old grants. Members activate their own reset, even with stock remaining. Resets preserve cooldowns and issued tickets.
 - Spin: independent Epic/Legendary counters; missing a daily spin resets both. Epic awards preserve Legendary progress. Legendary takes precedence and resets progress. Preserve ordinary weights, immutable results and receipt recovery. An optional admin-selected ordinary reward applies after due Legendary/Epic guarantees; it is off until explicitly activated.
-- Tower: valid protected losses award only the last cleared floor's reward; floor-one losses award nothing. Legacy runs/timeouts retain their policy. No new reward caps.
+- Tower (updated 8 December 2026): red cards forfeit the unclaimed reward. Players can claim a cleared floor's reward before continuing. Previously issued tickets follow their original redemption terms.
 - Vault retains its compact cyan Epic/Legendary trackers and existing reward popups. No Happy Tickets in Vault. Keep the wheel unchanged.
 - All approved features launch together after verification. Announcements stay in Excel; there is no website campaign/calendar, automatic activation schedule or restored Artifact collection showcase.
 
@@ -31,8 +31,8 @@ Use a coordinated maintenance rollout: stop traffic and jobs using old reward co
 - Run affected service/handler/client regressions, TypeScript, targeted lint, whitespace and `npx next build --webpack`. **Never use `npm run build` for a local compile check:** it includes production migration deployment.
 - Configure positive-weight Legendary rewards and explicit active PS5 stations. Review per-account ticket exposure and configured Tower/Spin economics.
 - Against the explicitly selected deployment database, run `tsx scripts/prepare-november-launch.ts --admin=EXISTING_ADMIN_ID --stations=COMMA_SEPARATED_PS5_IDS --check-only`.
-- During the verified rollout, run without `--check-only` to configure missing eligibility and enable the four approved switches together. Existing balances, schedules, cooldowns and tickets remain unchanged.
-- Flags: `legendary_pity_30_enabled`, `tower_loss_rewards_enabled`, `happy_tickets_enabled`, `guild_resets_enabled`; absent flags default enabled. No claims can issue before station configuration. Preserve launch timestamp across pauses.
+- During the verified rollout, run without `--check-only` to configure missing eligibility and enable the approved switches together. Existing balances, schedules, cooldowns and tickets remain unchanged.
+- The launch flags are `legendary_pity_30_enabled`, `happy_tickets_enabled`, and `guild_resets_enabled`. Missing flags default to enabled. Configure stations before claims open and preserve the launch timestamp across pauses.
 - Record deployed commit, database migration results, build, station/reward configuration and actual production smoke tests. Local screenshots are not deployment evidence.
 
 ## Recovery and economy
