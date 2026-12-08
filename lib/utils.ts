@@ -12,7 +12,7 @@ export const TIME_SLOTS = getPublicTimeSlotsForDay('WEEKDAY');
 
 export function getTimeSlotsForDate(
   dateStr: string,
-  stepMins: 30 | 60 = 30,
+  stepMins: 15 | 30 | 60 = 30,
   specialOpening?: ActiveSpecialOpening | null,
 ): string[] {
   return getPublicTimeSlotsForDate(dateStr, stepMins, specialOpening);

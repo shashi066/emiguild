@@ -67,7 +67,7 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
     prepared.current = false; setRetryStart(false);
     const previous = current.current;
     if (previous) install({ ...previous, authenticated: false, recoveryKey: null, run: null, rewardTickets: [], legacyUsedToday: false,
-      eligibility: { ...previous.eligibility, freeAvailable: false, bonuses: [], review: { ...previous.eligibility.review, claimed: false } },
+      eligibility: { ...previous.eligibility, unlimitedRetries: undefined, freeAvailable: false, bonuses: [], review: { ...previous.eligibility.review, claimed: false } },
       serverNow: new Date(mineNow(clock.current, performance.now())).toISOString() });
   }, [install]);
 
@@ -209,11 +209,16 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
       prepared.current = false;
       if (!install(applyMineAction(previous, result))) return null;
       if (start) { const key = mineStartKey(previous); if (key) localStorage.removeItem(key); setRetryStart(false); }
-      const tile = result.run.tiles.find(value => value.index === index);
-      setAnnouncement(result.run.status === 'LOST' ? 'Run ended. Uncollected reward lost.' : result.run.status !== 'ACTIVE'
-        ? result.run.reward ? `${result.run.reward.name} secured. Added to Reward Tickets.` : 'Run finished. No reward.'
-        : tile?.color === 'GREEN' ? `Uncollected reward: ${result.run.reward?.name}. Collect to keep it.` : tile ? 'Clear. Choose another tile.' : 'Your active expedition was restored. Continue on this board.');
-      return result.run;
+      const { run } = result;
+      const tile = run.tiles.find(value => value.index === index);
+      setAnnouncement(run.status === 'LOST' ? 'Run ended. Uncollected reward lost.' : run.status !== 'ACTIVE'
+        ? run.reward
+          ? run.practice && !run.ticketId
+            ? `Test run complete. ${run.reward.name} earned in practice.`
+            : `${run.reward.name} secured. Added to Reward Tickets.`
+          : 'Run finished. No reward.'
+        : tile?.color === 'GREEN' ? `Uncollected reward: ${run.reward?.name}. Collect to keep it.` : tile ? 'Clear. Choose another tile.' : 'Your active expedition was restored. Continue on this board.');
+      return run;
     } catch (cause) {
       if (mounted.current && sequence === generation.current) {
         if (cause instanceof MineRequestError && (cause.status === 401 || cause.code === 'FORBIDDEN')) clearSession();

@@ -19,6 +19,8 @@ import {
   meetsStationMinimumDuration,
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
+import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const CONTROLLER_PASS_TYPES = new Set(['BRONZE', 'SILVER', 'GOLD']);
 const SIMULATOR_PASS_TYPES = new Set(['BLACK', 'APEX']);
@@ -45,7 +47,8 @@ const walkinSchema = z.object({
   stationId:        z.string().min(1),
   date:             z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startTime:        z.string().regex(/^\d{2}:\d{2}$/),
-  duration:         z.number().min(0.5).max(12).refine((v) => v % 0.5 === 0, 'Duration must be in 30-min increments'),
+  duration:         z.number().min(0.25).max(12).multipleOf(0.25),
+  expectedPackagePrice: z.number().int().positive().optional(),
   extraControllers: z.number().int().min(0).max(3).optional(),
   notes:            adminGameRequestSchema,
   status:           z.enum(['PENDING', 'CONFIRMED']).optional(),
@@ -103,14 +106,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Validation failed', issues: result.error.issues }, { status: 400 });
     }
 
-    const { customerName, customerPhone, stationId, date, startTime, duration, notes, status, extraControllers: rawExtra } = result.data;
-    const timeValidation = validateAdminWalkinTime(startTime, duration);
-    if (!timeValidation.valid) {
-      return NextResponse.json(
-        { error: timeValidation.reason, code: timeValidation.code },
-        { status: 400 },
-      );
-    }
+    const { customerName, customerPhone, stationId, date, startTime, duration, notes, status, extraControllers: rawExtra, expectedPackagePrice } = result.data;
     const endTime = addHours(startTime, duration);
     const extraControllers = Math.min(3, Math.max(0, rawExtra ?? 0));
     const passId: string | null = typeof body.passId === 'string' ? body.passId : null;
@@ -119,6 +115,14 @@ export async function POST(req: NextRequest) {
     const station = await prisma.station.findUnique({ where: { id: stationId } });
     if (!station || !station.isActive) {
       return NextResponse.json({ error: 'Station not found or inactive' }, { status: 404 });
+    }
+    const psvr2 = isPsvr2Station(station);
+    const timeValidation = validateAdminWalkinTime(startTime, duration, stationSlotStep(station));
+    if (!timeValidation.valid) {
+      return NextResponse.json(
+        { error: timeValidation.reason, code: timeValidation.code },
+        { status: 400 },
+      );
     }
     if (!meetsStationMinimumDuration(duration, station.minDuration)) {
       return NextResponse.json(
@@ -131,7 +135,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Server-side guard: ignore controllers for stations that don't support them
-    const safeExtraControllers = station.hasControllers ? extraControllers : 0;
+    const safeExtraControllers = station.hasControllers && !psvr2 ? extraControllers : 0;
 
     const requestedInterval = { startTime, endTime };
 
@@ -139,6 +143,12 @@ export async function POST(req: NextRequest) {
     const discount: number = Math.min(100, Math.max(0, parseInt(String(body.discount ?? 0)) || 0));
     const requestedBenefit = body.appliedBenefitType;
 
+    if (psvr2 && (usePass || discount > 0 || requestedBenefit != null)) {
+      return NextResponse.json(
+        { error: 'Choose standard booking for your PSVR2 package.', code: 'INVALID_BENEFIT' },
+        { status: 400 },
+      );
+    }
     if (usePass && discount > 0) {
       return NextResponse.json(
         { error: 'A pass cannot be combined with another discount.', code: 'BENEFIT_STACKING' },
@@ -205,6 +215,7 @@ export async function POST(req: NextRequest) {
             startTime: true,
             endTime: true,
             bookingType: true,
+            station: { select: { bookingProfile: true } },
           },
         }),
       ]);
@@ -222,9 +233,9 @@ export async function POST(req: NextRequest) {
           'STATION_CONFLICT',
         );
       }
-      if (isVenueAtCapacityDuring(
+      if (!psvr2 && isVenueAtCapacityDuring(
         requestedInterval,
-        allBookingsToday,
+        sharedScreenBookings(allBookingsToday),
         capacitySetting?.value,
       )) {
         throw new WalkinCreationError(
@@ -238,6 +249,19 @@ export async function POST(req: NextRequest) {
       let passHoursDeducted = 0;
       let sessionPrice = station.hourlyRate * duration;
 
+      if (psvr2) {
+        const currentStation = await tx.station.findUnique({ where: { id: stationId } });
+        if (!currentStation?.isActive || !isPsvr2Station(currentStation)) {
+          throw new WalkinCreationError('Station not found or inactive', 404, 'STATION_UNAVAILABLE');
+        }
+        const psvr2DiscountPercent = await loadPsvr2DiscountPercent(tx);
+        const packagePrice = stationSessionPrice({ ...currentStation, psvr2DiscountPercent }, duration);
+        if (packagePrice === null) throw new WalkinCreationError('Choose an available PSVR2 package.', 400, 'INVALID_PACKAGE');
+        if (expectedPackagePrice !== undefined && expectedPackagePrice !== packagePrice) {
+          throw new WalkinCreationError('The PSVR2 price changed. Review the current price before booking.', 409, 'PRICE_CHANGED');
+        }
+        sessionPrice = packagePrice;
+      }
       if (usePass && linkedUserId) {
         const now = new Date();
         const pass = passId
@@ -345,7 +369,7 @@ export async function POST(req: NextRequest) {
       membershipType: activeMembership?.passType ?? null,
       membershipExpiresAt: activeMembership?.expiresAt ?? null,
       appliedBenefitType,
-      normalPrice: station.hourlyRate * duration + controllerCharge,
+      normalPrice: psvr2 ? booking.totalPrice : station.hourlyRate * duration + controllerCharge,
       notes:            booking.notes,
     });
 

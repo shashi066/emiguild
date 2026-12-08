@@ -6,10 +6,11 @@ import {
   getPublicBookingHoursForDate,
 } from '@/lib/public-booking-time';
 import { normalizeVenueCapacity } from '@/lib/booking-availability';
+import { isPsvr2Station, type StationBookingProfile } from '@/lib/station-booking';
 
 export type AvailabilityState = 'AVAILABLE' | 'OCCUPIED' | 'VENUE_FULL';
 
-export type AvailabilityStation = {
+export type AvailabilityStation = StationBookingProfile & {
   id: string;
   name: string;
   hasControllers: boolean;
@@ -22,12 +23,14 @@ export type AvailabilityBooking = {
   startTime: string;
   endTime: string;
   status?: string;
+  station?: StationBookingProfile;
 };
 
 export type LiveStationStatus = {
   id: string;
   name: string;
   hasControllers: boolean;
+  bookingProfile?: string;
   position: number;
   state: AvailabilityState;
   availableAt: string | null;
@@ -205,7 +208,11 @@ export function buildLiveStationAvailability({
   const currentMinutes = parseTime(currentTime) ?? 0;
   const capacity = normalizeVenueCapacity(venueCapacity);
   const parsedBookings = parseBookings(bookings);
-  const activeNow = parsedBookings.filter((booking) =>
+  const psvr2Ids = new Set(stations.filter(isPsvr2Station).map((station) => station.id));
+  const sharedBookings = parsedBookings.filter(
+    (booking) => !psvr2Ids.has(booking.stationId) && !isPsvr2Station(booking.station),
+  );
+  const activeNow = sharedBookings.filter((booking) =>
     isActiveAt(booking, currentMinutes)
   );
   const opensAtMinutes = publicOpeningMinutes(date, specialOpening);
@@ -220,24 +227,27 @@ export function buildLiveStationAvailability({
     .filter((station) => station.isActive !== false)
     .sort((left, right) => left.position - right.position)
     .map((station): LiveStationStatus => {
+      const ownBookings = parsedBookings.filter((booking) => booking.stationId === station.id);
+      const psvr2 = isPsvr2Station(station);
+      const relevantBookings = psvr2 ? ownBookings : sharedBookings;
+      const stationCapacity = psvr2 ? 1 : capacity;
       const state = stateAt(
         station.id,
         currentMinutes,
-        parsedBookings,
-        capacity,
+        relevantBookings,
+        stationCapacity,
       );
-      const nextBooking = parsedBookings
+      const nextBooking = ownBookings
         .filter((booking) =>
-          booking.stationId === station.id
-          && booking.start > currentMinutes
+          booking.start > currentMinutes
           && booking.start < CLOSING_MINUTES
         )
         .sort((left, right) => left.start - right.start)[0];
       const windows = availableWindows(
         station.id,
         currentMinutes,
-        parsedBookings,
-        capacity,
+        relevantBookings,
+        stationCapacity,
       );
       const currentWindow = state === 'AVAILABLE' ? windows[0] : null;
       const nextWindow = state === 'AVAILABLE' ? windows[1] : windows[0];
@@ -246,6 +256,7 @@ export function buildLiveStationAvailability({
         id: station.id,
         name: station.name,
         hasControllers: station.hasControllers,
+        ...(station.bookingProfile && { bookingProfile: station.bookingProfile }),
         position: station.position,
         state,
         availableAt: state === 'AVAILABLE' || !nextWindow
@@ -261,8 +272,7 @@ export function buildLiveStationAvailability({
               endTime: formatTime(nextWindow.end),
             }
           : null,
-        todaySlots: parsedBookings
-          .filter((b) => b.stationId === station.id)
+        todaySlots: ownBookings
           .sort((a, b) => a.start - b.start)
           .map((b) => ({ startTime: formatTime(b.start), endTime: formatTime(b.end) })),
       };

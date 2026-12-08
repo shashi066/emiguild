@@ -15,18 +15,14 @@ function parseTime(time: string) {
   return hours * 60 + minutes;
 }
 
-export const ADMIN_WALKIN_TIME_SLOTS = Object.freeze(
-  Array.from(
-    {
-      length: (
-        ADMIN_WALKIN_CLOSE_MINUTES - ADMIN_WALKIN_OPEN_MINUTES
-      ) / ADMIN_WALKIN_SLOT_STEP_MINUTES,
-    },
-    (_, index) => formatMinutes(
-      ADMIN_WALKIN_OPEN_MINUTES + index * ADMIN_WALKIN_SLOT_STEP_MINUTES,
-    ),
-  ),
-);
+export function getAdminWalkinTimeSlots(step: 15 | 30 = ADMIN_WALKIN_SLOT_STEP_MINUTES) {
+  return Array.from(
+    { length: (ADMIN_WALKIN_CLOSE_MINUTES - ADMIN_WALKIN_OPEN_MINUTES) / step },
+    (_, index) => formatMinutes(ADMIN_WALKIN_OPEN_MINUTES + index * step),
+  );
+}
+
+export const ADMIN_WALKIN_TIME_SLOTS = Object.freeze(getAdminWalkinTimeSlots());
 
 export type AdminWalkinTimeValidation =
   | { valid: true; endMinutes: number }
@@ -42,6 +38,7 @@ export type AdminWalkinTimeValidation =
 export function validateAdminWalkinTime(
   startTime: string,
   duration: number,
+  slotMinutes: 15 | 30 = ADMIN_WALKIN_SLOT_STEP_MINUTES,
 ): AdminWalkinTimeValidation {
   const startMinutes = parseTime(startTime);
   if (startMinutes == null) {
@@ -53,15 +50,15 @@ export function validateAdminWalkinTime(
   }
   if (
     !Number.isFinite(duration)
-    || duration < 0.5
+    || duration < slotMinutes / 60
     || duration > 12
-    || startMinutes % ADMIN_WALKIN_SLOT_STEP_MINUTES !== 0
-    || !Number.isInteger(duration * 2)
+    || startMinutes % slotMinutes !== 0
+    || !Number.isInteger(duration * (60 / slotMinutes))
   ) {
     return {
       valid: false,
       code: 'INVALID_SLOT_INTERVAL',
-      reason: 'Walk-in bookings must use 30-minute intervals.',
+      reason: `Walk-in bookings must use ${slotMinutes}-minute intervals.`,
     };
   }
 

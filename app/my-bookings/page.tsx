@@ -1,5 +1,7 @@
 'use client';
 
+import { formatSessionDuration } from '@/lib/station-booking';
+
 import { useEffect, useState } from 'react';
 import type { Rental as Ps5Rental } from '@/types/ps5-rental';
 import { RentalStatus, RentalGames } from '@/components/Ps5RentalDetails';
@@ -40,6 +42,7 @@ type ActivePass = {
   status: string;
   purchasedAt: string;
   expiresAt: string;
+  canRenewMembership?: boolean;
   bookings: {
     id: string; date: string; startTime: string; endTime: string;
     passHoursDeducted: number; status: string;
@@ -268,7 +271,7 @@ export default function MyBookingsPage() {
                             <Clock size={14} style={{ color: 'var(--color-accent-primary)' }} />{formatTime(booking.startTime)} — {formatTime(booking.endTime)}
                           </span>
                           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <Monitor size={14} style={{ color: 'var(--color-accent-primary)' }} />{booking.duration} hr{booking.duration > 1 ? 's' : ''}
+                            <Monitor size={14} style={{ color: 'var(--color-accent-primary)' }} />{formatSessionDuration(booking.duration)}
                           </span>
                         </div>
                         {booking.notes && (
@@ -327,7 +330,7 @@ export default function MyBookingsPage() {
               <div className="empty-state">
                 <div className="empty-state-icon"><Award size={32} style={{ color: '#FFD700' }} /></div>
                 <div className="empty-state-title">No Passes Yet</div>
-                <p className="empty-state-text">You don&apos;t have a pass or Guild Membership yet. Visit our guild to join!</p>
+                <p className="empty-state-text">Your passes will appear here.</p>
                 <Link href="/passes" className="btn btn-primary" style={{ marginTop: 'var(--space-md)' }}>
                   View Pass Plans
                 </Link>
@@ -426,7 +429,7 @@ export default function MyBookingsPage() {
                               <Calendar size={16} /> {membership ? 'Book a PS5 Session' : 'Book a Session with Pass'}
                             </Link>
                           )}
-                          {membership && (!active || daysLeft <= 7) && (
+                          {membership && activePass.canRenewMembership && (!active || daysLeft <= 7) && (
                             <a href="tel:+919989562474" className="btn btn-ghost" style={{ display: 'inline-flex' }}>
                               Renew Membership
                             </a>

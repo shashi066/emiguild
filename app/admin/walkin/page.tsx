@@ -10,9 +10,10 @@ import { formatDate, formatTime, formatCurrency, getTodayString, isSlotAvailable
 import { decryptPhone } from '@/lib/crypto';
 import { isPassDateEligible } from '@/lib/pass-rules';
 import {
-  ADMIN_WALKIN_TIME_SLOTS,
+  getAdminWalkinTimeSlots,
   validateAdminWalkinTime,
 } from '@/lib/admin-walkin-time';
+import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, stationSessionPrice, stationSlotStep, type StationBookingProfile } from '@/lib/station-booking';
 import {
   getGuildMembershipEligibility,
   guildMembershipName,
@@ -21,7 +22,7 @@ import {
 import { ADMIN_GAME_REQUEST_MAX_LENGTH } from '@/lib/game-request';
 import { AdminBookingModalShell } from '@/components/admin/AdminBookingModalShell';
 
-type Station = { id: string; name: string; hourlyRate: number; minDuration: number; hasControllers: boolean };
+type Station = StationBookingProfile & { id: string; name: string; hourlyRate: number; minDuration: number; hasControllers: boolean };
 type BookedSlot = { startTime: string; endTime: string; status: string };
 type WalkinBooking = {
   id: string;
@@ -73,16 +74,21 @@ export default function WalkinBookingPage() {
   const [filterDate, setFilterDate] = useState('');
   const [filterStation, setFilterStation] = useState('');
 
+  const refreshStations = useCallback(async () => {
+    const response = await fetch('/api/stations', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Could not load stations.');
+    const data = await response.json();
+    setStations(data.stations ?? []);
+  }, []);
+
   useEffect(() => {
-    fetch('/api/stations')
-      .then((r) => r.json())
-      .then((d) => setStations(d.stations ?? []));
+    void refreshStations().catch(() => {});
     fetch('/api/settings')
       .then((r) => r.json())
       .then((d) => {
         if (d.controller_price) setControllerPrice(parseFloat(d.controller_price));
       });
-  }, []);
+  }, [refreshStations]);
 
   const loadBookings = useCallback(async () => {
     setLoading(true);
@@ -301,7 +307,7 @@ export default function WalkinBookingPage() {
                             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <Clock size={14} style={{ color: 'var(--color-accent-primary)' }} />
                               {formatTime(booking.startTime)} — {formatTime(booking.endTime)}
-                              <span style={{ color: 'var(--color-text-muted)' }}>({booking.duration}h)</span>
+                              <span style={{ color: 'var(--color-text-muted)' }}>({formatSessionDuration(booking.duration)})</span>
                             </span>
                             {booking.extraControllers > 0 && (
                               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -355,6 +361,7 @@ export default function WalkinBookingPage() {
       {showForm && (
         <WalkinBookingModal
           stations={stations}
+          refreshStations={refreshStations}
           controllerPrice={controllerPrice}
           onClose={() => setShowForm(false)}
           onCreated={(message) => {
@@ -370,12 +377,13 @@ export default function WalkinBookingPage() {
 
 type WalkinBookingModalProps = {
   stations: Station[];
+  refreshStations: () => Promise<void>;
   controllerPrice: number;
   onClose: () => void;
   onCreated: (message: string) => void;
 };
 
-function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: WalkinBookingModalProps) {
+function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClose, onCreated }: WalkinBookingModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [bookedSlots, setBookedSlots] = useState<BookedSlot[]>([]);
@@ -453,14 +461,22 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
   }, [form.stationId, form.date]);
 
   const selectedStation = stations.find((station) => station.id === form.stationId);
-  const activePass = selectedStation
+  const psvr2 = isPsvr2Station(selectedStation);
+  const slotStep = stationSlotStep(selectedStation);
+  const durationOptions = psvr2
+    ? getPsvr2Packages(selectedStation).map(pkg => ({
+      value: pkg.minutes / 60,
+      label: `${pkg.minutes} min · ${formatCurrency(pkg.price)}`,
+    }))
+    : getDurationOptions(selectedStation?.minDuration ?? 1);
+  const activePass = selectedStation && !psvr2
     ? activePasses.find((pass) => (
         selectedStation.hasControllers
           ? ['BRONZE', 'SILVER', 'GOLD'].includes(pass.passType)
           : ['BLACK', 'APEX'].includes(pass.passType)
       )) ?? null
     : null;
-  const stationPassAllowed = selectedStation != null;
+  const stationPassAllowed = selectedStation != null && !psvr2;
   const passDateAllowed = isPassDateEligible(form.date);
   const activeMembership = selectPreferredGuildMembership(activePasses);
   const membershipEligibility = getGuildMembershipEligibility({
@@ -470,7 +486,8 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
     extraControllers: form.extraControllers,
   });
   const controllerCharge = form.extraControllers * controllerPrice * form.duration;
-  const sessionCost = selectedStation ? selectedStation.hourlyRate * form.duration : 0;
+  const packagePrice = selectedStation ? stationSessionPrice(selectedStation, form.duration) : null;
+  const sessionCost = packagePrice ?? 0;
   const priceBeforeDiscount = (usePass ? 0 : sessionCost) + controllerCharge;
   const estimatedTotal = Math.round(priceBeforeDiscount * (1 - form.discount / 100));
 
@@ -501,10 +518,10 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
     )).slice(0, 8);
   }, [allUsers, deferredUserQuery]);
 
-  const availableSlots = useMemo(() => ADMIN_WALKIN_TIME_SLOTS.filter((time) => (
-    validateAdminWalkinTime(time, form.duration).valid
+  const availableSlots = useMemo(() => getAdminWalkinTimeSlots(slotStep).filter((time) => (
+    validateAdminWalkinTime(time, form.duration, slotStep).valid
     && isSlotAvailable(time, form.duration, bookedSlots)
-  )), [bookedSlots, form.duration]);
+  )), [bookedSlots, form.duration, slotStep]);
 
   const fetchPassForUser = async (userId: string) => {
     setLoadingPass(true);
@@ -552,6 +569,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
         body: JSON.stringify({
           ...form,
           duration: Number(form.duration),
+          expectedPackagePrice: psvr2 ? packagePrice ?? undefined : undefined,
           usePass,
           passId: usePass ? activePass?.id ?? null : null,
           linkedUserId: selectedUser?.id ?? null,
@@ -560,6 +578,9 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
       const data = await response.json();
       if (!response.ok) {
         setError(data.error ?? 'Booking failed.');
+        if (psvr2 && data.code === 'PRICE_CHANGED') {
+          await refreshStations().catch(() => setError('Could not load the new PSVR2 price. Try again.'));
+        }
         return;
       }
       onCreated(`✅ Walk-in booking created for ${data.booking.customerName} — ${data.booking.station.name}`);
@@ -722,14 +743,19 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
                       value={form.stationId}
                       onChange={(e) => {
                         const st = stations.find((s) => s.id === e.target.value);
-                        setForm({ ...form, stationId: e.target.value, duration: st?.minDuration ?? 1 });
+                        const nextPsvr2 = isPsvr2Station(st);
+                        if (nextPsvr2) setUsePass(false);
+                        setForm({
+                          ...form, stationId: e.target.value, duration: st?.minDuration ?? 1,
+                          ...(nextPsvr2 && { extraControllers: 0, discount: 0, appliedBenefitType: null }),
+                        });
                       }}
                       required
                     >
                       <option value="">Select a station...</option>
                       {stations.map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.name} — {formatCurrency(s.hourlyRate)}/hr{s.hasControllers === false ? ' · Racing pass eligible' : ''}
+                          {s.name} — {isPsvr2Station(s) ? 'Package pricing' : `${formatCurrency(s.hourlyRate)}/hr${s.hasControllers === false ? ' · Racing pass eligible' : ''}`}
                         </option>
                       ))}
                     </select>
@@ -774,7 +800,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
                   <div className="form-group">
                     <label className="form-label">Duration *</label>
                     <div style={{ display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
-                      {getDurationOptions(selectedStation?.minDuration ?? 1).map((opt) => (
+                      {durationOptions.map((opt) => (
                         <button
                           key={opt.value}
                           type="button"
@@ -822,7 +848,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
                         max={100}
                         step={5}
                         value={form.discount}
-                        disabled={usePass}
+                        disabled={usePass || psvr2}
                         onChange={(e) => setForm({
                           ...form,
                           discount: Number(e.target.value),
@@ -853,7 +879,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
                 </div>
               </div>
 
-              {selectedUser && selectedStation && activeMembership && (
+              {!psvr2 && selectedUser && selectedStation && activeMembership && (
                 <section
                   aria-label="Active Guild Membership"
                   style={{
@@ -963,7 +989,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
               )}
 
               {/* No pass found for registered user */}
-              {selectedUser && selectedStation && !activePass && !loadingPass && (
+              {!psvr2 && selectedUser && selectedStation && !activePass && !loadingPass && (
                 <div style={{ padding: '8px 12px', borderRadius: 'var(--radius-sm)', background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.2)', fontSize: '0.8rem', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Award size={13} />
                   {selectedUser.name} has no compatible pass for this station — booking will be charged normally.
@@ -987,7 +1013,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
                     <strong>{form.customerName}</strong> · {stations.find((s) => s.id === form.stationId)?.name}
                   </div>
                   <div style={{ color: 'var(--color-text-secondary)' }}>
-                    {formatDate(form.date)} · {formatTime(form.startTime)} for {form.duration}h
+                    {formatDate(form.date)} · {formatTime(form.startTime)} for {formatSessionDuration(form.duration)}
                     {form.extraControllers > 0 && ` · +${form.extraControllers} controller${form.extraControllers > 1 ? 's' : ''}`}
                   </div>
                   <div style={{ color: usePass ? 'var(--color-accent-success)' : 'var(--color-accent-primary)', fontWeight: 700, fontFamily: 'Orbitron, sans-serif' }}>
@@ -1020,7 +1046,7 @@ function WalkinBookingModal({ stations, controllerPrice, onClose, onCreated }: W
                   type="submit"
                   className="btn btn-primary"
                   style={{ flex: 2 }}
-                  disabled={submitting || !form.stationId || !form.customerName}
+                  disabled={submitting || !form.stationId || !form.customerName || (psvr2 && packagePrice === null)}
                   id="walkin-submit-btn"
                 >
                   <UserPlus size={16} />

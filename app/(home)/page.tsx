@@ -7,7 +7,7 @@ import vaultButtonStyles from '@/components/home-vault-button.module.css';
 import HomepageVisitTracker from '@/components/HomepageVisitTracker';
 import HomePopup from '@/components/HomePopup';
 import { passSalesAvailable } from '@/lib/pass-payments/checkout';
-import { HOME_POPUP_SETTING_KEY, parseHomePopup } from '@/lib/home-popup';
+import { HOME_POPUP_SETTING_KEY, parseHomePopup, resolveHomePopup } from '@/lib/home-popup';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { walkInRateFor } from '@/lib/pass-offers';
 import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
@@ -15,12 +15,17 @@ import { StationAvailabilityBoard } from '@/components/StationAvailabilityBoard'
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { formatCurrency } from '@/lib/utils';
-import { getIndiaClock, getSpecialOpeningNotice } from '@/lib/public-booking-time';
+import {
+  formatPublicTimeLabel, getIndiaClock, getSpecialOpeningNotice,
+  PUBLIC_BOOKING_CLOSE_MINUTES, PUBLIC_WEEKDAY_OPEN_MINUTES, PUBLIC_WEEKEND_OPEN_MINUTES,
+} from '@/lib/public-booking-time';
+import { effectivePsvr2DiscountPercent, getPsvr2Packages, PSVR2_PROFILE, PSVR2_PROMOTION_SETTING_KEY, psvr2BookingHref } from '@/lib/station-booking';
 import { loadActiveSpecialOpening } from '@/lib/special-opening-server';
 import { getTowerHomePrompt } from '@/lib/tower';
 import { resolvePs5RentalAvailability } from '@/lib/ps5-rental';
 import {
   Gamepad2,
+  Glasses,
   Calendar,
   Zap,
   Shield,
@@ -36,11 +41,23 @@ import {
 
 
 async function getStations() {
-  return prisma.station.findMany({
-    where: { isActive: true },
-    orderBy: { position: 'asc' },
-    take: 6,
-  });
+  const [regularStations, vrStations] = await Promise.all([
+    prisma.station.findMany({
+      where: { isActive: true, bookingProfile: { not: PSVR2_PROFILE } },
+      orderBy: { position: 'asc' },
+      take: 6,
+    }),
+    prisma.station.findMany({
+      where: { bookingProfile: PSVR2_PROFILE },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+    }),
+  ]);
+  return { regularStations, vrStations };
+}
+
+function hoursLabel(minutes: number) {
+  const time = [Math.floor(minutes / 60), minutes % 60].map(value => String(value).padStart(2, '0')).join(':');
+  return formatPublicTimeLabel(time);
 }
 
 async function getStats() {
@@ -118,12 +135,12 @@ export default async function HomePage() {
       console.error('Home pass deal failed:', error);
       return null;
     });
-  const [stations, stats, session, specialOpening, homeSettings, towerPrompt, pricing, salesAvailable] = await Promise.all([
+  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettings, towerPrompt, pricing, salesAvailable] = await Promise.all([
     getStations(),
     getStats(),
     sessionPromise,
     loadActiveSpecialOpening(now),
-    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', HOME_POPUP_SETTING_KEY] } } }),
+    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY] } } }),
     towerPromptPromise,
     pricingPromise,
     passSalesAvailable(),
@@ -132,6 +149,12 @@ export default async function HomePage() {
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);
   const dailyDeal = pricing?.deal ?? null;
+  const psvr2DiscountPercent = effectivePsvr2DiscountPercent(homeSettingsMap[PSVR2_PROMOTION_SETTING_KEY]);
+  const pricedVrStations = vrStations.map(station => ({ ...station, psvr2DiscountPercent }));
+  const popup = resolveHomePopup(parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY]), pricedVrStations);
+  const availableVrStations = pricedVrStations.filter(station => station.isActive && getPsvr2Packages(station).length);
+  const stations = [...availableVrStations, ...regularStations];
+  const hasVrStations = availableVrStations.length > 0;
   const indiaClock = getIndiaClock(now);
   const specialOpeningNotice = getSpecialOpeningNotice(
     specialOpening,
@@ -195,7 +218,7 @@ export default async function HomePage() {
               <span className="hero-title-gradient">Gaming Sessions</span>
             </h1>
 
-            <HeroActions ps5RentalStatus={ps5RentalStatus} passAction={<HomePopup config={parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY])} deal={dailyDeal} serverNow={now.getTime()}
+            <HeroActions ps5RentalStatus={ps5RentalStatus} passAction={<HomePopup {...popup} deal={dailyDeal} serverNow={now.getTime()}
               walkInRate={dailyDeal && pricing ? walkInRateFor(dailyDeal.offer, pricing.rates) : null}
               purchaseMode={salesAvailable ? (session?.user?.id ? 'signed-in' : 'guest') : undefined} />} />
 
@@ -281,39 +304,51 @@ export default async function HomePage() {
               <span className="text-gradient">Battle Station</span>
             </h2>
             <p className="section-description">
-              From casual gaming rigs to professional simulators — we&apos;ve got the perfect
-              station for every gamer.
+              {hasVrStations ? 'Choose a PS5, a racing simulator, or a PlayStation VR2 session.' : 'Choose a PS5 or a racing simulator.'}
             </p>
           </div>
 
           <div className="stations-grid">
-            {stations.map((station, i) => (
-              <div
-                key={station.id}
-                className="station-card animate-fade-in-up"
-                style={{ animationDelay: `${i * 60}ms` }}
-              >
-                <div className="station-image">
-                  {STATION_ICONS[station.position] || '🖥️'}
-                </div>
-                <div className="station-body">
-                  <div className="station-name">{station.name}</div>
-                  <div className="station-description">{station.description}</div>
-                  <div className="station-specs">{station.specs}</div>
-                  <div className="station-footer">
-                    <div>
-                      <div className="station-price">
-                        {formatCurrency(station.hourlyRate)}
-                      </div>
-                      <div className="station-price-label">per hour</div>
+            {stations.map((station, i) => {
+              const packages = getPsvr2Packages(station);
+              const hasVrSessions = packages.length > 0;
+              const description = hasVrSessions && station.description === 'Play in virtual reality with PlayStation VR2. Choose a quick trial or a longer session.'
+                ? 'Play in virtual reality with PlayStation VR2.'
+                : station.description;
+              return (
+                <div
+                  key={station.id}
+                  className="station-card animate-fade-in-up"
+                  style={{ animationDelay: `${i * 60}ms` }}
+                >
+                  <div className="station-image">
+                    {hasVrSessions ? <Glasses size={48} aria-hidden="true" /> : STATION_ICONS[station.position] || '🖥️'}
+                  </div>
+                  <div className="station-body">
+                    <div className="station-name">{station.name}</div>
+                    <div className="station-description">{description}</div>
+                    <div className="station-specs">{station.specs}</div>
+                    {hasVrSessions && <ul className="station-packages">
+                      {packages.map(pkg => <li key={pkg.key}>
+                        {pkg.minutes} min · {pkg.regularPrice !== undefined && <>
+                          <s className="psvr2-regular-price" aria-hidden="true">{formatCurrency(pkg.regularPrice)}</s>{' '}
+                          <span className="emi-sr-only">Regular price {formatCurrency(pkg.regularPrice)}, offer price </span>
+                        </>}{formatCurrency(pkg.price)}
+                      </li>)}
+                    </ul>}
+                    <div className="station-footer">
+                      {!hasVrSessions && <div>
+                        <div className="station-price">{formatCurrency(station.hourlyRate)}</div>
+                        <div className="station-price-label">per hour</div>
+                      </div>}
+                      <Link href={hasVrSessions ? psvr2BookingHref(station.id) : `/book?station=${station.id}`} className="btn btn-primary btn-sm">
+                        {hasVrSessions ? 'Book PSVR2' : 'Book Now'}
+                      </Link>
                     </div>
-                    <Link href={`/book?station=${station.id}`} className="btn btn-primary btn-sm">
-                      Book Now
-                    </Link>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div style={{ textAlign: 'center', marginTop: 'var(--space-2xl)' }}>
@@ -424,8 +459,8 @@ export default async function HomePage() {
             <div>
               <div style={{ fontWeight: 700, marginBottom: 'var(--space-md)', fontSize: '0.9rem' }}>Hours</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>
-                <span>Mon–Fri: 04 PM – 11 PM</span>
-                <span>Sat–Sun: 11 AM – 11 PM</span>
+                <span>Mon–Fri: {hoursLabel(PUBLIC_WEEKDAY_OPEN_MINUTES)} – {hoursLabel(PUBLIC_BOOKING_CLOSE_MINUTES)}</span>
+                <span>Sat–Sun: {hoursLabel(PUBLIC_WEEKEND_OPEN_MINUTES)} – {hoursLabel(PUBLIC_BOOKING_CLOSE_MINUTES)}</span>
               </div>
             </div>
             <div>

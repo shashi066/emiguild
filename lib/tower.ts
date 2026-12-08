@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
-import { rewardTransaction as runSerializableTransaction, featureEnabled } from '@/lib/november';
+import { rewardTransaction as runSerializableTransaction } from '@/lib/november';
 import { getArmoryToday } from '@/lib/armory';
 import { getNextIstMidnight } from '@/lib/armory-clock';
 import {
@@ -463,12 +463,14 @@ function serializeAttempt(
   rewards = parseJson<TowerRewardConfig[]>(attempt.rewardsSnapshot, rewards);
   const redCards = parseAttemptRedCards(attempt.redCards);
   const status = effectiveAttemptStatus(attempt, now);
-  const forfeited = status === 'TIMED_OUT' || status === 'EXPIRED';
+  const latestPick = parseJson<TowerPickRecord[]>(attempt.resolvedPicks, []).at(-1);
+  const forfeited = status === 'TIMED_OUT' || status === 'EXPIRED'
+    || (status === 'IN_PROGRESS' && latestPick?.continued === true);
   const securedReward = forfeited
     ? null
     : parseJson<TowerPublicReward | null>(attempt.securedRewardSnapshot, null);
-  const latestPick = parseJson<TowerPickRecord[]>(attempt.resolvedPicks, []).at(-1);
   const terminal = status !== 'IN_PROGRESS';
+  const rewardAddedToVault = status === 'LOST' && Boolean(attempt.claimedAt && securedReward);
   const waitingForDecision = status === 'IN_PROGRESS'
     && Boolean(securedReward)
     && latestPick?.result === 'SAFE'
@@ -479,8 +481,8 @@ function serializeAttempt(
     totalLevels: TOWER_TOTAL_LEVELS,
     status,
     securedReward,
-    lossProtection: attempt.lossProtection,
-    rewardAddedToVault: status === 'LOST' && Boolean(attempt.claimedAt && securedReward),
+    lossProtection: attempt.lossProtection && rewardAddedToVault,
+    rewardAddedToVault,
     canClaim: Boolean(securedReward)
       && latestPick?.result === 'SAFE'
       && latestPick.continued !== true
@@ -903,7 +905,7 @@ export async function getTowerCurrent(
   ]);
   return {
     enabled: config.enabled,
-    lossRewardsEnabled: await featureEnabled('tower_loss_rewards_enabled'),
+    lossRewardsEnabled: false,
     runDurationSeconds: config.runDurationSeconds,
     availableTokens,
     review: {
@@ -954,7 +956,6 @@ export async function startTowerAttempt(userId: string, now: Date = new Date()) 
       data: {
         tokenId: token.id,
         userId,
-        lossProtection: await featureEnabled('tower_loss_rewards_enabled', tx),
         rewardsSnapshot: JSON.stringify(config.rewards),
         redCards: JSON.stringify(generateRedCards(config.redCardsPerFloor)),
         startedAt: now,
@@ -977,7 +978,9 @@ export async function pickTowerCard(userId: string, attemptId: string, selectedC
     const rewards = parseJson<TowerRewardConfig[]>(attempt.rewardsSnapshot, config.rewards);
     const history = parseJson<TowerPickRecord[]>(attempt.resolvedPicks, []);
     const duplicate = history.find((record) => record.cardId === selectedCardId);
-    if (duplicate && attempt.status === 'LOST' && attempt.claimedAt) return pickResponse(attempt, rewards, duplicate, now);
+    if (duplicate && attempt.status === 'LOST' && (duplicate.result === 'LOSS' || attempt.claimedAt)) {
+      return pickResponse(attempt, rewards, duplicate, now);
+    }
     if (isTowerTokenExpired(attempt.token.expiresAt, now)) throw new TowerError('TOWER_EXPIRED', undefined, 410);
     if (isTowerDeadlineReached(attempt.runExpiresAt, now)) throw new TowerError('TOWER_RUN_EXPIRED', undefined, 410);
     if (duplicate) return pickResponse(attempt, rewards, duplicate, now);
@@ -996,23 +999,15 @@ export async function pickTowerCard(userId: string, attemptId: string, selectedC
     const redSlots = parseAttemptRedCards(attempt.redCards)[level - 1];
 
     if (redSlots.includes(slot)) {
-      const cleared = history.filter(pick => pick.result === 'SAFE').at(-1);
-      const protectedReward = attempt.lossProtection && cleared?.level === level - 1 ? cleared.reward ?? rewardForLevel(rewards, cleared.level) : null;
-      const record: TowerPickRecord = { level, cardId: selectedCardId, cardSlot: slot, result: 'LOSS', securedReward: protectedReward };
+      const record: TowerPickRecord = { level, cardId: selectedCardId, cardSlot: slot, result: 'LOSS', securedReward: null };
       const updated = await tx.towerAttempt.updateMany({
         where: { id: attempt.id, status: 'IN_PROGRESS', currentLevel: level },
         data: {
-          status: 'LOST', securedLevel: protectedReward ? level - 1 : 0, securedRewardSnapshot: protectedReward ? JSON.stringify(protectedReward) : null, completedAt: now, claimedAt: protectedReward ? now : null,
+          status: 'LOST', securedLevel: 0, securedRewardSnapshot: null, completedAt: now, claimedAt: null,
           resolvedPicks: JSON.stringify([...history, record]),
         },
       });
       if (updated.count !== 1) throw new TowerError('ATTEMPT_ENDED', undefined, 409);
-      if (protectedReward) {
-        const ticket = await tx.armoryTicket.create({ data: {
-          userId, setId: null, code: makeTicketCode(), status: 'UNUSED', source: 'TOWER', sourceRefId: attempt.id,
-          claimDate: getArmoryToday(now), rewardSnapshot: towerTicketSnapshot(protectedReward, level - 1), expiresAt: attempt.token.expiresAt,
-        } });
-      }
       const ended = await tx.towerAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { token: true } });
       return pickResponse(ended, config.rewards, record, now);
     }
@@ -1069,8 +1064,8 @@ export async function continueTowerAttempt(userId: string, attemptId: string, le
         resolvedPicks: attempt.resolvedPicks,
       },
       data: {
-        securedLevel: attempt.lossProtection ? attempt.securedLevel : 0,
-        securedRewardSnapshot: attempt.lossProtection ? attempt.securedRewardSnapshot : null,
+        securedLevel: 0,
+        securedRewardSnapshot: null,
         resolvedPicks: JSON.stringify(continuedHistory),
       },
     });

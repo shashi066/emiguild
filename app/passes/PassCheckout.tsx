@@ -299,7 +299,7 @@ export default function PassCheckout({ offers, initialSalesAvailable, signedIn, 
     }
   }
 
-  const showPanel = signedIn && Boolean(offer || message || focusedPurchase || purchases.length || returnPurchaseId);
+  const showPanel = signedIn && Boolean(offer || message || focusedPurchase || returnPurchaseId);
   const isOpen = focusedPurchase && OPEN_STATUSES.has(focusedPurchase.status);
 
   async function copyReference(id: string) {
@@ -355,14 +355,18 @@ export default function PassCheckout({ offers, initialSalesAvailable, signedIn, 
           {focusedPurchase.passId && focusedPurchase.status === 'FULFILLED' && <Link className="btn btn-primary" href="/my-bookings?tab=pass">View My Passes</Link>}
           {focusedPurchase.status === 'NEEDS_REVIEW' && <a href={CAFE_WHATSAPP_HREF} className="btn btn-ghost">Message support</a>}
         </div>}
-        {!offer && purchases.length > 0 && <details className={styles.history}>
-          <summary>Purchase history</summary>
-          <ul>{purchases.map(item => <li key={item.id}><button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setFocusedId(item.id); setMessage(''); }}>
-            {item.label} · {money.format(item.amountPaise / 100)} · {STATUS_LABELS[item.status] ?? item.status}
-          </button></li>)}</ul>
-        </details>}
       </section>
     </div>}
     {children}
+    {signedIn && !offer && purchases.length > 0 && <div className={`container ${styles.historyWrapper}`}>
+      <div className={styles.panel}>
+        <details className={styles.history}>
+          <summary>Purchase history</summary>
+          <ul>{purchases.map(item => <li key={item.id}><button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setFocusedId(item.id); setMessage(''); focusPanel(); }}>
+            {item.label} · {money.format(item.amountPaise / 100)} · {STATUS_LABELS[item.status] ?? item.status}
+          </button></li>)}</ul>
+        </details>
+      </div>
+    </div>}
   </CheckoutContext.Provider>;
 }

@@ -18,6 +18,7 @@ import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { PASS_DEAL_DAY_PREFIX, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY } from '@/lib/pass-deal';
 import { PASS_OFFER_IDS } from '@/lib/pass-offers';
+import { isPsvr2Station, PSVR2_PROFILE, PSVR2_PROMOTION_SETTING_KEY, psvr2PromotionSchema } from '@/lib/station-booking';
 
 const INTERNAL_SETTING_KEYS = new Set([
   HAPPY_CONFIG_KEY, SPIN_SELECTION_KEY,
@@ -29,6 +30,7 @@ const INTERNAL_SETTING_KEYS = new Set([
   'tower_defaults_version',
   'tower_run_duration_seconds',
   'tower_red_cards_per_floor',
+  'tower_loss_rewards_enabled',
   'guess_36_enabled',
   'guess_36_mines_enabled',
   'guess_36_rewards',
@@ -72,10 +74,16 @@ export async function GET() {
       },
       orderBy: { key: 'asc' },
     }),
-    prisma.station.findMany({ where: { isActive: true }, select: { hourlyRate: true, hasControllers: true } }),
+    prisma.station.findMany({
+      where: { OR: [{ isActive: true }, { bookingProfile: PSVR2_PROFILE }] },
+      select: { id: true, hourlyRate: true, hasControllers: true, bookingProfile: true, psvr2Rates: true, isActive: true },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+    }),
   ]);
   // The home popup preview uses the same live rates and today's locked deal as the public pages.
-  const payAsYouGoRates = lowestPayAsYouGoRates(stations);
+  const payAsYouGoRates = lowestPayAsYouGoRates(stations.filter(station => station.isActive && !isPsvr2Station(station)));
+  const psvr2Stations = stations.filter(isPsvr2Station)
+    .map(({ id, bookingProfile, psvr2Rates, isActive }) => ({ id, bookingProfile, psvr2Rates, isActive }));
   // The preview is optional: a pricing failure (such as unreadable plan settings) must not lock staff out of Settings.
   const deal = await readGuildMembershipPlans()
     .then(plans => loadPassPricing({ db: prisma, plans, rates: payAsYouGoRates }))
@@ -84,7 +92,7 @@ export async function GET() {
       console.error('[admin/settings] Daily deal preview failed:', error);
       return null;
     });
-  return NextResponse.json({ settings, payAsYouGoRates, dailyDeal: deal && { id: deal.id, price: deal.price, percent: deal.percent, listPrice: deal.listPrice, endsAt: deal.endsAt } });
+  return NextResponse.json({ settings, payAsYouGoRates, psvr2Stations, dailyDeal: deal && { id: deal.id, price: deal.price, percent: deal.percent, listPrice: deal.listPrice, endsAt: deal.endsAt } });
 }
 
 // PUT — upsert one or more settings
@@ -134,6 +142,15 @@ export async function PUT(req: NextRequest) {
       if (!Number.isSafeInteger(price) || price < 0 || price > 100_000) {
         return NextResponse.json({ error: 'PS5 rental prices must be whole numbers from 0 to 100,000.' }, { status: 400 });
       }
+    }
+    if (setting.key === PSVR2_PROMOTION_SETTING_KEY) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(setting.value); } catch { parsed = null; }
+      const result = psvr2PromotionSchema.safeParse(parsed);
+      if (!result.success) {
+        return NextResponse.json({ error: 'Set the PSVR2 promotion on or off and enter a whole discount percentage from 1 to 99.' }, { status: 400 });
+      }
+      setting.value = JSON.stringify(result.data);
     }
     if (setting.key === HOME_POPUP_SETTING_KEY) {
       let parsed: unknown;

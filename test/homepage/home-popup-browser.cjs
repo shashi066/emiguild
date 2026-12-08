@@ -14,7 +14,7 @@ async function run() {
     stdin: {
       contents: `import {createRoot} from 'react-dom/client';
         import HomePopup from './components/HomePopup';
-        import {DEFAULT_HOME_POPUP} from './lib/home-popup';
+        import {DEFAULT_HOME_POPUP, resolveHomePopup} from './lib/home-popup';
         import {DEFAULT_GUILD_MEMBERSHIP_PLANS} from './lib/guild-membership';
         import {buildPassOffers, walkInRateFor} from './lib/pass-offers';
         import {dealFromPick} from './lib/pass-deal';
@@ -25,23 +25,27 @@ async function run() {
         let dealEnabled = true;
         let pick = {id:'silver', percent:32, price:1737};
         let purchaseMode;
+        const stations = [{id:'vr-fixture', bookingProfile:'PSVR2', psvr2Rates: JSON.stringify({trial:150, standard:300, extended:600})}];
+        let psvr2DiscountPercent = 50;
         const root = createRoot(document.getElementById('root'));
         function render() {
           const deal = dealEnabled ? dealFromPick(pick, offers, rates) : null;
-          root.render(<HomePopup config={config} deal={deal} walkInRate={deal && walkInRateFor(deal.offer, rates)}
+          root.render(<HomePopup {...resolveHomePopup(config, stations.map(station => ({ ...station, psvr2DiscountPercent })))} deal={deal} walkInRate={deal && walkInRateFor(deal.offer, rates)}
             serverNow={Date.now()} purchaseMode={purchaseMode}/>);
         }
         // The countdown asks the router to refresh at midnight; the next day's pick is Gold.
         window.refreshDailyPass = () => { if (Date.now() >= ${afterMidnightIst.getTime()}) pick = {id:'gold', percent:20, price:2666}; render(); };
         window.updatePopup = patch => { config = {...config, ...patch}; render(); };
         window.setDealEnabled = next => { dealEnabled = next; render(); };
+        window.setPsvr2DiscountPercent = next => { psvr2DiscountPercent = next; render(); };
         window.setPick = next => { pick = next; render(); };
         window.setPurchaseMode = next => { purchaseMode = next; render(); };
-        window.showAdminSettings = () => {
+        window.showAdminSettings = (hasPsvr2 = true) => {
           window.fetch = async (_path, options) => {
-            if (options?.method === 'PUT') window.savedSettings = Object.fromEntries(JSON.parse(options.body).map(item => [item.key, item.value]));
-            return Response.json({ settings: [{key:'home_popup', value: JSON.stringify(config)}, ...Object.entries(window.savedSettings ?? {})
-              .filter(([key]) => key !== 'home_popup').map(([key, value]) => ({key, value}))], payAsYouGoRates: rates,
+            if (options?.method === 'PUT') window.savedSettings = { ...window.savedSettings, ...Object.fromEntries(JSON.parse(options.body).map(item => [item.key, item.value])) };
+            const savedSettings = { home_popup: JSON.stringify(config), ...window.savedSettings };
+            return Response.json({ settings: Object.entries(savedSettings).map(([key, value]) => ({key, value})), payAsYouGoRates: rates,
+              psvr2Stations: hasPsvr2 ? stations : [],
               dailyDeal: { id: 'silver', percent: 32, price: 1737, listPrice: 2555, endsAt: ${afterMidnightIst.getTime()} } });
           };
           root.render(<AdminSettingsPage/>);
@@ -157,20 +161,69 @@ async function run() {
     }
 
     {
+      const page = await setup({ width: 320, height: 480 });
+      const bookingLink = 'https://emiguild.in/book?station=vr-fixture&package=trial';
+      await page.evaluate(linkUrl => window.updatePopup({
+        title: 'PlayStation VR2', eyebrow: '', subtitle: '15, 30 or 60 minutes', note: 'December 2026 offer', prices: [],
+        actionType: 'link', buttonLabel: 'Book PSVR2', linkUrl,
+      }), bookingLink);
+      const dialog = page.getByRole('dialog', { name: "Today's deal and PlayStation VR2" });
+      assert.equal(await dialog.getByRole('tab', { name: "Today's deal" }).getAttribute('aria-selected'), 'true');
+      const before = await dialog.boundingBox();
+      await dialog.getByRole('tab', { name: 'PlayStation VR2', exact: true }).click();
+      const vr = dialog.getByRole('tabpanel', { name: 'PlayStation VR2', exact: true });
+      assert.equal(await vr.locator('s').innerText(), '₹150');
+      assert.equal(await vr.locator('strong').innerText(), '₹75');
+      assert.ok(await vr.getByText('50% off', { exact: true }).isVisible());
+      assert.equal(await vr.getByText('Regular price ₹150.', { exact: true }).count(), 1);
+      assert.doesNotMatch(await vr.innerText(), /₹300|₹600|December 2026 offer/);
+      const book = vr.getByRole('link', { name: 'Book PSVR2', exact: true });
+      assert.equal(await book.getAttribute('href'), bookingLink);
+      assert.ok(await inView(book, { height: 480 }));
+      const after = await dialog.boundingBox();
+      assert.equal(after.height, before.height);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.evaluate(() => window.setDealEnabled(false));
+      const vrOnly = page.getByRole('dialog', { name: 'PlayStation VR2', exact: true });
+      await vrOnly.getByText('₹75', { exact: true }).waitFor();
+      await page.clock.setFixedTime(new Date('2026-12-31T18:30:00Z'));
+      await page.evaluate(() => window.setPsvr2DiscountPercent(50));
+      assert.equal(await vrOnly.locator('strong').innerText(), '₹75', 'January does not end a saved promotion');
+      await page.evaluate(() => window.setPsvr2DiscountPercent(20));
+      await vrOnly.getByText('20% off', { exact: true }).waitFor();
+      assert.equal(await vrOnly.locator('strong').innerText(), '₹120');
+      await page.evaluate(() => window.setPsvr2DiscountPercent(0));
+      await vrOnly.getByText(/^Starts from\s*₹150\s*for 15 min$/).waitFor();
+      assert.equal(await vrOnly.locator('s').count(), 0);
+      assert.doesNotMatch(await vrOnly.innerText(), /% off|December 2026 offer/);
+      await page.close();
+      console.log('PASS the PSVR2 slide shows only the live starting price at 320px');
+    }
+
+    {
       // Signed in, one tap on Buy opens Razorpay for the shown price; no /passes stop in between.
       const page = await setup({ width: 390, height: 844 });
-      let quote;
+      const quotes = [];
       await page.route('https://popup.test/api/payments/passes/links', route => {
-        quote = route.request().postDataJSON();
+        quotes.push(route.request().postDataJSON());
         return route.fulfill({ json: { purchase: { id: 'p1' }, url: 'https://rzp.io/popup-fixture' } });
       });
       await page.route('https://rzp.io/popup-fixture', route => route.fulfill({ contentType: 'text/html', body: '<h1>Razorpay</h1>' }));
       await page.evaluate(() => window.setPurchaseMode('signed-in'));
-      await page.getByRole('dialog', { name: both }).getByRole('link', { name: 'Buy Silver Pass · ₹1,737' }).click();
+      const buy = page.getByRole('dialog', { name: both }).getByRole('link', { name: 'Buy Silver Pass · ₹1,737' });
+      await buy.click();
       await page.waitForURL('https://rzp.io/popup-fixture');
-      assert.deepEqual(quote, { passType: 'SILVER', amountPaise: 173700 });
+      await page.goBack();
+      await page.waitForFunction(() => typeof window.setPurchaseMode === 'function');
+      await page.evaluate(() => window.setPurchaseMode('signed-in'));
+      await buy.click();
+      await page.waitForURL('https://rzp.io/popup-fixture');
+      assert.deepEqual(quotes, [
+        { passType: 'SILVER', amountPaise: 173700 },
+        { passType: 'SILVER', amountPaise: 173700 },
+      ]);
       await page.close();
-      console.log('PASS one tap from the popup to Razorpay');
+      console.log('PASS one tap from the popup to Razorpay and retry after browser Back');
     }
 
     const page = await setup({ width: 1280, height: 800 });
@@ -221,25 +274,108 @@ async function run() {
     await preview.waitFor();
     assert.equal(await preview.getAttribute('data-daily-pass'), 'silver', 'preview shows today\'s locked deal');
     assert.ok(await editor.getByRole('switch', { name: 'Daily pass deal' }).isVisible());
-    assert.ok(await editor.getByRole('switch', { name: 'GTA announcement slide' }).isVisible());
+    const showAnnouncement = editor.getByRole('switch', { name: 'Show announcement' });
+    const gtaPreset = editor.getByRole('button', { name: 'Load GTA 6', exact: true });
+    const vrPreset = editor.getByRole('button', { name: 'Load PlayStation VR2', exact: true });
+    const bookingUrl = '/book?station=vr-fixture&package=trial';
     assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), 'GTA 6');
+    await showAnnouncement.click();
+    await vrPreset.click();
+    assert.equal(await showAnnouncement.getAttribute('aria-checked'), 'false', 'the preset preserves the disabled announcement');
+    assert.equal(await editor.getByLabel('Website link', { exact: true }).inputValue(), bookingUrl);
+    assert.equal(await page.evaluate(() => window.savedSettings === undefined), true, 'loading a preset only edits the draft');
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await editor.waitFor({ state: 'detached' });
+
+    await page.locator('#edit-setting-home-popup').click();
+    assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), 'GTA 6', 'Cancel preserves the current announcement');
+    assert.equal(await showAnnouncement.getAttribute('aria-checked'), 'true');
     assert.equal(await editor.getByLabel(/offer price|regular price/i).count(), 0, 'prices come from the catalogue');
     const pool = editor.getByRole('region', { name: 'Passes in rotation' });
     await pool.getByRole('button', { name: 'Remove Silver Pass' }).click();
     assert.notEqual(await preview.getAttribute('data-daily-pass'), 'silver', 'removed pass leaves the preview');
-    await editor.getByLabel('Title', { exact: true }).fill('GTA 6 launch week');
+    await vrPreset.click();
+    await gtaPreset.click();
+    assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), 'GTA 6');
+    assert.equal(await editor.getByLabel('Button', { exact: true }).inputValue(), 'whatsapp');
+    assert.equal(await editor.getByLabel('Price 1 amount', { exact: true }).inputValue(), '250');
+    await vrPreset.click();
+    await editor.getByLabel('Subtitle', { exact: true }).fill('VR gaming at the café');
+    await editor.getByRole('tab', { name: 'PlayStation VR2', exact: true }).click();
+    const announcement = editor.getByRole('tabpanel', { name: 'PlayStation VR2', exact: true });
+    assert.equal(await announcement.getByRole('link', { name: 'Book PSVR2', exact: true }).getAttribute('href'), bookingUrl);
+    assert.equal(await announcement.locator('s').innerText(), '₹150');
+    assert.equal(await announcement.locator('strong').innerText(), '₹75');
+    assert.ok(await announcement.getByText('50% off', { exact: true }).isVisible());
+    assert.ok(await announcement.getByText('VR gaming at the café', { exact: true }).isVisible());
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
     await editor.waitFor({ state: 'detached' });
     const saved = await page.evaluate(() => window.savedSettings);
     assert.deepEqual(JSON.parse(saved.pass_deal_pool), ['bronze', 'gold', 'black', 'apex']);
     assert.equal(saved.pass_deal_enabled, 'true');
     const savedPopup = JSON.parse(saved.home_popup);
-    assert.equal(savedPopup.title, 'GTA 6 launch week');
+    assert.equal(savedPopup.title, 'PlayStation VR2');
     assert.equal(savedPopup.enabled, true);
+    assert.equal(savedPopup.actionType, 'link');
+    assert.equal(savedPopup.buttonLabel, 'Book PSVR2');
+    assert.equal(savedPopup.linkUrl, bookingUrl);
+    assert.equal(savedPopup.subtitle, 'VR gaming at the café');
+    assert.deepEqual(savedPopup.prices, []);
     assert.equal(Object.hasOwn(savedPopup, 'passCards'), false);
+
+    const editPromotion = page.locator('#edit-setting-psvr2-promotion');
+    const promotion = page.getByRole('dialog', { name: 'PSVR2 Promotion', exact: true });
+    const enabled = promotion.getByRole('switch', { name: 'Enable PSVR2 promotion' });
+    const percentage = promotion.getByLabel('Discount percentage');
+    const savePromotion = promotion.getByRole('button', { name: 'Save', exact: true });
+    await editPromotion.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'true');
+    assert.equal(await percentage.inputValue(), '50');
+    await enabled.click();
+    await percentage.fill('100');
+    await savePromotion.click();
+    await page.getByText('Enter a whole discount percentage from 1 to 99.', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.savedSettings.psvr2_promotion), undefined);
+    await promotion.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await promotion.waitFor({ state: 'detached' });
+    await editPromotion.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'true');
+    assert.equal(await percentage.inputValue(), '50');
+    await enabled.click();
+    await percentage.fill('20');
+    await savePromotion.click();
+    await promotion.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => JSON.parse(window.savedSettings.psvr2_promotion)), { enabled: false, percent: 20 });
+
+    await page.locator('#edit-setting-home-popup').click();
+    await editor.getByRole('tab', { name: 'PlayStation VR2', exact: true }).click();
+    assert.equal(await announcement.locator('strong').innerText(), '₹150');
+    assert.equal(await announcement.locator('s').count(), 0);
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await editor.waitFor({ state: 'detached' });
+
+    await editPromotion.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+    assert.equal(await percentage.inputValue(), '20');
+    await enabled.click();
+    await savePromotion.click();
+    await promotion.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => JSON.parse(window.savedSettings.psvr2_promotion)), { enabled: true, percent: 20 });
+    await page.locator('#edit-setting-home-popup').click();
+    await editor.getByRole('tab', { name: 'PlayStation VR2', exact: true }).click();
+    assert.equal(await announcement.locator('strong').innerText(), '₹120');
+    assert.ok(await announcement.getByText('20% off', { exact: true }).isVisible());
+    console.log('PASS Admin can cancel, turn the PSVR2 promotion off, and restore the saved percentage');
     await page.close();
+    const noVrPage = await setup({ width: 390, height: 844 });
+    await noVrPage.evaluate(() => window.showAdminSettings(false));
+    await noVrPage.locator('#edit-setting-home-popup').click();
+    const noVrEditor = noVrPage.getByRole('dialog', { name: 'Home Popup', exact: true });
+    assert.ok(await noVrEditor.getByRole('button', { name: 'Load PlayStation VR2', exact: true }).isDisabled());
+    assert.ok(await noVrEditor.getByRole('button', { name: 'Load GTA 6', exact: true }).isEnabled());
+    await noVrPage.close();
     assert.deepEqual(errors, []);
-    console.log(`PASS admin switches, GTA fields, rotation and save; screenshots: ${screenshots}`);
+    console.log(`PASS GTA 6 and PSVR2 presets, live preview, Cancel and Save; screenshots: ${screenshots}`);
   } finally {
     await browser.close();
   }

@@ -1,4 +1,7 @@
 export class PendingRewardError extends Error {}
+export class RewardRequestError extends Error {
+  constructor(message: string, public code?: string) { super(message); }
+}
 export async function submitRewardRequest(ownerId: string, operation: string, url: string, payload: Record<string, unknown>, method: 'POST' | 'PUT' = 'POST') {
   const key = `emiguild:reward:${ownerId}:${operation}`;
   let pending: { requestId: string; payload: Record<string, unknown> };
@@ -26,7 +29,10 @@ export async function submitRewardRequest(ownerId: string, operation: string, ur
       body: JSON.stringify(pending.payload.kind ? { ...pending.payload, input: { ...(pending.payload.input as Record<string, unknown>), requestId: pending.requestId } } : { ...pending.payload, requestId: pending.requestId }), signal: controller.signal });
     const data = await response.json();
     if (!response.ok) {
-      if (response.status < 500) { localStorage.removeItem(key); throw new Error(data.error || 'Action unavailable.'); }
+      if (response.status < 500) {
+        localStorage.removeItem(key);
+        throw new RewardRequestError(data.error || 'Action unavailable.', data.code);
+      }
       throw new PendingRewardError(data.error || 'Check the previous result before retrying.');
     }
     localStorage.removeItem(key); return data;

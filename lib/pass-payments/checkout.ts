@@ -1,8 +1,10 @@
 import type { PassPurchase } from '@prisma/client';
 import { z } from 'zod';
 import { getIstDateKey, getNextIstMidnight } from '@/lib/armory-clock';
+import { isGuildMembershipType } from '@/lib/guild-membership';
+import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { prisma } from '@/lib/prisma';
-import { RewardError } from '@/lib/november';
+import { RewardError, rewardTransaction } from '@/lib/november';
 import {
   fetchProviderPayment, hostedPaymentUrl, passOrigin, paymentLinkSchema, paymentMode,
   providerCanStartSales, purchaseIdSchema, razorpay, type PaymentLink, type ProviderPayment,
@@ -172,11 +174,12 @@ function linkExpiry(row: PassPurchase) {
 
 async function createHostedLink(row: PassPurchase, deadline: AbortSignal) {
   if (!await passSalesAvailable()) throw new RewardError('PASS_SALES_PAUSED', 'Online pass sales are paused.', 503);
+  const unlinkedReservation = { id: row.id, mode: row.mode, status: 'CREATING', linkId: null };
   // A quote (deal, renewal or everyday price) holds for its IST day only. An unlinked checkout left over from an
   // earlier day must not open a payment link at that day's price.
   if (getIstDateKey(row.createdAt) !== getIstDateKey(new Date())) {
     await prisma.passPurchase.updateMany({
-      where: { id: row.id, mode: row.mode, status: 'CREATING', linkId: null },
+      where: unlinkedReservation,
       data: { status: 'CANCELLED', openKey: null },
     });
     throw new RewardError('QUOTE_EXPIRED', "This checkout's price has ended. Tap Buy again to see today's price.", 409);
@@ -185,10 +188,19 @@ async function createHostedLink(row: PassPurchase, deadline: AbortSignal) {
   const callback = new URL('/api/payments/passes/return', passOrigin());
   callback.searchParams.set('purchase', row.id);
 
-  const claimed = await prisma.passPurchase.updateMany({
-    where: { id: row.id, mode: row.mode, status: 'CREATING', linkId: null },
-    data: { status: 'ORDER_REQUESTED' },
-  });
+  // Reservations can survive a visibility change. Check the plan when claiming a new link.
+  const claimed = isGuildMembershipType(row.passType)
+    ? await rewardTransaction(async tx => {
+      const plans = await readGuildMembershipPlans(tx);
+      const active = plans.some(plan => plan.type === row.passType && plan.isActive);
+      const result = await tx.passPurchase.updateMany({
+        where: unlinkedReservation,
+        data: active ? { status: 'ORDER_REQUESTED' } : { status: 'CANCELLED', openKey: null },
+      });
+      return !active && result.count > 0 ? null : result;
+    })
+    : await prisma.passPurchase.updateMany({ where: unlinkedReservation, data: { status: 'ORDER_REQUESTED' } });
+  if (claimed === null) throw new RewardError('PASS_UNAVAILABLE', 'This membership is currently unavailable.', 409);
   if (!claimed.count) throw confirmationPending();
 
   const raw = await razorpay('payment_links', deadline, {

@@ -4,10 +4,14 @@ import { changeSelection, guidedStateSchema, guidedWindow, timeLabel } from '../
 import { canCancelOwnBooking, customerScopedAdmin } from '../../lib/assistant/customer-scope';
 import { AssistantEventParser } from '../../lib/assistant/stream';
 import { getGuidedView } from '../../lib/assistant/guided';
+import { quoteBooking } from '../../lib/assistant/quote';
+import { quoteFingerprint, verifyActionToken } from '../../lib/assistant/tokens';
+import { getAvailability } from '../../lib/assistant/tools';
 import { canUseAssistant } from '../../lib/assistant/access';
 import { prisma } from '../../lib/prisma';
 import { addIndiaCalendarDays, getIndiaClock } from '../../lib/public-booking-time';
-import type { GuidedState } from '../../types/assistant';
+import { PSVR2_PROMOTION_SETTING_KEY } from '../../lib/station-booking';
+import type { BookingQuote, GuidedState } from '../../types/assistant';
 
 function stub(t: { after: (fn: () => void) => void }, object: any, key: string, implementation: (...args: any[]) => any) {
   const original = object[key];
@@ -18,6 +22,7 @@ function stub(t: { after: (fn: () => void) => void }, object: any, key: string, 
 const user = { user: { id: 'self' }, requestUrl: 'http://localhost:3000', cookieHeader: '' };
 const tomorrow = addIndiaCalendarDays(getIndiaClock().date, 1)!;
 const station = { id: 'ps1', name: 'PS1', hourlyRate: 100, minDuration: 0.5, hasControllers: true };
+const vrStation = { id: 'vr', name: 'PSVR2', hourlyRate: 450, minDuration: 0.25, hasControllers: false, bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify({ trial: 150, standard: 250, extended: 450 }) };
 
 test('changing an upstream selection invalidates its dependent values and benefits', () => {
   const state: GuidedState = { task: 'BOOK', stationId: 'ps1', date: tomorrow, startTime: '18:00', duration: 1, extraControllers: 2, notes: 'FC', gameChosen: true, benefitMode: 'GUILD', appliedBenefitType: 'HERO', queue: ['ps2'] };
@@ -26,9 +31,10 @@ test('changing an upstream selection invalidates its dependent values and benefi
   assert.deepEqual(changeSelection(state, 'stationId'), { task: 'BOOK' });
 });
 test('guided state rejects injected identity, mutation fields and invalid values', () => {
-  for (const patch of [{ userId: 'other' }, { role: 'ADMIN' }, { token: 'bad' }, { duration: 0.75 }, { extraControllers: 4 }, { notes: 'x'.repeat(161) }]) {
+  for (const patch of [{ userId: 'other' }, { role: 'ADMIN' }, { token: 'bad' }, { duration: 0.1 }, { extraControllers: 4 }, { notes: 'x'.repeat(161) }]) {
     assert.equal(guidedStateSchema.safeParse({ task: 'BOOK', ...patch }).success, false);
   }
+  assert.equal(guidedStateSchema.safeParse({ task: 'BOOK', duration: 0.25 }).success, true);
 });
 test('admin assistant requests only remove privileges and enforce ownership and cutoff', () => {
   assert.equal(customerScopedAdmin('ADMIN', new Headers({ 'x-emiguild-customer-scope': '1' })), false);
@@ -109,4 +115,101 @@ test('next availability defaults to one hour and rechecks capacity after each st
   occupied = [{ date: addIndiaCalendarDays(getIndiaClock().date, 30)!, stationId: 'other', startTime: '16:00', endTime: '23:00' }];
   const noGroup = await getGuidedView({ task: 'NEXT', date: addIndiaCalendarDays(getIndiaClock().date, 30)!, quantity: 2, afterTime: '18:00', search: true }, user);
   assert.equal(noGroup.title, 'No matching slots found');
+});
+
+test('assistant signs the current PSVR2 package price for a quarter-hour slot', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T04:30:00Z') });
+  const previousSecret = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = 'test-guided-vr-secret';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = previousSecret;
+  });
+  const vr = { ...vrStation };
+  let promotion = { enabled: true, percent: 50 };
+  stub(t, prisma.station, 'findMany', async () => [vr]);
+  stub(t, prisma.station, 'findFirst', async () => vr);
+  stub(t, prisma.setting, 'findMany', async () => []);
+  stub(t, prisma.setting, 'findUnique', async ({ where }) => ({
+    value: where.key === PSVR2_PROMOTION_SETTING_KEY ? JSON.stringify(promotion) : '1',
+  }));
+  stub(t, prisma.booking, 'findMany', async () => []);
+  stub(t, prisma.booking, 'create', async () => { throw new Error('Preparation must never write'); });
+  stub(t, prisma.user, 'findUnique', async () => ({ id: 'self', passes: [] }));
+
+  const vrDate = addIndiaCalendarDays(getIndiaClock().date, 1)!;
+  const times = await getGuidedView({ task: 'BOOK', stationId: vr.id, date: vrDate }, user);
+  const time = times.options.find(option => option.state.startTime === '18:15');
+  assert.ok(time);
+  const packages = await getGuidedView(time.state, user);
+  assert.equal(packages.title, 'Choose a PSVR2 package');
+  assert.deepEqual(packages.options.map(option => option.state.duration), [0.25, 0.5, 1]);
+  const confirmation = await getGuidedView(packages.options[0].state, user);
+  const quote = confirmation.card?.data?.quote as BookingQuote | undefined;
+  const token = confirmation.card?.actionToken;
+  assert.ok(quote);
+  assert.ok(token);
+  assert.equal(quote.benefitMode, 'STANDARD');
+  assert.equal(quote.endTime, '18:30');
+  assert.equal(quote.totalPrice, 75);
+
+  const signed = verifyActionToken(token);
+  assert.equal(signed.action, 'BOOKING');
+  assert.equal(signed.quoteHash, quoteFingerprint(quote));
+  promotion = { enabled: false, percent: 50 };
+  const fresh = await quoteBooking(user.user.id, signed.draft);
+  assert.equal(fresh.totalPrice, 150);
+  assert.notEqual(quoteFingerprint(fresh), signed.quoteHash);
+  await assert.rejects(quoteBooking(user.user.id, { ...signed.draft, duration: 0.75 }), { code: 'INVALID_PACKAGE' });
+  await assert.rejects(quoteBooking(user.user.id, { ...signed.draft, extraControllers: 1 }), { code: 'INVALID_BENEFIT' });
+});
+
+test('assistant searches PSVR2 and shared-screen capacity independently', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T04:30:00Z') });
+  const availabilityDate = addIndiaCalendarDays(getIndiaClock().date, 1)!;
+  const secondStation = { ...station, id: 'ps2', name: 'PS2' };
+  let occupied: Array<{ date: string; stationId: string; startTime: string; endTime: string; station?: { bookingProfile: string } }> = [];
+  stub(t, prisma.station, 'findMany', async () => [station, secondStation, vrStation]);
+  stub(t, prisma.setting, 'findMany', async () => []);
+  stub(t, prisma.setting, 'findUnique', async ({ where }) => where.key === PSVR2_PROMOTION_SETTING_KEY ? null : { value: '1' });
+  stub(t, prisma.booking, 'findMany', async () => occupied);
+  const filters = { date: availabilityDate, stationQuery: null, afterTime: '18:00', duration: 1, quantity: 1, searchDays: 1 };
+
+  const mixed = await getAvailability({ ...filters, quantity: 2 });
+  assert.equal(mixed.slots[0].availableCount, 2);
+  assert.deepEqual(mixed.slots[0].stations.map(slot => slot.stationId), [station.id, vrStation.id]);
+
+  occupied = [{ date: availabilityDate, stationId: vrStation.id, startTime: '18:00', endTime: '19:00', station: { bookingProfile: 'PSVR2' } }];
+  const shared = await getAvailability(filters);
+  assert.equal(shared.slots[0].startTime, '18:00');
+  assert.equal(shared.slots[0].availableCount, 1);
+  assert.ok(shared.slots[0].stations.every(slot => slot.stationId !== vrStation.id));
+
+  occupied = [{ date: availabilityDate, stationId: station.id, startTime: '18:00', endTime: '19:00' }];
+  const vrOnly = await getAvailability({ ...filters, stationQuery: 'PlayStation VR2', duration: 0.25 });
+  assert.deepEqual(vrOnly.slots[0].stations.map(slot => slot.stationId), [vrStation.id]);
+  assert.equal(vrOnly.slots[0].startTime, '18:00');
+  assert.equal(vrOnly.slots[0].stations[0].sessionPrice, 75);
+  assert.equal(vrOnly.slots[1].startTime, '18:15');
+});
+
+test('assistant cuts off started VR packages and keeps the shared-screen grace period', async (t) => {
+  const date = '2026-12-07';
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(`${date}T18:07:00+05:30`) });
+  stub(t, prisma.station, 'findMany', async () => [station, vrStation]);
+  stub(t, prisma.station, 'findFirst', async ({ where }) => where.id === vrStation.id ? vrStation : station);
+  stub(t, prisma.setting, 'findMany', async () => []);
+  stub(t, prisma.setting, 'findUnique', async () => null);
+  stub(t, prisma.booking, 'findMany', async () => []);
+  stub(t, prisma.user, 'findUnique', async () => ({ id: 'self', passes: [] }));
+  const filters = { date, afterTime: '18:00', quantity: 1, searchDays: 1 };
+
+  const shared = await getAvailability({ ...filters, stationQuery: station.name, duration: 1 });
+  const vr = await getAvailability({ ...filters, stationQuery: vrStation.name, duration: 0.25 });
+  assert.equal(shared.slots[0].startTime, '18:00');
+  assert.equal(vr.slots[0].startTime, '18:15');
+  await assert.rejects(quoteBooking(user.user.id, {
+    stationId: vrStation.id, date, startTime: '18:00', duration: 0.25, extraControllers: 0,
+    notes: null, benefitMode: 'STANDARD', hourPassId: null, appliedBenefitType: null,
+  }), { code: 'PAST_SLOT' });
 });

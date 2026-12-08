@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency, formatDate, formatTime,
-  getTimeSlotsForDate, getDurationOptions, CLOSING_HOUR, isSlotAvailable,
+  getTimeSlotsForDate, getDurationOptions, isSlotAvailable,
 } from '@/lib/utils';
 import { decryptPhone } from '@/lib/crypto';
 import {
@@ -26,18 +26,20 @@ import {
   validateHourPassApplication,
 } from '@/lib/hour-pass';
 import {
-  ADMIN_WALKIN_TIME_SLOTS,
+  getAdminWalkinTimeSlots,
   validateAdminWalkinTime,
 } from '@/lib/admin-walkin-time';
+import { getActiveSpecialOpening, getIndiaClock, validatePublicBookingTime, type SpecialOpeningSettings } from '@/lib/public-booking-time';
+import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, stationSessionPrice, stationSlotStep, type StationBookingProfile } from '@/lib/station-booking';
 import { ADMIN_GAME_REQUEST_MAX_LENGTH } from '@/lib/game-request';
 import { MAX_FNB_QUANTITY } from '@/lib/fnb-rules';
 import { useSession } from 'next-auth/react';
-import { PendingRewardError, submitRewardRequest } from '@/lib/reward-request-client';
+import { PendingRewardError, RewardRequestError, submitRewardRequest } from '@/lib/reward-request-client';
 import { happyBookingProblem, readHappyConfig, type HappyConfig } from '@/lib/happy-ticket-rules';
 import bookingStyles from '@/components/admin/BookingHappyTicket.module.css';
 import AdminBookingModalShell from '@/components/admin/AdminBookingModalShell';
 
-type Station = { id: string; name: string; hourlyRate: number; minDuration: number; hasControllers: boolean };
+type Station = StationBookingProfile & { id: string; name: string; hourlyRate: number; minDuration: number; hasControllers: boolean };
 
 type CustomerHappyTicket = { id: string; expiresAt: string; rules: HappyConfig };
 type BookingHappyRedemption = { id: string; ticketId: string; status: string; discount: number; ticket: { expiresAt: string; rulesSnapshot: string } };
@@ -125,11 +127,13 @@ function EditModal({
   stations,
   onClose,
   onSaved,
+  refreshStations,
 }: {
   booking: Booking;
   stations: Station[];
   onClose: () => void;
   onSaved: (updated: Booking) => void;
+  refreshStations: () => Promise<void>;
 }) {
   const { data: adminSession } = useSession();
   const activeHappy = booking.happyRedemptions?.find(r => r.status === 'APPLIED');
@@ -176,6 +180,7 @@ function EditModal({
   const [customerName, setCustomerName]   = useState(booking.customerName ?? '');
   const [customerPhone, setCustomerPhone] = useState(booking.customerPhone ?? '');
   const [controllerUnitPrice, setCtrlPrice] = useState(0);
+  const [openingSettings, setOpeningSettings] = useState<SpecialOpeningSettings>({});
   const [bookedSlots, setBookedSlots]       = useState<{ startTime: string; endTime: string; status: string }[]>([]);
   const [loading, setLoading]               = useState(false);
   const [error, setError]                   = useState('');
@@ -191,7 +196,10 @@ function EditModal({
   useEffect(() => {
     fetch('/api/settings')
       .then((r) => r.json())
-      .then((d) => setCtrlPrice(parseFloat(d.controller_price ?? '0')));
+      .then((d) => {
+        setCtrlPrice(parseFloat(d.controller_price ?? '0'));
+        setOpeningSettings(d);
+      });
   }, []);
 
   useEffect(() => {
@@ -240,7 +248,17 @@ function EditModal({
   }, [stationId, date, booking.id]);
 
   const selectedStation  = stations.find((s) => s.id === stationId);
-  const sessionCost      = (selectedStation?.hourlyRate ?? 0) * duration;
+  const psvr2 = isPsvr2Station(selectedStation);
+  const slotStep = stationSlotStep(selectedStation);
+  const currentPackagePrice = selectedStation ? stationSessionPrice(selectedStation, duration) : null;
+  const samePsvr2Package = psvr2 && stationId === booking.stationId && duration === booking.duration;
+  const sessionCost = samePsvr2Package ? booking.totalPrice : currentPackagePrice ?? 0;
+  const durationOptions = psvr2
+    ? getPsvr2Packages(selectedStation).map(pkg => ({
+      value: pkg.minutes / 60,
+      label: `${pkg.minutes} min · ${formatCurrency(pkg.price)}`,
+    }))
+    : getDurationOptions(selectedStation?.minDuration ?? 1);
   const controllerCharge = extraControllers * controllerUnitPrice * duration;
   const priceBeforeDiscount = sessionCost + controllerCharge;
   const selectedHourPass = customerPasses.find(
@@ -294,17 +312,15 @@ function EditModal({
   ]);
 
   // Offline edits use the admin schedule; online edits retain the public schedule.
+  const specialOpening = getActiveSpecialOpening(openingSettings, getIndiaClock().date);
   const editTimeSlots = isOffline
-    ? ADMIN_WALKIN_TIME_SLOTS
-    : getTimeSlotsForDate(date);
+    ? getAdminWalkinTimeSlots(slotStep)
+    : getTimeSlotsForDate(date, slotStep, specialOpening);
   const availableSlots = editTimeSlots.filter((t) => {
-    if (isOffline && !validateAdminWalkinTime(t, duration).valid) return false;
-    const [slotHour, slotMinute] = t.split(':').map(Number);
-    if (
-      !isOffline
-      && slotHour * 60 + slotMinute + duration * 60 > CLOSING_HOUR * 60
-    ) return false;
-    return isSlotAvailable(t, duration, bookedSlots);
+    const time = isOffline
+      ? validateAdminWalkinTime(t, duration, slotStep)
+      : validatePublicBookingTime(date, t, duration, specialOpening, slotStep);
+    return time.valid && isSlotAvailable(t, duration, bookedSlots);
   });
 
   // If currently selected startTime is no longer valid after date change, reset
@@ -319,6 +335,7 @@ function EditModal({
     saveFlight.current = true; setLoading(true);
     const payload = pendingEdit ?? {
       date, stationId, startTime, duration, extraControllers,
+      ...(psvr2 && !samePsvr2Package && currentPackagePrice !== null && { expectedPackagePrice: currentPackagePrice }),
       discount: usesHourPass || usesHappy ? 0 : discount, benefitMode,
       hourPassId: usesHourPass ? selectedHourPassId : null,
       happyTicketId: usesHappy ? happyTicketId : null,
@@ -336,6 +353,9 @@ function EditModal({
       if (e instanceof PendingRewardError) setPendingEdit(payload);
       else setPendingEdit(null);
       setError(e instanceof Error ? e.message : 'Unable to save booking.');
+      if (e instanceof RewardRequestError && e.code === 'PRICE_CHANGED' && psvr2) {
+        await refreshStations().catch(() => setError('Could not load the new PSVR2 price. Try again.'));
+      }
     } finally { saveFlight.current = false; setLoading(false); }
   };
 
@@ -373,9 +393,20 @@ function EditModal({
           {/* Station */}
           <div className="form-group">
             <label className="form-label">Station</label>
-            <select className="form-input" value={stationId} onChange={(e) => setStationId(e.target.value)}>
+            <select className="form-input" value={stationId} onChange={(e) => {
+              const nextStation = stations.find(station => station.id === e.target.value);
+              const nextPsvr2 = isPsvr2Station(nextStation);
+              setStationId(e.target.value);
+              if (psvr2 !== nextPsvr2 || nextPsvr2) setDuration(nextStation?.minDuration ?? 1);
+              if (nextPsvr2) {
+                setBenefitMode('STANDARD');
+                setAppliedBenefitType(null);
+                setExtra(0);
+                setDiscount(0);
+              }
+            }}>
               {stations.map((s) => (
-                <option key={s.id} value={s.id}>{s.name} — ₹{s.hourlyRate}/hr</option>
+                <option key={s.id} value={s.id}>{s.name} — {isPsvr2Station(s) ? 'Package pricing' : `${formatCurrency(s.hourlyRate)}/hr`}</option>
               ))}
             </select>
           </div>
@@ -404,7 +435,7 @@ function EditModal({
             <div className="form-group">
               <label className="form-label">Duration</label>
               <select className="form-input" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
-                {getDurationOptions(selectedStation?.minDuration ?? 1).map((option) => (
+                {durationOptions.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
@@ -412,7 +443,7 @@ function EditModal({
           </div>
 
           {/* Extra Controllers */}
-          <div className="form-group">
+          {!psvr2 && <div className="form-group">
             <label className="form-label">
               <Gamepad2 size={13} style={{ display: 'inline', marginRight: 4 }} />
               Extra Controllers
@@ -451,9 +482,9 @@ function EditModal({
                 {extraControllers === 0 ? 'No extra controllers' : `${extraControllers} extra controller${extraControllers > 1 ? 's' : ''}`}
               </span>
             </div>
-          </div>
+          </div>}
 
-          {booking.user && <section className={bookingStyles.panel} aria-label="Customer Happy Ticket">
+          {!psvr2 && booking.user && <section className={bookingStyles.panel} aria-label="Customer Happy Ticket">
             <div className={bookingStyles.heading}><Ticket size={17} aria-hidden="true" /><strong>Happy Ticket</strong>{usesHappy && <span>1 hour free</span>}</div>
             {!ticketsLoaded ? <p role="status"><span className="spinner" aria-hidden="true" /> Loading tickets...</p> : ticketError ? <p role="alert">{ticketError} <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadHappyTickets()}>Retry</button></p> : <>
               <div className={bookingStyles.controls}>
@@ -469,7 +500,7 @@ function EditModal({
             </>}
           </section>}
 
-          {booking.user && (
+          {!psvr2 && booking.user && (
             <section
               aria-label="Customer Hour Pass"
               style={{
@@ -564,7 +595,7 @@ function EditModal({
             </section>
           )}
 
-          {booking.user && activeMembership && (
+          {!psvr2 && booking.user && activeMembership && (
             <section
               aria-label="Customer Guild Membership"
               style={{
@@ -605,7 +636,9 @@ function EditModal({
 
           <div style={{ padding: 'var(--space-md)', background: 'rgba(108,99,255,0.06)', borderRadius: 'var(--radius-md)', border: '1px solid rgba(108,99,255,0.15)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-              <span style={{ color: 'var(--color-text-secondary)' }}>Session ({duration}h × ₹{selectedStation?.hourlyRate ?? 0})</span>
+              <span style={{ color: 'var(--color-text-secondary)' }}>{psvr2
+                ? `PSVR2 package (${formatSessionDuration(duration)})`
+                : `Session (${duration}h × ${formatCurrency(selectedStation?.hourlyRate ?? 0)})`}</span>
               <span>
                 {usesHourPass ? (
                   <>
@@ -643,7 +676,7 @@ function EditModal({
 
           {pendingEdit && <p role="status" className={bookingStyles.notice}>An edit is awaiting confirmation. Check its result before making another change.</p>}
           {/* Discount */}
-          <div className="form-group">
+          {!psvr2 && <div className="form-group">
             <label className="form-label">Discount <span style={{ color: 'var(--color-text-muted)', textTransform: 'none', letterSpacing: 0 }}>(optional, 10–100%)</span></label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <input
@@ -664,7 +697,7 @@ function EditModal({
                 {discount}%
               </span>
             </div>
-          </div>
+          </div>}
 
           {/* Walk-in customer fields */}
           {isOffline && (
@@ -701,7 +734,7 @@ function EditModal({
             className="btn btn-primary"
             style={{ flex: 2 }}
             onClick={handleSave}
-            disabled={loading || (!pendingEdit && (!startTimeValid || (usesHourPass && !hourPassValidation.valid) || (usesHappy && !!happyProblem)))}
+            disabled={loading || (!pendingEdit && (!startTimeValid || (psvr2 && currentPackagePrice === null) || (usesHourPass && !hourPassValidation.valid) || (usesHappy && !!happyProblem)))}
           >
             <CheckCircle size={15} />
             {loading ? <><span className="spinner" aria-hidden="true" /> Saving...</> : pendingEdit ? 'Check result / Retry' : 'Save Changes'}
@@ -1070,9 +1103,14 @@ export default function AdminBookingsPage() {
     ));
   }, []);
 
-  useEffect(() => {
-    fetch('/api/stations').then((r) => r.json()).then((d) => setStations(d.stations ?? []));
+  const refreshStations = useCallback(async () => {
+    const response = await fetch('/api/stations', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Could not load stations.');
+    const data = await response.json();
+    setStations(data.stations ?? []);
   }, []);
+
+  useEffect(() => { void refreshStations().catch(() => {}); }, [refreshStations]);
 
   const fetchBookings = useCallback(async () => {
     setLoading(true);
@@ -1232,7 +1270,7 @@ export default function AdminBookingsPage() {
   return (
     <div>
       {editModal && (
-        <EditModal booking={editModal} stations={stations} onClose={() => setEditModal(null)} onSaved={handleEditSaved} />
+        <EditModal booking={editModal} stations={stations} onClose={() => setEditModal(null)} onSaved={handleEditSaved} refreshStations={refreshStations} />
       )}
       {fnbModal && (
         <BookingFnbModal
@@ -1436,7 +1474,7 @@ export default function AdminBookingsPage() {
                     <td>
                       <div>{formatDate(b.date)}</div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                        {formatTime(b.startTime)} – {formatTime(b.endTime)} ({b.duration}h)
+                        {formatTime(b.startTime)} – {formatTime(b.endTime)} ({formatSessionDuration(b.duration)})
                       </div>
                     </td>
 

@@ -23,6 +23,7 @@ async function run() {
           selectedType={query.get('select') || undefined} autoPayQuote={query.get('pay') === '1' ? Number(query.get('quote')) : undefined} returnPurchaseId={query.get('purchase') || undefined}>
           <section id="bronze"><BuyPassButton offer={offer} /></section>
           {memberships.map(plan => <section key={plan.anchor} id={plan.anchor}><BuyPassButton offer={plan} /></section>)}
+          <section id="questions"><h2>Questions</h2></section>
         </PassCheckout>
       </TimedIntroBoundary>);
     `, resolveDir: process.cwd(), sourcefile: 'checkout-fixture.tsx', loader: 'tsx' },
@@ -154,8 +155,19 @@ async function run() {
     await page.getByText('Pass issued', { exact: true }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'View My Passes' }).getAttribute('href'), '/my-bookings?tab=pass');
     assert.equal(rechecks, 1);
+
+    await page.goto(`${origin}/passes`);
+    const history = page.locator('details').filter({ hasText: 'Purchase history' });
+    await history.waitFor();
+    assert.equal(await page.locator('#pass-purchases').count(), 0, 'past purchases do not add a panel above the offers');
+    assert.equal(await history.evaluate(element => !!(document.getElementById('questions').compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+    await history.getByText('Purchase history', { exact: true }).click();
+    await history.getByRole('button', { name: /Bronze Pass.*Pass issued/ }).click();
+    await page.waitForFunction(() => document.activeElement.id === 'pass-purchases');
+    assert.ok(await page.getByRole('link', { name: 'View My Passes' }).isVisible());
+
     assert.deepEqual(errors, []);
-    console.log('Passed one-tap Buy, sign-in straight to payment, status retry, price confirmation, same-tab checkout, and fulfilled receipt.');
+    console.log('Passed one-tap Buy, sign-in straight to payment, status retry, price confirmation, same-tab checkout, fulfilled receipt, and history after the catalogue.');
   } finally {
     await browser.close();
   }

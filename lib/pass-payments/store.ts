@@ -13,6 +13,7 @@ import { applyRenewalPrices, lowestPayAsYouGoRates } from '@/lib/pass-offers';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { loadRenewablePasses, renewalPrices } from '@/lib/pass-renewal';
 import { prisma } from '@/lib/prisma';
+import { PSVR2_PROFILE } from '@/lib/station-booking';
 
 export const PASS_ONLINE_SALES_PAUSED = 'pass_online_sales_paused';
 
@@ -64,7 +65,7 @@ export function publicPassPurchase(row: PassPurchase) {
  * Worked out here, inside the purchase transaction, so the page can never set its own price.
  */
 async function pinTodaysDeal(now: Date) {
-  const rates = lowestPayAsYouGoRates(await prisma.station.findMany({ where: { isActive: true }, select: { hourlyRate: true, hasControllers: true } }));
+  const rates = lowestPayAsYouGoRates(await prisma.station.findMany({ where: { isActive: true, bookingProfile: { not: PSVR2_PROFILE } }, select: { hourlyRate: true, hasControllers: true } }));
   await loadPassPricing({ db: prisma, plans: await readGuildMembershipPlans(prisma), rates, now });
 }
 
@@ -73,7 +74,7 @@ async function passOffer(tx: Prisma.TransactionClient, passType: string, userId:
     throw new RewardError('INVALID_PASS_TYPE', 'Unknown pass.');
   }
   // Walk-in rates decide the day's deal when this is the day's first pricing request.
-  const rates = lowestPayAsYouGoRates(await tx.station.findMany({ where: { isActive: true }, select: { hourlyRate: true, hasControllers: true } }));
+  const rates = lowestPayAsYouGoRates(await tx.station.findMany({ where: { isActive: true, bookingProfile: { not: PSVR2_PROFILE } }, select: { hourlyRate: true, hasControllers: true } }));
   const { offers } = await loadPassPricing({ db: tx, plans: await readGuildMembershipPlans(tx), rates, now });
   const renewals = renewalPrices(offers, await loadRenewablePasses(tx, userId, now), now);
   const offer = applyRenewalPrices(offers, renewals, rates).find(candidate => candidate.passType === passType);

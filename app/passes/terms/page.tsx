@@ -19,7 +19,7 @@ export default function PassTermsPage() {
         <p>EmiGuild pass purchases are one-time payments in Indian rupees through Razorpay. The checkout shows the price and validity before you pay. Your pass appears in <Link href="/my-bookings?tab=pass">My Passes</Link> after payment is confirmed.</p>
         <h2>Using a pass</h2>
         <p>Hour passes cover the hours listed at checkout for sessions booked Monday to Friday, including public holidays, on the specified station type. PS5 hour passes cover station time. Extra controllers cost extra. Unused hours expire at the end of the pass period.</p>
-        <p>Guild Hero discounts eligible solo PS5 bookings. Guild Master discounts eligible solo and squad PS5 bookings. Sessions are paid separately. Use one benefit per booking.</p>
+        <p>Guild memberships discount eligible PS5 bookings. The membership you hold determines whether solo or squad bookings qualify. Sessions are paid separately. Use one benefit per booking.</p>
         <h2>Payment issues and refunds</h2>
         <p>Duplicate charges are always refunded. Other refund requests are reviewed case by case by café staff. For a duplicate charge, a missing pass or a refund request, <a href={CAFE_WHATSAPP_HREF}>message the café</a> with the purchase reference from Pass purchases. Check the purchase status before paying again. A full refund cancels any active pass issued for that purchase.</p>
         <h2>Prices and the daily deal</h2>

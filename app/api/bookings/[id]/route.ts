@@ -32,6 +32,8 @@ import {
   meetsStationMinimumDuration,
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
+import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 type BookingBenefitMode = 'STANDARD' | 'HOUR_PASS' | 'GUILD';
 
@@ -294,9 +296,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     || typeof startTime !== 'string'
     || !/^\d{2}:\d{2}$/.test(startTime)
     || !Number.isFinite(duration)
-    || duration < 0.5
+    || duration < 0.25
     || duration > 12
-    || !Number.isInteger(duration * 2)
+    || !Number.isInteger(duration * 4)
     || !Number.isFinite(requestedControllers)
   ) {
     return NextResponse.json({ error: 'date, stationId, startTime and duration are required' }, { status: 400 });
@@ -305,15 +307,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const specialOpening = booking.bookingType === 'OFFLINE'
     ? null
     : await loadActiveSpecialOpening(new Date());
-  const timeValidation = booking.bookingType === 'OFFLINE'
-    ? validateAdminWalkinTime(startTime, duration)
-    : validatePublicBookingTime(date, startTime, duration, specialOpening);
-  if (!timeValidation.valid) {
-    return NextResponse.json(
-      { error: timeValidation.reason, code: timeValidation.code },
-      { status: 400 },
-    );
-  }
 
   let benefitMode: BookingBenefitMode;
   if (legacyRequest) {
@@ -367,11 +360,25 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     where: { id: stationId },
     select: { 
       id: true, name: true, hourlyRate: true, minDuration: true,
-      isActive: true, hasControllers: true,
+      isActive: true, hasControllers: true, bookingProfile: true,
     }
   });
   if (!station || !station.isActive) {
     return NextResponse.json({ error: 'Station not found or inactive' }, { status: 404 });
+  }
+  const psvr2 = isPsvr2Station(station);
+  const slotStep = stationSlotStep(station);
+  const timeValidation = booking.bookingType === 'OFFLINE'
+    ? validateAdminWalkinTime(startTime, duration, slotStep)
+    : validatePublicBookingTime(date, startTime, duration, specialOpening, slotStep);
+  if (!timeValidation.valid) {
+    return NextResponse.json(
+      { error: timeValidation.reason, code: timeValidation.code },
+      { status: 400 },
+    );
+  }
+  if (psvr2 && (benefitMode !== 'STANDARD' || discount > 0)) {
+    return NextResponse.json({ error: 'Choose standard booking for your PSVR2 package.', code: 'INVALID_BENEFIT' }, { status: 400 });
   }
   if (!meetsStationMinimumDuration(duration, station.minDuration)) {
     return NextResponse.json(
@@ -384,7 +391,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 
   // Recalculate controller charge with current setting price
-  const numControllers = station.hasControllers
+  const numControllers = station.hasControllers && !psvr2
     ? Math.min(3, Math.max(0, Math.trunc(requestedControllers)))
     : 0;
   let controllerUnitPrice = 0;
@@ -396,7 +403,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const sessionCost = station.hourlyRate * duration;
   const controllerCharge = numControllers * controllerUnitPrice * duration;
   const storedDiscount = benefitMode === 'HOUR_PASS' ? 0 : discount;
-  const totalPrice = benefitMode === 'HOUR_PASS'
+  const regularPrice = benefitMode === 'HOUR_PASS'
     ? Math.round(controllerCharge)
     : Math.round((sessionCost + controllerCharge) * (1 - storedDiscount / 100));
   let appliedBenefitType: string | null = null;
@@ -432,7 +439,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (await tx.happyRedemption.findFirst({ where: { bookingId: id } })) throw new BookingUpdateError('Ticket usage changed. Refresh before saving.', 409, 'STALE_EDIT');
       const currentBooking = await tx.booking.findUnique({
         where: { id },
-        include: { userPass: true },
+        include: { userPass: true, station: { select: { bookingProfile: true } } },
       });
       if (!currentBooking) {
         throw new BookingUpdateError('Booking not found', 404);
@@ -449,7 +456,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
         tx.booking.findMany({
           where: { id: { not: id }, date, status: { not: 'CANCELLED' } },
-          select: { stationId: true, startTime: true, endTime: true },
+          select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } },
         }),
       ]);
       if (hasBookingConflict(
@@ -462,9 +469,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
           'STATION_CONFLICT',
         );
       }
-      if (isVenueAtCapacityDuring(
+      if (!psvr2 && isVenueAtCapacityDuring(
         requestedInterval,
-        allBookingsToday,
+        sharedScreenBookings(allBookingsToday),
         capacitySetting?.value,
       )) {
         throw new BookingUpdateError(
@@ -472,6 +479,23 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
           409,
           'VENUE_FULL',
         );
+      }
+
+      let totalPrice = regularPrice;
+      if (psvr2) {
+        const currentStation = await tx.station.findUnique({ where: { id: stationId } });
+        if (!currentStation?.isActive || !isPsvr2Station(currentStation)) {
+          throw new BookingUpdateError('Station not found or inactive.', 404, 'STATION_UNAVAILABLE');
+        }
+        const samePackage = currentBooking.stationId === stationId && currentBooking.duration === duration;
+        const psvr2DiscountPercent = samePackage ? 0 : await loadPsvr2DiscountPercent(tx);
+        const packagePrice = stationSessionPrice({ ...currentStation, psvr2DiscountPercent }, duration);
+        if (packagePrice === null) throw new BookingUpdateError('Choose an available PSVR2 package.', 400, 'INVALID_PACKAGE');
+        totalPrice = samePackage ? currentBooking.totalPrice : packagePrice;
+      }
+      if ((psvr2 || isPsvr2Station(currentBooking.station))
+        && currentBooking.paymentStatus === 'PAID' && totalPrice !== currentBooking.totalPrice) {
+        throw new BookingUpdateError('A paid booking cannot be repriced.', 409, 'PAID_PRICE_CHANGE');
       }
 
       const currentPass = (

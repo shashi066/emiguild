@@ -9,7 +9,7 @@ import { getSpinState } from '../../lib/daily-spin';
 import { claimHappyTicket, configureHappyPool, applyHappyTicket, restoreHappyTicket } from '../../lib/happy-tickets';
 import { activateBankedReset, changeGuildReset } from '../../lib/guild-resets';
 import { rewardTransaction, requireCurrentUser } from '../../lib/november';
-import { continueTowerAttempt, getTowerConfig, pickTowerCard, startTowerAttempt, claimTowerReward } from '../../lib/tower';
+import { continueTowerAttempt, getTowerConfig, getTowerCurrent, pickTowerCard, startTowerAttempt, claimTowerReward } from '../../lib/tower';
 
 const url = process.env.DATABASE_URL ?? '';
 if (url !== process.env.NOVEMBER_TEST_DATABASE_URL || !(url.includes('november-test') || /\/emiguild_november_[a-z0-9_]+(?:\?|$)/.test(url))) throw new Error('Use an explicitly named disposable November database.');
@@ -141,37 +141,98 @@ test('Legendary missed-day reset appears before spinning and commits safely with
   assert.equal(natural.reward.id, legendary.id); assert.equal(natural.legendary.current, 0);
 });
 
-test('Tower last-cleared reward pays once; first-floor loss, legacy run and timeout stay unpaid', async () => {
-  await getTowerConfig(); await setting('tower_enabled', 'true'); await setting('tower_loss_rewards_enabled', 'true');
-  async function run(protection = true) {
+test('Tower red cards pay nothing and historical rewarded losses remain recoverable', async () => {
+  await getTowerConfig();
+  await setting('tower_enabled', 'true');
+  await setting('tower_loss_rewards_enabled', 'true');
+  async function run() {
     const owner = await user();
-    await setting('tower_loss_rewards_enabled', String(protection));
     await prisma.towerToken.create({ data: { userId: owner.id, expiresAt: next(1), earnedAt: now } });
     const attempt = await startTowerAttempt(owner.id, now);
     return { owner, attempt };
   }
   const id = (attemptId: string, level: number, slot: string) => `card_${createHmac('sha256', process.env.TOWER_CARD_SECRET || process.env.AUTH_SECRET || 'tower-dev-secret').update(`${attemptId}:${level}:${slot}`).digest('base64url').slice(0,14)}`;
-  async function pick(ownerId: string, attemptId: string, level: number, safe: boolean) {
+  async function slotForPick(attemptId: string, level: number, safe: boolean) {
     const row = await prisma.towerAttempt.findUniqueOrThrow({ where: { id: attemptId } });
     const red: string[] = JSON.parse(row.redCards)[level - 1];
-    const slot = ['A','B','C'].find(s => safe ? !red.includes(s) : red.includes(s))!;
-    return pickTowerCard(ownerId, attemptId, id(attemptId, level, slot), now);
+    const slot = ['A', 'B', 'C'].find(s => safe ? !red.includes(s) : red.includes(s));
+    assert.ok(slot);
+    return { row, slot, cardId: id(attemptId, level, slot) };
   }
+
+  async function pick(ownerId: string, attemptId: string, level: number, safe: boolean) {
+    const { cardId } = await slotForPick(attemptId, level, safe);
+    return pickTowerCard(ownerId, attemptId, cardId, now);
+  }
+
   const { owner, attempt } = await run();
-  for (let level = 1; level <= 4; level++) { await pick(owner.id, attempt.attemptId, level, true); await continueTowerAttempt(owner.id, attempt.attemptId, level, now); }
+  for (let level = 1; level < 4; level++) {
+    await pick(owner.id, attempt.attemptId, level, true);
+    await continueTowerAttempt(owner.id, attempt.attemptId, level, now);
+  }
+  const fourthFloor = await pick(owner.id, attempt.attemptId, 4, true);
+  assert.ok(fourthFloor.reward);
+  await continueTowerAttempt(owner.id, attempt.attemptId, 4, now);
+  // This row has the fields an already-continued climb stored under the old rules.
+  await prisma.towerAttempt.update({
+    where: { id: attempt.attemptId },
+    data: { lossProtection: true, securedLevel: 4, securedRewardSnapshot: JSON.stringify(fourthFloor.reward) },
+  });
+  const resumed = await getTowerCurrent(owner.id, now);
+  assert.equal(resumed.attempt?.securedReward, null);
+  assert.equal(resumed.attempt?.canClaim, false);
   const loss = await pick(owner.id, attempt.attemptId, 5, false);
-  assert.equal(loss.attempt.status, 'LOST'); assert.equal(loss.attempt.rewardAddedToVault, true);
-  assert.equal(loss.attempt.securedReward?.name, '30 Minutes Gaming');
-  await pick(owner.id, attempt.attemptId, 5, false);
-  await Promise.all([claimTowerReward(owner.id, attempt.attemptId, now), claimTowerReward(owner.id, attempt.attemptId, now)]);
-  assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: attempt.attemptId } }), 1);
-  const first = await run(); await pick(first.owner.id, first.attempt.attemptId, 1, false);
+  assert.equal(loss.attempt.status, 'LOST');
+  assert.equal(loss.attempt.rewardAddedToVault, false);
+  assert.equal(loss.attempt.securedReward, null);
+  assert.deepEqual(await pick(owner.id, attempt.attemptId, 5, false), loss);
+  await assert.rejects(() => claimTowerReward(owner.id, attempt.attemptId, now));
+  assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: attempt.attemptId } }), 0);
+
+  const first = await run();
+  const firstLoss = await pick(first.owner.id, first.attempt.attemptId, 1, false);
+  assert.equal(firstLoss.attempt.rewardAddedToVault, false);
   assert.equal(await prisma.armoryTicket.count({ where: { sourceRefId: first.attempt.attemptId } }), 0);
-  const legacy = await run(false); await pick(legacy.owner.id, legacy.attempt.attemptId, 1, true); await continueTowerAttempt(legacy.owner.id, legacy.attempt.attemptId, 1, now); await pick(legacy.owner.id, legacy.attempt.attemptId, 2, false);
-  assert.equal(await prisma.armoryTicket.count({ where: { sourceRefId: legacy.attempt.attemptId } }), 0);
-  const timed = await run(); await pick(timed.owner.id, timed.attempt.attemptId, 1, true); await continueTowerAttempt(timed.owner.id, timed.attempt.attemptId, 1, now);
-  await assert.rejects(() => pickTowerCard(timed.owner.id, timed.attempt.attemptId, id(timed.attempt.attemptId, 2, 'A'), new Date(timed.attempt.runExpiresAt)), /TOWER_RUN_EXPIRED/);
+
+  const timed = await run();
+  await pick(timed.owner.id, timed.attempt.attemptId, 1, true);
+  await continueTowerAttempt(timed.owner.id, timed.attempt.attemptId, 1, now);
+  const timedCard = await slotForPick(timed.attempt.attemptId, 2, false);
+  await assert.rejects(() => pickTowerCard(timed.owner.id, timed.attempt.attemptId, timedCard.cardId, timedCard.row.runExpiresAt), /TOWER_RUN_EXPIRED/);
   assert.equal(await prisma.armoryTicket.count({ where: { sourceRefId: timed.attempt.attemptId } }), 0);
+
+  const historical = await run();
+  const safe = await pick(historical.owner.id, historical.attempt.attemptId, 1, true);
+  assert.ok(safe.reward);
+  const reward = safe.reward;
+  await continueTowerAttempt(historical.owner.id, historical.attempt.attemptId, 1, now);
+  const historicalCard = await slotForPick(historical.attempt.attemptId, 2, false);
+  await prisma.towerAttempt.update({
+    where: { id: historical.attempt.attemptId },
+    data: {
+      status: 'LOST', lossProtection: true, securedLevel: 1,
+      completedAt: now, claimedAt: now, securedRewardSnapshot: JSON.stringify(reward),
+      resolvedPicks: JSON.stringify([
+        ...JSON.parse(historicalCard.row.resolvedPicks),
+        { level: 2, result: 'LOSS', cardId: historicalCard.cardId, cardSlot: historicalCard.slot, securedReward: reward },
+      ]),
+    },
+  });
+  const ticket = await prisma.armoryTicket.create({
+    data: {
+      userId: historical.owner.id, source: 'TOWER', sourceRefId: historical.attempt.attemptId,
+      code: `TWR-${randomUUID()}`, claimDate: '2026-11-02', claimedAt: now, expiresAt: next(1),
+      rewardSnapshot: JSON.stringify({ rewardType: reward.type, description: reward.name, rewardId: reward.id, value: reward.value }),
+    },
+  });
+  const recovered = await getTowerCurrent(historical.owner.id, now, { recoveryAttemptId: historical.attempt.attemptId });
+  assert.equal(recovered.attempt?.rewardAddedToVault, true);
+  assert.deepEqual(recovered.attempt?.securedReward, reward);
+  assert.equal(recovered.rewardTickets[0]?.id, ticket.id);
+  const replay = await pickTowerCard(historical.owner.id, historical.attempt.attemptId, historicalCard.cardId, historicalCard.row.runExpiresAt);
+  assert.equal(replay.attempt.rewardAddedToVault, true);
+  assert.equal((await claimTowerReward(historical.owner.id, historical.attempt.attemptId, now)).ticket.id, ticket.id);
+  assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: historical.attempt.attemptId } }), 1);
 });
 
 

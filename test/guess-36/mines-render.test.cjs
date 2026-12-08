@@ -6,6 +6,49 @@ const base={mode:'MINES',enabled:true,authenticated:true,serverNow:'2026-11-06T0
 test('Guild Expedition renders 36 accessible tiles and all result states without hidden-board fields',async()=>{const Client=await client();for(const status of [null,'ACTIVE','LOST','COLLECTED','TIMED_OUT','COMPLETED']){const run=status?{id:'fixture',date:base.date,status,version:2,startedAt:base.serverNow,expiresAt:'2026-11-06T06:31:30Z',settledAt:null,tiles:[{index:0,color:'GREEN'}],greens:1,reward:status==='LOST'?null:{type:'GAMING_TIME',name:'15 minutes gaming',value:15},nextReward:null,ticketId:status==='ACTIVE'||status==='LOST'?null:'fixture-ticket'}:null;const html=renderToStaticMarkup(React.createElement(Client,{initialState:{...base,run}}));assert.equal((html.match(/aria-label="Tile \d+/g)||[]).length,36);assert.match(html,/Guild Expedition/);assert.doesNotMatch(html,/mineBoard|mineRules|mineRate/);if(status==='LOST')assert.doesNotMatch(html,/View reward/);if(status==='ACTIVE')assert.match(html,/Collect 15 min/);}});
 test('signed-out, pause, used-day and retry states remain usable',async()=>{const Client=await client();for(const [patch,text]of [[{authenticated:false},'Sign in to play'],[{enabled:false},'New runs are paused'],[{legacyUsedToday:true},'already played']]){const html=renderToStaticMarkup(React.createElement(Client,{initialState:{...base,...patch}}));assert.ok(html.includes(text));if(patch.authenticated===false){assert.equal((html.match(/aria-label="Tile \d+/g)||[]).length,0);assert.doesNotMatch(html,/36 hidden tiles|CURRENT REWARD|Reward Tickets/);}}assert.match(renderToStaticMarkup(React.createElement(Client,{initialError:'Offline'})),/Retry/);});
 
+test('local test mode displays a new test run after a loss when daily and bonus runs are unavailable', async () => {
+ const Client = await client();
+ const eligibility = {
+  unlimitedRetries: true, freeAvailable: false, bonuses: [],
+  review: { claimed: true, date: base.date, nextResetAt: base.nextDayAt, serverNow: base.serverNow },
+ };
+ const run = {
+  id: 'test-run', date: base.date, status: 'LOST', version: 2, startedAt: base.serverNow,
+  expiresAt: '2026-11-06T06:31:30Z', settledAt: base.serverNow, tiles: [{ index: 0, color: 'RED' }], greens: 0,
+  reward: null, nextReward: null, ticketId: null,
+ };
+ const render = current => renderToStaticMarkup(React.createElement(Client, { initialState: { ...base, eligibility, run: current } }));
+ assert.match(render(null), /Play test run/);
+ assert.match(render(run), /Play again · test run/);
+ assert.match(render(run), /Testing mode · Unlimited retries/);
+});
+
+test('the counter shows hidden color totals on fresh, active and finished boards', async () => {
+ const Client = await client();
+ const board = [
+  ...Array(5).fill('RED'), ...Array(5).fill('GREEN'), ...Array(26).fill('YELLOW'),
+ ].map((color, index) => ({ index, color }));
+ const run = {
+  id: 'fixture', date: base.date, status: 'ACTIVE', version: 2, startedAt: base.serverNow,
+  expiresAt: '2026-11-06T06:31:30Z', settledAt: null, tiles: [board[5], board[10]], greens: 1,
+  reward: null, nextReward: null, ticketId: null,
+ };
+ for (const [current, expected] of [
+  [null, [5, 5, 26]],
+  [run, [5, 4, 25]],
+  [{ ...run, status: 'LOST', tiles: [...run.tiles, board[0]] }, [4, 4, 25]],
+  [{ ...run, status: 'LOST', tiles: board }, [0, 0, 0]],
+ ]) {
+  const html = renderToStaticMarkup(React.createElement(Client, { initialState: { ...base, run: current } }));
+  const counter = html.match(/aria-label="Remaining tiles">(.+?)<\/div>/)?.[1];
+  assert.ok(counter);
+  const counts = [...counter.matchAll(/(Red|Green|Yellow) <strong[^>]*><span[^>]*><span class="remainingDigit">(\d+)<\/span>/g)];
+  assert.deepEqual(counts.map(([, color, count]) => `${color} ${count}`),
+   ['Red', 'Green', 'Yellow'].map((color, index) => `${color} ${expected[index]}`));
+  assert.doesNotMatch(counter, /%|odds|streak|data-count-roll/i);
+ }
+});
+
 test('revealed tiles pair an icon with a text word, and shared reward tickets replace player history',async()=>{
  const Client=await client();const run={id:'fixture',date:base.date,status:'COLLECTED',version:2,startedAt:base.serverNow,expiresAt:'2026-11-06T06:31:30Z',settledAt:base.serverNow,tiles:[{index:0,color:'GREEN'},{index:10,color:'YELLOW'}],greens:1,reward:{type:'GAMING_TIME',name:'15 minutes gaming',value:15},nextReward:null,ticketId:'ticket',ticket:{id:'ticket',status:'UNUSED',expiresAt:'2026-11-07T18:30:00Z'}};
  const html=renderToStaticMarkup(React.createElement(Client,{initialState:{...base,run,rewardTickets:[{id:'ticket',expiresAt:run.ticket.expiresAt,reward:run.reward}]}}));

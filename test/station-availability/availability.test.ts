@@ -225,7 +225,7 @@ test('uses weekday and weekend public opening hours', () => {
     bookings: [],
     venueCapacity: 2,
     date: '2026-07-28',
-    currentTime: '15:59',
+    currentTime: '12:59',
   });
   const weekend = buildLiveStationAvailability({
     stations,
@@ -242,7 +242,7 @@ test('uses weekday and weekend public opening hours', () => {
     currentTime: '23:00',
   });
 
-  assert.equal(weekday.publicHours.opensAt, '16:00');
+  assert.equal(weekday.publicHours.opensAt, '13:00');
   assert.equal(weekday.publicOpen, false);
   assert.equal(weekend.publicHours.opensAt, '11:00');
   assert.equal(weekend.publicOpen, true);
@@ -273,6 +273,25 @@ test('excludes inactive stations and falls back to capacity two', () => {
     availability.stations.some((station) => station.id === 'inactive'),
     false,
   );
+});
+
+test('live availability keeps the PSVR2 headset and shared screens independent', () => {
+  const vr = { id: 'psvr2', name: 'PSVR2', bookingProfile: 'PSVR2', hasControllers: false, position: 4 };
+  const firstScreen = { stationId: 'ps5-a', startTime: '17:00', endTime: '18:00' };
+  const secondScreen = { ...firstScreen, stationId: 'ps5-b' };
+  const headset = { stationId: vr.id, startTime: '17:15', endTime: '17:30' };
+  const view = (bookings: typeof firstScreen[]) => buildLiveStationAvailability({
+    stations: [...stations, vr], bookings, venueCapacity: 2, date: '2026-07-28', currentTime: '17:20',
+  });
+
+  const fullScreens = view([firstScreen, secondScreen]);
+  assert.equal(fullScreens.venue.freeScreens, 0);
+  assert.equal(fullScreens.stations.find(station => station.id === vr.id)?.state, 'AVAILABLE');
+
+  const occupiedHeadset = view([firstScreen, headset]);
+  assert.equal(occupiedHeadset.venue.freeScreens, 1);
+  assert.equal(occupiedHeadset.stations.find(station => station.id === 'racing')?.state, 'AVAILABLE');
+  assert.equal(occupiedHeadset.stations.find(station => station.id === vr.id)?.state, 'OCCUPIED');
 });
 
 test('returns only public station and timing fields', () => {

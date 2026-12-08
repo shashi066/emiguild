@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Prisma } from '@prisma/client';
-import { DEFAULT_HOME_POPUP, parseHomePopup, popupActionHref, validateHomePopup } from '../../lib/home-popup';
+import {
+  createPsvr2PopupPreset, DEFAULT_HOME_POPUP, normalizePopupLink, parseHomePopup, popupActionHref, resolveHomePopup, validateHomePopup,
+} from '../../lib/home-popup';
 import { DEFAULT_GUILD_MEMBERSHIP_PLANS } from '../../lib/guild-membership';
 import { listPriceFor } from '../../lib/pass-catalog';
 import {
@@ -15,6 +17,7 @@ import { loadPassPricing } from '../../lib/pass-pricing';
 const plans = [DEFAULT_GUILD_MEMBERSHIP_PLANS.GUILD_HERO, DEFAULT_GUILD_MEMBERSHIP_PLANS.GUILD_MASTER];
 const rates = { ps5: 150, racing: 300 };
 const byId = (offers: PassOffer[]) => Object.fromEntries(offers.map(offer => [offer.id, offer]));
+const homePopupStartingRate = (...args: Parameters<typeof resolveHomePopup>) => resolveHomePopup(...args).startingRate;
 
 test('missing or malformed popup settings fall back to the default GTA slide', () => {
   assert.deepEqual(parseHomePopup(undefined), DEFAULT_HOME_POPUP);
@@ -32,11 +35,80 @@ test('older saves keep their GTA fields and drop retired deal fields', () => {
   assert.equal(Object.hasOwn(saved, 'dealEnabled'), false);
 });
 
+test('a PSVR2 campaign restores the previous announcement or falls back to GTA defaults', () => {
+  const original = {
+    ...DEFAULT_HOME_POPUP,
+    title: 'GTA Weekend',
+    enabled: false,
+    prices: [{ label: '90 min', amount: 350 }],
+    whatsappMessage: 'Reserve GTA for the weekend.',
+  };
+  const campaign = { campaign: 'psvr2', title: 'Try PlayStation VR2', enabled: true, subtitle: '' };
+
+  assert.deepEqual(parseHomePopup(JSON.stringify({ ...campaign, previousAnnouncement: JSON.stringify(original) })), original);
+  assert.deepEqual(parseHomePopup(JSON.stringify(campaign)), DEFAULT_HOME_POPUP);
+  assert.deepEqual(parseHomePopup(JSON.stringify({ ...campaign, previousAnnouncement: '{broken' })), DEFAULT_HOME_POPUP);
+});
+
 test('the GTA slide validates its button settings', () => {
   assert.equal(validateHomePopup({ ...DEFAULT_HOME_POPUP, whatsappNumber: '99895abc' }).ok, false);
   assert.equal(validateHomePopup({ ...DEFAULT_HOME_POPUP, prices: Array(7).fill({ label: 'x', amount: 1 }) }).ok, false);
   assert.equal(popupActionHref({ ...DEFAULT_HOME_POPUP, actionType: 'link', linkUrl: 'https://emiguildwars.in/' }), 'https://emiguildwars.in/');
   assert.match(popupActionHref(DEFAULT_HOME_POPUP) ?? '', /^https:\/\/wa\.me\/919989562474\?text=/);
+});
+
+test('relative station booking links remain portable while external links still require HTTP(S)', () => {
+  const bookingLink = '/book?station=psvr2%20lounge&package=trial';
+  assert.equal(normalizePopupLink(bookingLink), bookingLink);
+  assert.equal(normalizePopupLink('emiguildwars.in'), 'https://emiguildwars.in/');
+  for (const invalid of ['/book', '/book?station=', '/passes?station=psvr2', '//example.org/book?station=psvr2', '/\\example.org/book?station=psvr2', 'javascript:alert(1)']) {
+    assert.equal(normalizePopupLink(invalid), '', invalid);
+  }
+});
+
+test('the PSVR2 preset uses the cheapest configured session and keeps prices live', () => {
+  const headset = { id: 'psvr2 lounge', bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify({ trial: 200, standard: 180, extended: 450 }) };
+  const config = createPsvr2PopupPreset(headset);
+  assert.ok(config);
+  assert.equal(config.title, 'PlayStation VR2');
+  assert.equal(config.buttonLabel, 'Book PSVR2');
+  assert.equal(config.linkUrl, '/book?station=psvr2%20lounge&package=standard');
+  assert.deepEqual(config.prices, []);
+  assert.deepEqual(validateHomePopup(config), { ok: true, config });
+  assert.equal(popupActionHref(config), config.linkUrl);
+  assert.deepEqual(homePopupStartingRate(config, [headset]), { minutes: 30, price: 180 });
+  const updated = { ...headset, psvr2Rates: JSON.stringify({ trial: 150, standard: 250, extended: 450 }) };
+  const live = resolveHomePopup({ ...config, linkUrl: config.linkUrl + '&date=2026-12-20#slots' }, [updated]);
+  assert.deepEqual(live.startingRate, { minutes: 15, price: 150 });
+  assert.equal(new URL(live.config.linkUrl, 'https://emiguild.in').searchParams.get('package'), 'trial');
+  assert.match(live.config.linkUrl, /&date=2026-12-20#slots$/);
+  assert.equal(resolveHomePopup(config, [{ ...headset, isActive: false }]).config.enabled, false);
+  assert.equal(resolveHomePopup(config, []).config.enabled, false);
+  assert.equal(resolveHomePopup({ ...config, title: 'Winter headset offer' }, []).config.enabled, false);
+  assert.equal(resolveHomePopup({ ...config, title: 'Station offer', linkUrl: '/book?station=screen' }, []).config.enabled, true);
+  assert.equal(createPsvr2PopupPreset(), null);
+  assert.equal(createPsvr2PopupPreset({ ...headset, bookingProfile: 'STANDARD' }), null);
+  assert.equal(createPsvr2PopupPreset({ ...headset, psvr2Rates: '{invalid' }), null);
+});
+
+test('the popup shows the live minimum PSVR2 price with the matching session duration', () => {
+  const config = { ...DEFAULT_HOME_POPUP, actionType: 'link' as const, prices: [], linkUrl: 'https://emiguild.in/book?station=psvr2&package=trial' };
+  const headset = { id: 'psvr2', bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify({ trial: 150, standard: 250, extended: 450 }) };
+  const live = resolveHomePopup(config, [{ ...headset, psvr2DiscountPercent: 50 }]);
+  assert.deepEqual(live.startingRate, {
+    minutes: 15, price: 75, regularPrice: 150, discountPercent: 50,
+  });
+  assert.deepEqual(homePopupStartingRate(config, [{ ...headset, psvr2DiscountPercent: 20 }]), {
+    minutes: 15, price: 120, regularPrice: 150, discountPercent: 20,
+  });
+  assert.deepEqual(homePopupStartingRate(config, [{ ...headset, psvr2DiscountPercent: 0 }]), { minutes: 15, price: 150 });
+  const updated = { ...headset, psvr2Rates: JSON.stringify({ trial: 200, standard: 180, extended: 450 }) };
+  assert.deepEqual(homePopupStartingRate(config, [updated]), { minutes: 30, price: 180 });
+  assert.equal(homePopupStartingRate(config, [{ ...headset, id: 'different-station' }]), null);
+  assert.equal(homePopupStartingRate(config, [{ ...headset, psvr2Rates: '{invalid' }]), null);
+  assert.equal(homePopupStartingRate({ ...config, linkUrl: 'https://emiguild.in/games?station=psvr2' }, [headset]), null);
+  assert.equal(homePopupStartingRate({ ...config, linkUrl: 'https://another-venue.example/book?station=psvr2' }, [headset]), null);
+  assert.equal(homePopupStartingRate({ ...config, prices: [{ label: 'Custom', amount: 175 }] }, [headset]), null);
 });
 
 test('deal settings: missing means on with hour passes; anything unreadable means no deal', () => {

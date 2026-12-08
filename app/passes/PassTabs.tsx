@@ -11,7 +11,8 @@ type Tab = { id: PassTab; label: string; offerIds: string[]; content: ReactNode 
  * PassCheckout scrolls to the card, so popup, sign-in and payment-return links keep working.
  */
 export function PassTabs({ tabs, initialTab }: { tabs: Tab[]; initialTab: PassTab }) {
-  const [active, setActive] = useState(initialTab);
+  const [selectedTab, setActive] = useState(initialTab);
+  const active = tabs.some(tab => tab.id === selectedTab) ? selectedTab : tabs[0].id;
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const latestTabs = useRef(tabs);
   latestTabs.current = tabs;

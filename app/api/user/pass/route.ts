@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { isGuildMembershipType } from '@/lib/guild-membership';
+import { loadCachedGuildMembershipPlans } from '@/lib/public-catalog-cache';
 
 // GET /api/user/pass — get current user's active pass
 export async function GET(req: NextRequest) {
@@ -52,7 +53,16 @@ export async function GET(req: NextRequest) {
     );
     const pass = firstPass ?? null;
 
-    return NextResponse.json({ pass, passes: activePasses });
+    const plans = includeHistory && activePasses.some(owned => isGuildMembershipType(owned.passType))
+      ? await loadCachedGuildMembershipPlans()
+      : [];
+    const passes = includeHistory
+      ? activePasses.map(owned => ({
+        ...owned,
+        canRenewMembership: plans.some(plan => plan.type === owned.passType && plan.isActive),
+      }))
+      : activePasses;
+    return NextResponse.json({ pass, passes });
   } catch (err) {
     console.error('[/api/user/pass] DB error:', err);
     return NextResponse.json({ pass: null, passes: [] });

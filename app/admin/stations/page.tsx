@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { Monitor, Plus, CheckCircle, XCircle, Edit2, AlertCircle, X, Clock } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
+import { getPsvr2Packages, isPsvr2Station, PSVR2_PACKAGES, PSVR2_PROFILE, readPsvr2Rates, type StationBookingProfile } from '@/lib/station-booking';
 
-type Station = {
+type Station = StationBookingProfile & {
   id: string;
   name: string;
   description: string;
@@ -31,9 +32,12 @@ const MIN_DURATION_OPTIONS = [
 type FormData = {
   name: string; description: string; specs: string;
   hourlyRate: string; position: string; minDuration: string; hasControllers: boolean;
+  bookingProfile: string;
+  psvr2Rates: Record<(typeof PSVR2_PACKAGES)[number]['key'], string>;
 };
 const EMPTY_FORM: FormData = {
   name: '', description: '', specs: '', hourlyRate: '', position: '', minDuration: '1', hasControllers: true,
+  bookingProfile: 'STANDARD', psvr2Rates: { trial: '150', standard: '300', extended: '600' },
 };
 
 export default function AdminStationsPage() {
@@ -44,6 +48,7 @@ export default function AdminStationsPage() {
   const [form, setForm] = useState<FormData>(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const psvr2 = form.bookingProfile === PSVR2_PROFILE;
 
   const fetchStations = async () => {
     setLoading(true);
@@ -67,6 +72,7 @@ export default function AdminStationsPage() {
 
   const openEdit = (station: Station) => {
     setEditStation(station);
+    const rates = readPsvr2Rates(station.psvr2Rates);
     setForm({
       name: station.name,
       description: station.description,
@@ -75,6 +81,10 @@ export default function AdminStationsPage() {
       position: String(station.position),
       minDuration: String(station.minDuration ?? 1),
       hasControllers: station.hasControllers ?? true,
+      bookingProfile: station.bookingProfile ?? 'STANDARD',
+      psvr2Rates: rates ? {
+        trial: String(rates.trial), standard: String(rates.standard), extended: String(rates.extended),
+      } : EMPTY_FORM.psvr2Rates,
     });
     setError('');
     setShowModal(true);
@@ -91,6 +101,9 @@ export default function AdminStationsPage() {
         minDuration: parseFloat(form.minDuration),
         hasControllers: form.hasControllers,
         position: parseInt(form.position) || 0,
+        psvr2Rates: psvr2 ? {
+          trial: Number(form.psvr2Rates.trial), standard: Number(form.psvr2Rates.standard), extended: Number(form.psvr2Rates.extended),
+        } : undefined,
       };
       if (editStation) {
         const res = await fetch(`/api/stations/${editStation.id}`, {
@@ -98,14 +111,14 @@ export default function AdminStationsPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) { setError('Failed to update station.'); return; }
+        if (!res.ok) { setError((await res.json().catch(() => ({}))).error ?? 'Failed to update station.'); return; }
       } else {
         const res = await fetch('/api/stations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) { setError('Failed to create station.'); return; }
+        if (!res.ok) { setError((await res.json().catch(() => ({}))).error ?? 'Failed to create station.'); return; }
       }
       setShowModal(false);
       fetchStations();
@@ -183,7 +196,7 @@ export default function AdminStationsPage() {
                 <div className="station-description">{station.description}</div>
                 <div className="station-specs">{station.specs}</div>
                 {/* Min duration badge */}
-                {station.minDuration && station.minDuration < 1 && (
+                {!isPsvr2Station(station) && station.minDuration && station.minDuration < 1 && (
                   <div style={{ marginTop: 6, display: 'inline-flex', alignItems: 'center', gap: 5,
                     padding: '3px 8px', borderRadius: 999, fontSize: '0.7rem', fontWeight: 700,
                     background: 'rgba(245,158,11,0.1)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.3)',
@@ -192,7 +205,7 @@ export default function AdminStationsPage() {
                   </div>
                 )}
                 {/* No controllers badge */}
-                {station.hasControllers === false && (
+                {!isPsvr2Station(station) && station.hasControllers === false && (
                   <div style={{ marginTop: 6, marginLeft: 6, display: 'inline-flex', alignItems: 'center', gap: 5,
                     padding: '3px 8px', borderRadius: 999, fontSize: '0.7rem', fontWeight: 700,
                     background: 'rgba(239,68,68,0.08)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.25)',
@@ -202,8 +215,12 @@ export default function AdminStationsPage() {
                 )}
                 <div className="station-footer">
                   <div>
+                    {isPsvr2Station(station) ? getPsvr2Packages(station).map(pkg => (
+                      <div key={pkg.key}>{pkg.minutes} min · {formatCurrency(pkg.price)}</div>
+                    )) : <>
                     <div className="station-price">{formatCurrency(station.hourlyRate)}</div>
                     <div className="station-price-label">per hour</div>
+                    </>}
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
@@ -259,6 +276,14 @@ export default function AdminStationsPage() {
             {error && <div className="alert alert-error"><AlertCircle size={16} />{error}</div>}
 
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+              {!editStation && <div className="form-group">
+                <label className="form-label" htmlFor="station-profile">Booking profile</label>
+                <select id="station-profile" className="form-input" value={form.bookingProfile}
+                  onChange={e => setForm({ ...form, bookingProfile: e.target.value })}>
+                  <option value="STANDARD">Shared screen station</option>
+                  <option value={PSVR2_PROFILE}>Dedicated PSVR2</option>
+                </select>
+              </div>}
               <div className="form-group">
                 <label className="form-label" htmlFor="station-name">Station Name</label>
                 <input id="station-name" type="text" className="form-input" placeholder="e.g. Racing Simulator Pro"
@@ -278,18 +303,29 @@ export default function AdminStationsPage() {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)' }}>
-                <div className="form-group">
+                {!psvr2 && <div className="form-group">
                   <label className="form-label" htmlFor="station-rate">Hourly Rate (₹)</label>
                   <input id="station-rate" type="number" className="form-input" placeholder="100"
                     value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: e.target.value })} required min={1} />
-                </div>
+                </div>}
                 <div className="form-group">
                   <label className="form-label" htmlFor="station-pos">Position</label>
                   <input id="station-pos" type="number" className="form-input" placeholder="1"
-                    value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} min={1} />
+                    value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} min={0} />
                 </div>
               </div>
 
+              {psvr2 && <fieldset>
+                <legend className="form-label">PSVR2 regular prices</legend>
+                {PSVR2_PACKAGES.map(pkg => <div key={pkg.key} className="form-group">
+                  <label className="form-label" htmlFor={`station-price-${pkg.key}`}>{pkg.minutes} min (₹)</label>
+                  <input id={`station-price-${pkg.key}`} className="form-input" type="number" min={1} step={1} required
+                    value={form.psvr2Rates[pkg.key]}
+                    onChange={e => setForm({ ...form, psvr2Rates: { ...form.psvr2Rates, [pkg.key]: e.target.value } })} />
+                </div>)}
+              </fieldset>}
+
+              {!psvr2 && <>
               {/* Minimum booking duration */}
               <div className="form-group">
                 <label className="form-label" htmlFor="station-min-duration">
@@ -356,6 +392,7 @@ export default function AdminStationsPage() {
                   </button>
                 </div>
               </div>
+              </>}
 
               <div style={{ display: 'flex', gap: 'var(--space-sm)', marginTop: 'var(--space-sm)' }}>
                 <button type="button" className="btn btn-ghost" style={{ flex: 1 }} onClick={() => setShowModal(false)}>

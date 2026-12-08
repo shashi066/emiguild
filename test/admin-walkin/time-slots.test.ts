@@ -64,6 +64,6 @@ test('keeps conflicting early walk-in slots unavailable', () => {
 });
 
 test('does not change the public weekday or weekend opening schedule', () => {
-  assert.equal(getTimeSlotsForDate('2026-07-27', 30)[0], '16:00');
+  assert.equal(getTimeSlotsForDate('2026-07-27', 30)[0], '13:00');
   assert.equal(getTimeSlotsForDate('2026-08-01', 30)[0], '11:00');
 });

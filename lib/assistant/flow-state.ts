@@ -2,11 +2,11 @@ import { z } from 'zod';
 import type { GuidedState, GuidedOption, GuidedTask } from '@/types/assistant';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const time = z.string().regex(/^(?:[01]\d|2[0-3]):[03]0$/);
+const time = z.string().regex(/^(?:[01]\d|2[0-3]):(?:00|15|30|45)$/);
 export const guidedStateSchema = z.object({
   task: z.enum(['HOME', 'BOOK', 'NEXT', 'BOOKINGS', 'SPIN', 'GAMES', 'PRICES']),
   stationId: z.string().min(1).max(100).optional(), stationQuery: z.string().max(80).optional(),
-  date: date.optional(), startTime: time.optional(), duration: z.number().min(0.5).max(12).multipleOf(0.5).optional(),
+  date: date.optional(), startTime: time.optional(), duration: z.number().min(0.25).max(12).multipleOf(0.25).optional(),
   extraControllers: z.number().int().min(0).max(3).optional(), notes: z.string().trim().max(160).optional(),
   gameChosen: z.boolean().optional(), benefitMode: z.enum(['STANDARD', 'HOUR_PASS', 'GUILD']).optional(),
   hourPassId: z.string().max(100).optional(), appliedBenefitType: z.string().max(80).optional(),

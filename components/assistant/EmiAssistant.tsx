@@ -14,6 +14,7 @@ import { changeSelection, dateLabel, timeLabel, priceLabel, guidedStateSchema, H
 import { AssistantEventParser } from '@/lib/assistant/stream';
 import { clearChatMemory, readChatMemory, writeChatMemory } from '@/lib/assistant/chat-memory';
 import { CHAT_DISPLAY_LIMIT, CHAT_HISTORY_LIMIT } from '@/lib/assistant/chat-limits';
+import { formatSessionDuration, isPsvr2Station, PSVR2_PACKAGES } from '@/lib/station-booking';
 
 const HOME: GuidedView = { state: { task: 'HOME' }, title: 'What would you like to do?', options: HOME_OPTIONS };
 const PENDING = 'emi-assistant-pending';
@@ -33,7 +34,7 @@ function Confirmation({ card, busy, confirm }: { card: AssistantCard; busy: bool
     {quote && <dl className="emi-details">
       <div><dt>Station</dt><dd>{quote.stationName}</dd></div>
       <div><dt>When</dt><dd>{dateLabel(quote.date)} · {timeLabel(quote.startTime)}–{timeLabel(quote.endTime)} IST</dd></div>
-      <div><dt>Duration</dt><dd>{quote.duration} hr</dd></div>
+      <div><dt>Duration</dt><dd>{formatSessionDuration(quote.duration)}</dd></div>
       <div><dt>Extra controllers</dt><dd>{quote.extraControllers} · {priceLabel(quote.controllerCharge)}</dd></div>
       <div><dt>Benefit</dt><dd>{quote.benefitLabel}</dd></div>
       {quote.notes && <div><dt>Game request</dt><dd>{quote.notes}</dd></div>}
@@ -58,16 +59,34 @@ function NextFilters({ view, busy, navigate }: { view: GuidedView; busy: boolean
   const [duration, setDuration] = useState(initial.duration ?? 1);
   const [quantity, setQuantity] = useState(initial.quantity ?? 1);
   const [afterTime, setAfterTime] = useState(initial.afterTime ?? '');
+  const stationOptions = view.nextFilters!.stations;
+  const vr = isPsvr2Station(stationOptions.find(station => station.id === filter));
+  const durations = vr ? PSVR2_PACKAGES.map(pkg => pkg.minutes / 60)
+    : Array.from({ length: 24 }, (_, i) => (i + 1) / 2);
+  const timeStep = vr ? 15 : 30;
+  const afterTimes = Array.from({ length: 24 * 60 / timeStep }, (_, index) => {
+    const minutes = index * timeStep;
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  });
   return <form className="emi-fields" onSubmit={(event) => {
     event.preventDefault();
     const stationId = view.nextFilters!.stations.some((s) => s.id === filter) ? filter : undefined;
     navigate({ task: 'NEXT', search: true, stationId, stationQuery: stationId ? undefined : filter || undefined, date, duration, quantity, afterTime: afterTime || undefined });
   }}>
-    <label>Station<select value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">Any station</option><option value="ps5">PS5 stations</option><option value="racing">Racing stations</option>{view.nextFilters!.stations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+    <label>Station<select value={filter} onChange={(event) => {
+      const next = event.target.value;
+      const isVr = isPsvr2Station(stationOptions.find(station => station.id === next));
+      setFilter(next);
+      if (isVr) { setDuration(0.25); setQuantity(1); }
+      else {
+        if (duration === 0.25) setDuration(1);
+        if (afterTime && !/:(00|30)$/.test(afterTime)) setAfterTime('');
+      }
+    }}><option value="">Any station</option><option value="ps5">PS5 stations</option><option value="racing">Racing stations</option>{stationOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
     <label>From date<select value={date} onChange={(e) => setDate(e.target.value)}>{view.nextFilters!.dates.map((d) => <option key={d} value={d}>{dateLabel(d, view.nextFilters!.dates[0])}</option>)}</select></label>
-    <label>After time<select value={afterTime} onChange={(e) => setAfterTime(e.target.value)}><option value="">Any time</option>{Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`).map((time) => <option key={time} value={time}>{timeLabel(time)}</option>)}</select></label>
-    <label>Duration<select value={duration} onChange={(e) => setDuration(Number(e.target.value))}>{Array.from({ length: 24 }, (_, i) => (i + 1) / 2).map((d) => <option key={d} value={d}>{d} hr</option>)}</select></label>
-    <label>Stations needed<select value={quantity} onChange={(e) => setQuantity(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((q) => <option key={q} value={q}>{q}</option>)}</select></label>
+    <label>After time<select value={afterTimes.includes(afterTime) ? afterTime : ''} onChange={(e) => setAfterTime(e.target.value)}><option value="">Any time</option>{afterTimes.map((time) => <option key={time} value={time}>{timeLabel(time)}</option>)}</select></label>
+    <label>Duration<select value={duration} onChange={(e) => setDuration(Number(e.target.value))}>{durations.map((d) => <option key={d} value={d}>{formatSessionDuration(d)}</option>)}</select></label>
+    <label>Stations needed<select disabled={vr} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((q) => <option key={q} value={q}>{q}</option>)}</select></label>
     <button className="btn btn-primary" disabled={busy}>Find slots</button>
   </form>;
 }

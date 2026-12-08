@@ -15,11 +15,211 @@ async function route(entry) {
   const result=await build({entryPoints:[entry],bundle:true,platform:'node',format:'cjs',packages:'external',write:false,plugins:[{name:'safe-handler-fixtures',setup(b){
     b.onResolve({filter:/^@\/auth$/},()=>({path:'session',namespace:'fixture'}));
     b.onResolve({filter:/^next\/server$/},()=>({path:'response',namespace:'fixture'}));
-    b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path==='session'?'export const auth=async()=>globalThis.__bookingFixtureSession;':`export {NextRequest,NextResponse} from ${JSON.stringify(require.resolve('next/server'))};export const after=()=>{};`,loader:'js',resolveDir:process.cwd()}));
+    b.onResolve({filter:/^next\/cache$/},()=>({path:'cache',namespace:'fixture'}));
+    b.onResolve({filter:/^@\/lib\/notify$/},()=>({path:'notify',namespace:'fixture'}));
+    const fixtures = {
+      session: 'export const auth=async()=>globalThis.__bookingFixtureSession;',
+      cache: `export * from ${JSON.stringify(require.resolve('next/cache'))};export const revalidateTag=()=>{};export const unstable_cache=(read)=>read;`,
+      notify: 'export const notifyAdminNewBooking=async()=>{};export const notifyUserNewBooking=async()=>{};',
+      response: `export {NextRequest,NextResponse} from ${JSON.stringify(require.resolve('next/server'))};export const after=()=>{};`,
+    };
+    b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:fixtures[args.path],loader:'js',resolveDir:process.cwd()}));
   }}]});
   const filename=path.join(process.cwd(),'booking-fixture-route.cjs');const mod=new Module(filename,module);mod.filename=filename;mod.paths=module.paths;mod._compile(result.outputFiles[0].text,filename);return mod.exports;
 }
 const req=(method,body,origin='http://localhost')=>new NextRequest('http://localhost/api/bookings',{method,headers:{'Content-Type':'application/json',origin},body:JSON.stringify(body)});
+test('PSVR2 bookings use the saved promotion and preserve existing totals when it changes', async (t) => {
+  const capacityKey = { key: 'venue_capacity' };
+  const promotionKey = { key: 'psvr2_promotion' };
+  const [previousCapacity, previousPromotion] = await Promise.all([
+    prisma.setting.findUnique({ where: capacityKey }),
+    prisma.setting.findUnique({ where: promotionKey }),
+  ]);
+  try {
+    const [create, update, walkin, freeze, slots, stations, stationList, settings, assistant] = await Promise.all([
+      route('app/api/bookings/route.ts'),
+      route('app/api/bookings/[id]/route.ts'),
+      route('app/api/admin/walkin/route.ts'),
+      route('app/api/admin/freeze/route.ts'),
+      route('app/api/slots/route.ts'),
+      route('app/api/stations/[id]/route.ts'),
+      route('app/api/stations/route.ts'),
+      route('app/api/admin/settings/route.ts'),
+      route('lib/assistant/quote.ts'),
+    ]);
+    const suffix = randomUUID();
+    const customer = await prisma.user.create({ data: { name: 'VR fixture', email: `vr-${suffix}@example.test`, password: 'test-only' } });
+    const admin = await prisma.user.create({ data: { name: 'VR staff fixture', email: `vr-staff-${suffix}@example.test`, password: 'test-only', role: 'ADMIN' } });
+    const screen = await prisma.station.create({ data: { name: 'Shared screen fixture', description: 'test', specs: 'test', hourlyRate: 100 } });
+    const otherScreen = await prisma.station.create({ data: { name: 'Second shared screen fixture', description: 'test', specs: 'test', hourlyRate: 100 } });
+    const regularRates = { trial: 150, standard: 300, extended: 600 };
+    const headset = await prisma.station.create({ data: {
+      name: 'Headset fixture', description: 'test', specs: 'test', hourlyRate: regularRates.extended, minDuration: 0.25, hasControllers: false,
+      bookingProfile: 'PSVR2', psvr2Rates: JSON.stringify(regularRates),
+    } });
+    await prisma.setting.upsert({ where: capacityKey, create: { ...capacityKey, value: '1' }, update: { value: '1' } });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T18:29:59Z') });
+    const date = '2027-01-05';
+    const trial = { stationId: headset.id, date, startTime: '14:15', duration: 0.25, expectedPackagePrice: 75 };
+    const use = (account, role = 'USER') => { globalThis.__bookingFixtureSession = { user: { id: account.id, role } }; };
+    const response = async (request, status) => {
+      const result = await request;
+      const body = await result.json();
+      assert.equal(result.status, status, JSON.stringify(body));
+      return body;
+    };
+    const post = (handler, payload, status) => response(handler.POST(req('POST', payload)), status);
+    const getSlots = async (id) => (await response(slots.GET(new NextRequest(`http://localhost/api/slots?stationId=${id}&date=${date}`)), 200)).bookings;
+    const setPromotion = (value, status = 200) => response(settings.PUT(req('PUT', [{ ...promotionKey, value: JSON.stringify(value) }])), status);
+    const getStations = async () => (await response(stationList.GET(), 200)).stations;
+
+    use(customer);
+    await setPromotion({ enabled: true, percent: 50 }, 403);
+    use(admin, 'ADMIN');
+    await setPromotion({ enabled: true, percent: 50.5 }, 400);
+    await setPromotion({ enabled: true, percent: 100 }, 400);
+    await setPromotion({ enabled: true, percent: 50 });
+
+    use(customer);
+    const publicStations = await getStations();
+    assert.equal(publicStations.find(station => station.id === headset.id).psvr2DiscountPercent, 50);
+    assert.equal(publicStations.find(station => station.id === screen.id).psvr2DiscountPercent, undefined);
+    assert.equal((await post(create, { ...trial, date: '2027-01-31' }, 400)).code, 'DATE_OUT_OF_RANGE');
+    const first = (await post(create, trial, 201)).booking;
+    assert.equal(first.totalPrice, 75);
+    assert.equal(first.endTime, '14:30');
+    assert.deepEqual(await getSlots(otherScreen.id), []);
+    await post(create, { stationId: screen.id, date, startTime: '14:00', duration: 1 }, 201);
+    assert.equal((await post(create, { stationId: otherScreen.id, date, startTime: '14:00', duration: 1 }, 409)).code, 'VENUE_FULL');
+    assert.equal((await post(create, trial, 409)).code, 'STATION_CONFLICT');
+    assert.equal((await post(create, { ...trial, startTime: '14:30', duration: 0.5, expectedPackagePrice: 150 }, 201)).booking.totalPrice, 150);
+    assert.equal((await post(create, { ...trial, startTime: '15:00', duration: 1, expectedPackagePrice: 300 }, 201)).booking.totalPrice, 300);
+    assert.equal((await post(create, { ...trial, startTime: '16:00', duration: 0.75 }, 400)).code, 'INVALID_PACKAGE');
+    assert.equal((await post(create, { stationId: screen.id, date, startTime: '16:15', duration: 0.25 }, 400)).code, 'INVALID_SLOT_INTERVAL');
+    assert.ok((await getSlots(headset.id)).every(slot => slot.status !== 'CAPACITY_BLOCKED'));
+
+    const stationParams = { params: Promise.resolve({ id: headset.id }) };
+    const rates = { ...regularRates, trial: 180 };
+    await response(stations.PATCH(req('PATCH', { psvr2Rates: rates }), stationParams), 403);
+    use(admin, 'ADMIN');
+    await response(stations.PATCH(req('PATCH', { psvr2Rates: { ...rates, trial: 0 } }), stationParams), 400);
+    const rateUpdate = await response(stations.PATCH(req('PATCH', { psvr2Rates: rates }), stationParams), 200);
+    assert.deepEqual(JSON.parse(rateUpdate.station.psvr2Rates), rates);
+    use(customer);
+    assert.equal((await post(create, { ...trial, startTime: '16:00' }, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await post(create, { ...trial, startTime: '16:00', expectedPackagePrice: 90 }, 201)).booking.totalPrice, 90);
+
+    use(admin, 'ADMIN');
+    const frozen = (await post(freeze, { ...trial, startTime: '16:15' }, 201)).frozen;
+    assert.equal(frozen.endTime, '16:30');
+    assert.ok((await getSlots(headset.id)).some(slot => slot.startTime === '16:15' && slot.status === 'BLOCKED'));
+    assert.ok((await getSlots(otherScreen.id)).every(slot => slot.startTime !== '16:15'));
+    const walkinBooking = (await post(walkin, { ...trial, customerName: 'VR walk-in fixture', startTime: '14:00', expectedPackagePrice: 90 }, 201)).booking;
+    assert.equal(walkinBooking.totalPrice, 90);
+    await response(stations.PATCH(req('PATCH', { psvr2Rates: regularRates }), stationParams), 200);
+
+    t.mock.timers.setTime(Date.parse('2026-12-31T18:30:00Z'));
+    use(customer);
+    const afterMidnight = (await post(create, { ...trial, startTime: '17:00' }, 201)).booking;
+    assert.equal(afterMidnight.totalPrice, 75);
+    const quoteDraft = { stationId: headset.id, date, startTime: '17:15', duration: 0.25, extraControllers: 0,
+      benefitMode: 'STANDARD', notes: null, hourPassId: null, appliedBenefitType: null };
+    assert.equal((await assistant.quoteBooking(customer.id, quoteDraft)).totalPrice, 75);
+
+    use(admin, 'ADMIN');
+    await setPromotion({ enabled: false, percent: 50 });
+    use(customer);
+    assert.equal((await getStations()).find(station => station.id === headset.id).psvr2DiscountPercent, 0);
+    assert.equal((await assistant.quoteBooking(customer.id, quoteDraft)).totalPrice, 150);
+    assert.equal((await post(create, { ...trial, startTime: '17:15' }, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await post(create, { ...trial, startTime: '17:15', expectedPackagePrice: 150 }, 201)).booking.totalPrice, 150);
+    assert.equal((await post(create, { ...trial, startTime: '17:30', duration: 0.5, expectedPackagePrice: 300 }, 201)).booking.totalPrice, 300);
+    assert.equal((await post(create, { ...trial, startTime: '18:00', duration: 1, expectedPackagePrice: 600 }, 201)).booking.totalPrice, 600);
+
+    use(admin, 'ADMIN');
+    const moved = (await response(update.PUT(req('PUT', {
+      ...trial, startTime: '16:30', requestId: randomUUID(), expectedUpdatedAt: first.updatedAt, benefitMode: 'STANDARD',
+    }), { params: Promise.resolve({ id: first.id }) }), 200)).booking;
+    assert.equal(moved.totalPrice, 75);
+    assert.equal(moved.endTime, '16:45');
+
+    await setPromotion({ enabled: true, percent: 25 });
+    const newWalkin = { ...trial, customerName: 'VR walk-in fixture', startTime: '16:45' };
+    assert.equal((await post(walkin, newWalkin, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await post(walkin, { ...newWalkin, expectedPackagePrice: 112 }, 201)).booking.totalPrice, 112);
+    const editDraft = { ...trial, startTime: '19:00', duration: 0.5, requestId: randomUUID(),
+      expectedUpdatedAt: afterMidnight.updatedAt, benefitMode: 'STANDARD' };
+    const editParams = { params: Promise.resolve({ id: afterMidnight.id }) };
+    const submitEdit = (expectedPackagePrice, status) => response(update.PUT(req('PUT', { ...editDraft, expectedPackagePrice }), editParams), status);
+    assert.equal((await submitEdit(150, 409)).code, 'PRICE_CHANGED');
+    assert.equal((await submitEdit(225, 200)).booking.totalPrice, 225);
+
+    await prisma.booking.update({ where: { id: first.id }, data: { paymentStatus: 'PAID' } });
+    const legacyMove = await response(update.PUT(req('PUT', {
+      stationId: screen.id, date, startTime: '19:00', duration: 1,
+    }), { params: Promise.resolve({ id: first.id }) }), 409);
+    assert.equal(legacyMove.code, 'PAID_PRICE_CHANGE');
+    const retained = await prisma.booking.findUniqueOrThrow({ where: { id: first.id } });
+    assert.equal(retained.stationId, headset.id);
+    assert.equal(retained.totalPrice, 75);
+  } finally {
+    delete globalThis.__bookingFixtureSession;
+    if (previousCapacity) await prisma.setting.update({ where: capacityKey, data: { value: previousCapacity.value } });
+    else await prisma.setting.deleteMany({ where: capacityKey });
+    if (previousPromotion) await prisma.setting.update({ where: promotionKey, data: { value: previousPromotion.value } });
+    else await prisma.setting.deleteMany({ where: promotionKey });
+    await prisma.$disconnect();
+    if (globalThis.prisma) await globalThis.prisma.$disconnect();
+  }
+});
+
+test('an owned membership still discounts bookings while its plan is hidden', async t => {
+  const key = 'guild_membership_plans';
+  const saved = await prisma.setting.findUnique({ where: { key } });
+  try {
+    const [bookings, history, assistant] = await Promise.all([
+      route('app/api/bookings/route.ts'),
+      route('app/api/user/pass/route.ts'),
+      route('lib/assistant/quote.ts'),
+    ]);
+    const value = JSON.stringify({ GUILD_HERO: { isActive: false }, GUILD_MASTER: { isActive: false } });
+    await prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-08T05:30:00Z') });
+    const owner = await prisma.user.create({ data: {
+      name: 'Membership owner', email: `${randomUUID()}@example.test`, password: 'fixture',
+      passes: { create: { passType: 'GUILD_HERO', totalHours: 0, price: 499, status: 'ACTIVE',
+        purchasedAt: new Date('2026-12-01T00:00:00Z'), expiresAt: new Date('2026-12-31T00:00:00Z') } },
+    } });
+    const station = await prisma.station.create({ data: { name: 'Membership PS5', description: 'test', specs: 'test', hourlyRate: 160 } });
+    globalThis.__bookingFixtureSession = { user: { id: owner.id, role: 'USER' } };
+    const owned = await history.GET(new NextRequest('http://localhost/api/user/pass?history=1'));
+    assert.equal(owned.status, 200);
+    const [pass] = (await owned.json()).passes;
+    assert.equal(pass.passType, 'GUILD_HERO');
+    assert.equal(pass.status, 'ACTIVE');
+    assert.equal(pass.canRenewMembership, false);
+    // A weekend booking exercises a Guild benefit without the weekday hour-pass rule.
+    const draft = { stationId: station.id, date: '2026-12-12', startTime: '14:00', duration: 1, extraControllers: 0,
+      benefitMode: 'GUILD', appliedBenefitType: 'GUILD_HERO' };
+    const quote = await assistant.quoteBooking(owner.id, draft);
+    assert.equal(quote.totalPrice, 80);
+    const response = await bookings.POST(req('POST', draft));
+    assert.equal(response.status, 201, await response.clone().text());
+    const { booking } = await response.json();
+    assert.equal(booking.totalPrice, 80);
+    assert.equal(booking.appliedBenefitType, 'GUILD_HERO');
+    await prisma.setting.update({ where: { key }, data: { value: JSON.stringify({ GUILD_HERO: { isActive: true } }) } });
+    const visible = await history.GET(new NextRequest('http://localhost/api/user/pass?history=1'));
+    assert.equal((await visible.json()).passes[0].canRenewMembership, true);
+  } finally {
+    delete globalThis.__bookingFixtureSession;
+    if (saved) await prisma.setting.update({ where: { key }, data: { value: saved.value } });
+    else await prisma.setting.deleteMany({ where: { key } });
+    await prisma.$disconnect();
+    if (globalThis.prisma) await globalThis.prisma.$disconnect();
+  }
+});
+
 test('Happy Ticket booking handlers atomically price, replay, revalidate, restore and protect history',async()=>{
   try{
     const create=await route('app/api/bookings/route.ts');const update=await route('app/api/bookings/[id]/route.ts');const lookup=await route('app/api/admin/happy-tickets/customer/route.ts');const receipts=await route('app/api/rewards/receipts/[operation]/[requestId]/route.ts');
@@ -126,15 +326,22 @@ test('Happy claim/reset handlers preserve recovery and expose compact admin refi
   }finally{delete globalThis.__bookingFixtureSession;await prisma.$disconnect();if(globalThis.prisma)await globalThis.prisma.$disconnect();}
 });
 
-test('generic settings editor cannot expose or overwrite ticket eligibility',async()=>{
+test('admin settings protect ticket eligibility and reject the retired Tower switch',async()=>{
   const admin=await prisma.user.create({data:{name:'Settings admin',email:`settings-${randomUUID()}@example.test`,password:'fixture',role:'ADMIN'}});
   globalThis.__bookingFixtureSession={user:{id:admin.id,role:'ADMIN'}};
   const settings=await route('app/api/admin/settings/route.ts');
+  const switches=await route('app/api/admin/happy-tickets/route.ts');
+  const retiredKey='tower_loss_rewards_enabled';
+  await prisma.setting.upsert({where:{key:retiredKey},create:{key:retiredKey,value:'false'},update:{value:'false'}});
   const before=await prisma.setting.findUnique({where:{key:'happy_ticket_config'}});
   const response=await settings.PUT(req('PUT',[{key:'happy_ticket_config',value:'{}'}]));
   assert.equal(response.status,400);
   const listing=await (await settings.GET()).json();
   assert.ok(!listing.settings.some(s=>s.key==='happy_ticket_config'));
+  assert.ok(!listing.settings.some(s=>s.key===retiredKey));
   assert.equal((await prisma.setting.findUnique({where:{key:'happy_ticket_config'}}))?.value,before?.value);
+  assert.equal((await settings.PUT(req('PUT',[{key:retiredKey,value:'true'}]))).status,400);
+  assert.equal((await switches.POST(req('POST',{kind:'FLAG',input:{key:retiredKey,enabled:true}}))).status,400);
+  assert.equal((await prisma.setting.findUnique({where:{key:retiredKey}}))?.value,'false');
   await prisma.$disconnect();
 });

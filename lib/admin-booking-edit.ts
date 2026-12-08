@@ -11,6 +11,8 @@ import { loadActiveSpecialOpening } from './special-opening-server';
 import { hasBookingConflict, isVenueAtCapacityDuring, meetsStationMinimumDuration } from './booking-availability';
 import { addHours } from './utils';
 import { audit, receipt, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
+import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from './station-booking';
+import { loadPsvr2DiscountPercent } from './psvr2-promotion-server';
 
 export const happyBookingInclude = {
   user: { select: { id: true, name: true, email: true } }, station: true, userPass: true,
@@ -80,18 +82,31 @@ export async function editHappyBooking(actorId: string, bookingId: string, raw: 
       if (touchesHappy && benefitChanged && current.paymentStatus === 'PAID') throw new RewardError('PAID_PRICE_CHANGE', 'A paid booking cannot change ticket benefits.', 409);
       const station = await tx.station.findUnique({ where: { id: body.stationId } });
       if (!station?.isActive || !meetsStationMinimumDuration(body.duration, station.minDuration)) throw new RewardError('INVALID_STATION', 'Station or minimum duration is invalid.');
+      const psvr2 = isPsvr2Station(station);
+      const slotStep = stationSlotStep(station);
+      if (psvr2 && (mode !== 'STANDARD' || (body.discount ?? 0) > 0)) {
+        throw new RewardError('INVALID_BENEFIT', 'Choose standard booking for your PSVR2 package.');
+      }
       if (!station.hasControllers && controllers > 0) throw new RewardError('INVALID_CONTROLLERS', 'This station does not support extra controllers.');
       const time = current.bookingType === 'OFFLINE' && !ticketId
-        ? validateAdminWalkinTime(body.startTime, body.duration)
-        : validatePublicBookingTime(body.date, body.startTime, body.duration, opening);
+        ? validateAdminWalkinTime(body.startTime, body.duration, slotStep)
+        : validatePublicBookingTime(body.date, body.startTime, body.duration, opening, slotStep);
       if (!time.valid) throw new RewardError('INVALID_TIME', time.reason);
+      const samePsvr2Package = psvr2 && body.stationId === current.stationId && body.duration === current.duration;
+      const psvr2DiscountPercent = psvr2 && !samePsvr2Package ? await loadPsvr2DiscountPercent(tx) : 0;
+      const currentSessionPrice = stationSessionPrice({ ...station, psvr2DiscountPercent }, body.duration);
+      if (currentSessionPrice === null) throw new RewardError('INVALID_PACKAGE', 'Choose an available PSVR2 package.');
+      const sessionPrice = samePsvr2Package ? current.totalPrice : currentSessionPrice;
+      if (psvr2 && !samePsvr2Package && body.expectedPackagePrice !== undefined && body.expectedPackagePrice !== sessionPrice) {
+        throw new RewardError('PRICE_CHANGED', 'The PSVR2 price changed. Review the current price before saving.', 409);
+      }
       const endTime = addHours(body.startTime, body.duration);
       const [others, capacity, controller] = await Promise.all([
-        tx.booking.findMany({ where: { id: { not: bookingId }, date: body.date, status: { not: 'CANCELLED' } }, select: { stationId: true, startTime: true, endTime: true } }),
+        tx.booking.findMany({ where: { id: { not: bookingId }, date: body.date, status: { not: 'CANCELLED' } }, select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } } }),
         tx.setting.findUnique({ where: { key: 'venue_capacity' } }), tx.setting.findUnique({ where: { key: 'controller_price' } }),
       ]);
       const interval = { startTime: body.startTime, endTime };
-      if (hasBookingConflict(interval, others.filter(b => b.stationId === body.stationId)) || isVenueAtCapacityDuring(interval, others, capacity?.value)) throw new RewardError('BOOKING_CONFLICT', 'This session is unavailable.', 409);
+      if (hasBookingConflict(interval, others.filter(b => b.stationId === body.stationId)) || (!psvr2 && isVenueAtCapacityDuring(interval, sharedScreenBookings(others), capacity?.value))) throw new RewardError('BOOKING_CONFLICT', 'This session is unavailable.', 409);
       if (mode !== 'STANDARD' && mode !== 'GUILD' && ((body.discount ?? 0) !== 0 || body.appliedBenefitType)) throw new RewardError('BENEFIT_STACKING', 'Choose only one booking benefit.');
       if (mode !== 'HOUR_PASS' && body.hourPassId) throw new RewardError('BENEFIT_STACKING', 'Choose only one booking benefit.');
       if (mode !== 'GUILD' && body.appliedBenefitType) throw new RewardError('BENEFIT_STACKING', 'Choose only one booking benefit.');
@@ -126,7 +141,7 @@ export async function editHappyBooking(actorId: string, bookingId: string, raw: 
         }
       }
       const controllerCharge = controllers * Number(controller?.value ?? 0) * body.duration;
-      const totalPrice = mode === 'HOUR_PASS' ? Math.round(controllerCharge) : Math.round((station.hourlyRate * body.duration + controllerCharge) * (1 - discount / 100) - happyDiscount);
+      const totalPrice = mode === 'HOUR_PASS' ? Math.round(controllerCharge) : Math.round((sessionPrice + controllerCharge) * (1 - discount / 100) - happyDiscount);
       if (current.paymentStatus === 'PAID' && totalPrice !== current.totalPrice) throw new RewardError('PAID_PRICE_CHANGE', 'A paid booking cannot be repriced.', 409);
       for (const update of calculateHourPassUsageUpdates({ currentPass: current.passHoursDeducted > 0 ? current.userPass : null, currentPassHours: current.passHoursDeducted, selectedPass, selectedHours: selectedPass ? body.duration : 0, now })) {
         await tx.userPass.update({ where: { id: update.id }, data: { usedHours: update.usedHours, status: update.status } });

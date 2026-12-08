@@ -1,6 +1,6 @@
 // Optional local verification tooling: install embedded-postgres outside the repo,
 // then set NOVEMBER_PG_MODULE to its dist/index.js. No production URL is read.
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -46,6 +46,13 @@ try {
   await client.query(readFileSync('prisma/migrations/20261029010000_happy_settings/migration.sql', 'utf8'));
   await client.query(readFileSync('prisma/migrations/20261106000000_guess36_mines/migration.sql', 'utf8'));
   await client.query(readFileSync('prisma/migrations/20261109000000_reward_updates/migration.sql', 'utf8'));
+  const migrations = 'prisma/migrations';
+  const laterMigrations = readdirSync(migrations, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name > '20261109000000_reward_updates')
+    .map(entry => entry.name).sort();
+  for (const directory of laterMigrations) {
+    await client.query(readFileSync(path.join(migrations, directory, 'migration.sql'), 'utf8'));
+  }
   const settings = JSON.parse((await client.query("SELECT value FROM settings WHERE key='happy_ticket_config'")).rows[0].value);
   if (settings.version !== 7 || settings.config.stationIds[0] !== 'baseline-station') throw new Error('Configuration preservation failed.');
   const personal = (await client.query(`SELECT "happyAvailable", to_char("happyLastClaimedAt", 'YYYY-MM-DD HH24:MI:SS') AS cooldown FROM users WHERE id='baseline-user'`)).rows[0];

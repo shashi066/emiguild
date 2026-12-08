@@ -1,8 +1,8 @@
 import { unstable_cache, revalidateTag } from 'next/cache';
 import { prisma } from '@/lib/prisma';
-import { normalizeGuildMembershipPlans } from '@/lib/guild-membership';
 import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { lowestPayAsYouGoRates, type PayAsYouGoRates } from '@/lib/pass-offers';
+import { PSVR2_PROFILE } from '@/lib/station-booking';
 
 // Shared server-side cache for public catalogue data that changes about weekly. Admin saves clear it
 // at once; the 24-hour revalidation only bounds edits made outside the admin screens. A stale entry is
@@ -25,7 +25,7 @@ const cachedGames = unstable_cache(
 );
 const cachedRates = unstable_cache(
   async () => lowestPayAsYouGoRates(await prisma.station.findMany({
-    where: { isActive: true },
+    where: { isActive: true, bookingProfile: { not: PSVR2_PROFILE } },
     select: { hourlyRate: true, hasControllers: true },
   })),
   [RATES_TAG],
@@ -47,7 +47,7 @@ export async function loadCachedGuildMembershipPlans() {
     return await cachedPlans();
   } catch (error) {
     console.error('[guild-membership] Failed to load plan settings:', error);
-    return normalizeGuildMembershipPlans(null);
+    return [];
   }
 }
 

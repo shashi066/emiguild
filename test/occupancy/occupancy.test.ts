@@ -55,6 +55,13 @@ test("clips to reporting hours, supports partial hours, and rejects malformed in
     15,
   );
 });
+test("includes earlier weekday check-ins once the 1 PM schedule starts", () => {
+  const date = "2026-12-07";
+  const result = report([booking({ date, startTime: "13:00", endTime: "14:30" })], date);
+  assert.equal(result.summary.occupiedMinutes, 90);
+  assert.equal(result.summary.availableMinutes, 1200);
+  assert.equal(result.heatmap[0].cells.find(cell => cell.hour === 13)?.occupiedMinutes, 60);
+});
 test("merges station overlap and caps simultaneous screens, not total hours", () => {
   assert.equal(
     report([booking(), booking({ startTime: "17:00", endTime: "19:00" })])
