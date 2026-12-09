@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -369,56 +369,65 @@ export function StationAvailabilityBoard({ mode }: { mode: 'public' | 'admin' })
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [loading,      setLoading]      = useState(true);
   const [refreshError, setRefreshError] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    let disposed        = false;
+    const panel = panelRef.current;
+    const observePanel = mode === 'public' && panel && typeof IntersectionObserver !== 'undefined';
+    let panelNearby = !observePanel;
+    let disposed = false;
     let timer: number | undefined;
-    let requestInFlight = false;
+    let request: AbortController | undefined;
+    let lastRequestAt = -Infinity;
+    const shouldRefresh = () => panelNearby && document.visibilityState === 'visible';
 
     const loadAvailability = async () => {
-      if (requestInFlight) return;
-      requestInFlight = true;
+      const now = performance.now();
+      if (!shouldRefresh() || request || now - lastRequestAt < 5_000) return;
+      const controller = new AbortController();
+      request = controller;
+      lastRequestAt = now;
       try {
-        const res  = await fetch('/api/stations/availability', { cache: 'no-store' });
+        const res = await fetch('/api/stations/availability', { cache: 'no-store', signal: controller.signal });
         if (!res.ok) throw new Error('Failed');
         const data = await res.json() as AvailabilityResponse;
         if (!disposed) { setAvailability(data); setRefreshError(false); }
       } catch {
         if (!disposed) setRefreshError(true);
       } finally {
-        requestInFlight = false;
-        if (!disposed)  setLoading(false);
+        request = undefined;
+        if (!disposed) setLoading(false);
       }
     };
 
-    const startPolling = () => {
-      if (timer !== undefined) window.clearInterval(timer);
-      timer = undefined;
-      if (document.visibilityState === 'visible') {
-        timer = window.setInterval(loadAvailability, 60_000);
+    const syncPolling = () => {
+      if (shouldRefresh()) {
+        void loadAvailability();
+        timer ??= window.setInterval(loadAvailability, 60_000);
+      } else if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
       }
     };
 
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') void loadAvailability();
-      startPolling();
-    };
-    const handleFocus = () => {
-      if (document.visibilityState === 'visible') void loadAvailability();
-    };
-
-    void loadAvailability();
-    startPolling();
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleFocus);
+    const observer = observePanel ? new IntersectionObserver(([entry]) => {
+      panelNearby = entry.isIntersecting;
+      syncPolling();
+    }, { rootMargin: '120px 0px' }) : undefined;
+    if (observer && panel) observer.observe(panel);
+    syncPolling();
+    document.addEventListener('visibilitychange', syncPolling);
+    window.addEventListener('focus', syncPolling);
 
     return () => {
       disposed = true;
+      request?.abort();
+      observer?.disconnect();
       if (timer !== undefined) window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', syncPolling);
+      window.removeEventListener('focus', syncPolling);
     };
-  }, []);
+  }, [mode]);
 
   // ── Build board content ──────────────────────────────────────────────────────
   const board = (() => {
@@ -524,6 +533,7 @@ export function StationAvailabilityBoard({ mode }: { mode: 'public' | 'admin' })
   if (mode === 'public') {
     return (
       <section
+        ref={panelRef}
         id="live-station-availability"
         className="station-availability-band"
         aria-label="Live station availability"

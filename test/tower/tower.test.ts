@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import { prisma } from '../../lib/prisma';
-import { checkInBooking, getArmoryState, getArmoryToday, redeemArmoryTicket } from '../../lib/armory';
+import { checkInBooking, getArmoryConsumedSets, getArmoryState, getArmoryToday, redeemArmoryTicket } from '../../lib/armory';
 import {
   DEFAULT_TOWER_RED_CARDS_PER_FLOOR,
   DEFAULT_TOWER_REWARDS,
@@ -25,6 +25,7 @@ import {
   normalizeTowerRewards,
   normalizeTowerRedCardsPerFloor,
   pickTowerCard,
+  redeemTowerRewardTicket,
   searchTowerUsers,
   startTowerAttempt,
   towerRewardName,
@@ -563,9 +564,16 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
         claimTowerReward(owner.id, first.attemptId, claimNow),
         claimTowerReward(owner.id, first.attemptId, claimNow),
       ]);
-      assert.equal(retry.ticket.id, claim.ticket.id);
-      assert.equal(claim.ticket.expiresAt.toISOString(), consumed.token.expiresAt.toISOString());
-      assert.match(claim.ticket.code, /^TWR-[A-F0-9]{24}$/);
+      assert.equal(claim.ticket, null);
+      assert.ok(claim.playTimeCredit);
+      assert.equal(claim.playTimeCredit.minutes, 10);
+      assert.equal(claim.playTimeCredit.expiresAt, '2030-08-21T18:30:00.000Z');
+      const claimHistory = await getTowerAdminHistory({ query: owner.email, status: 'REWARD_CLAIMED', now: claimNow });
+      assert.equal(claimHistory.items[0]?.claimedRewardName, '10 Minutes Gaming');
+      assert.equal(claimHistory.items[0]?.rewardTicket, null);
+      assert.deepEqual(retry.playTimeCredit, claim.playTimeCredit);
+      const lateRetry = await claimTowerReward(owner.id, first.attemptId, consumed.token.expiresAt);
+      assert.deepEqual(lateRetry.playTimeCredit, claim.playTimeCredit);
       assert.equal(claim.attempt.status, 'CLAIMED');
       assertTerminalReveal(claim.attempt);
       const recoveredClaim = await getTowerCurrent(owner.id, baseNow, { recoveryAttemptId: first.attemptId });
@@ -582,7 +590,7 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
           source: 'TOWER',
           sourceRefId: `tower-list-${suffix}`,
           claimDate: getArmoryToday(baseNow),
-          expiresAt: claim.ticket.expiresAt,
+          expiresAt: consumed.token.expiresAt,
         },
       });
       const expiredTowerTicket = await prisma.armoryTicket.create({
@@ -603,18 +611,20 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       assert.equal(refreshedClaim.attempt, null);
       assert.deepEqual(
         new Set(refreshedClaim.rewardTickets.map((ticket) => ticket.id)),
-        new Set([claim.ticket.id, secondVisibleTicket.id]),
+        new Set([secondVisibleTicket.id]),
       );
       assert.ok(refreshedClaim.rewardTickets.every((ticket) => {
         assert.deepEqual(Object.keys(ticket).sort(), ['expiresAt', 'id', 'reward']);
         return !JSON.stringify(ticket).includes('"code"');
       }));
       assert.equal(refreshedClaim.rewardTickets.some((ticket) => ticket.id === expiredTowerTicket.id), false);
-      assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: first.attemptId } }), 1);
+      const claimSource = { source: 'TOWER', sourceRefId: first.attemptId };
+      assert.equal(await prisma.playTimeCredit.count({ where: claimSource }), 1);
+      assert.equal(await prisma.armoryTicket.count({ where: claimSource }), 0);
 
-      const beforeExpiry = new Date(claim.ticket.expiresAt.getTime() - 1);
-      assert.equal((await redeemArmoryTicket(claim.ticket.id, beforeExpiry)).status, 'REDEEMED');
-      assert.equal((await getTowerCurrent(owner.id, beforeExpiry)).rewardTickets.some((ticket) => ticket.id === claim.ticket.id), false);
+      const beforeExpiry = new Date(secondVisibleTicket.expiresAt.getTime() - 1);
+      assert.equal((await redeemArmoryTicket(secondVisibleTicket.id, beforeExpiry)).status, 'REDEEMED');
+      assert.equal((await getTowerCurrent(owner.id, beforeExpiry)).rewardTickets.some((ticket) => ticket.id === secondVisibleTicket.id), false);
 
       const armoryTicket = await prisma.armoryTicket.create({
         data: {
@@ -627,6 +637,9 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
         },
       });
       const nextCalendarDay = new Date(baseNow.getTime() + 23 * oneHour);
+      const artifactHistory = await getArmoryConsumedSets(armoryTicket.claimDate);
+      assert.ok(artifactHistory.some(ticket => ticket.id === armoryTicket.id));
+      assert.ok(artifactHistory.every(ticket => ticket.id !== secondVisibleTicket.id && ticket.id !== expiredTowerTicket.id));
       await assert.rejects(() => redeemArmoryTicket(armoryTicket.id, nextCalendarDay), /TICKET_EXPIRED/);
       assert.equal((await redeemArmoryTicket(armoryTicket.id, baseNow)).status, 'REDEEMED');
 
@@ -699,6 +712,7 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       assert.equal((await getTowerCurrent(owner.id, baseNow, { recoveryAttemptId: attempt.attemptId })).attempt, null);
       await assert.rejects(() => claimTowerReward(lossUser.id, attempt.attemptId, baseNow), TowerError);
       assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: attempt.attemptId } }), 0);
+      assert.equal(await prisma.playTimeCredit.count({ where: { source: 'TOWER', sourceRefId: attempt.attemptId } }), 0);
       assert.notEqual((await startTowerAttempt(lossUser.id, baseNow)).attemptId, attempt.attemptId);
     });
 
@@ -728,7 +742,30 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
         (error: TowerError) => error.code === 'ACTIVE_ATTEMPT_EXISTS',
       );
       const completeDeadline = new Date(result.attempt.runExpiresAt);
-      await claimTowerReward(completeUser.id, attempt.attemptId, new Date(completeDeadline.getTime() - 1));
+      const completion = await claimTowerReward(completeUser.id, attempt.attemptId, new Date(completeDeadline.getTime() - 1));
+      assert.ok(completion.ticket);
+      assert.equal(JSON.parse(completion.ticket.rewardSnapshot).rewardType, 'PASS');
+      assert.equal(JSON.parse(completion.ticket.rewardSnapshot).description, 'Bronze Pass');
+      assert.equal(completion.playTimeCredit, null);
+      const replay = await claimTowerReward(completeUser.id, attempt.attemptId, completeDeadline);
+      assert.equal(replay.ticket?.id, completion.ticket.id);
+      const historyQuery = { query: completeUser.email, status: 'REWARD_CLAIMED', now: completeDeadline };
+      const history = await getTowerAdminHistory(historyQuery);
+      assert.deepEqual(history.items[0]?.rewardTicket, { id: completion.ticket.id, name: 'Bronze Pass', expiresAt: completion.ticket.expiresAt, status: 'Available' });
+      const ticketId = completion.ticket.id;
+      await assert.rejects(() => redeemTowerRewardTicket(ticketId, completeUser.id), { code: 'FORBIDDEN' });
+      await assert.rejects(() => redeemTowerRewardTicket(ticketId, admin.id, () => completion.ticket!.expiresAt), { code: 'TICKET_EXPIRED' });
+      const otherTicket = await prisma.armoryTicket.findFirst({ where: { source: 'ARMORY' }, select: { id: true } });
+      assert.ok(otherTicket);
+      await assert.rejects(() => redeemTowerRewardTicket(otherTicket.id, admin.id), { code: 'TICKET_NOT_FOUND' });
+      const fulfilled = await Promise.all([
+        redeemTowerRewardTicket(ticketId, admin.id, () => completeDeadline),
+        redeemTowerRewardTicket(ticketId, admin.id, () => completeDeadline),
+      ]);
+      assert.deepEqual(fulfilled, [{ id: ticketId, status: 'Redeemed' }, { id: ticketId, status: 'Redeemed' }]);
+      assert.equal((await prisma.passPurchase.count({ where: { userId: completeUser.id } })), 0);
+      assert.equal((await getTowerAdminHistory(historyQuery)).items[0]?.rewardTicket?.status, 'Redeemed');
+      await assert.rejects(() => redeemArmoryTicket(completion.ticket!.id, completeDeadline), /TICKET_REDEEMED/);
       assert.notEqual((await startTowerAttempt(completeUser.id, completeDeadline)).attemptId, attempt.attemptId);
     });
 

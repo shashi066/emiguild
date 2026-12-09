@@ -24,6 +24,7 @@ export function Navbar() {
       ? pathname === '/'
       : pathname === path || pathname.startsWith(path + '/');
 
+  const vaultLink = { href: '/vault', label: 'Vault', icon: <Shield size={15} /> };
   const existingNavLinks = [
     { href: '/',           label: 'Home',        icon: null },
     { href: '/book',       label: 'Book a Slot', icon: <Calendar size={15} /> },
@@ -31,7 +32,7 @@ export function Navbar() {
     { href: '/daily-spin', label: 'Guild Spin',   icon: <RotateCw size={15} /> },
     { href: '/guess-36', label: 'Guess 36',   icon: <Target size={15} /> },
     { href: '/draws',      label: '🎁 Guild Drop', icon: null },
-    ...(session ? [{ href: '/vault', label: 'Vault', icon: <Shield size={15} /> }] : []),
+    ...(session ? [vaultLink] : []),
     ...(session ? [{ href: '/my-bookings', label: 'My Bookings', icon: <BookOpen size={15} /> }] : []),
     ...(isAdmin  ? [{ href: '/admin',      label: 'Admin',       icon: <LayoutDashboard size={15} /> }] : []),
   ];
@@ -44,7 +45,7 @@ export function Navbar() {
   ];
 
   const desktopAccountLinks = [
-    ...(session ? [{ href: '/vault', label: 'Vault', icon: <Shield size={15} /> }] : []),
+    ...(session ? [vaultLink] : []),
     ...(session ? [{ href: '/my-bookings', label: 'My Bookings', icon: <BookOpen size={15} /> }] : []),
     ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: <LayoutDashboard size={15} /> }] : []),
   ];
@@ -52,6 +53,7 @@ export function Navbar() {
   const mobileNavLinks = [
     { href: '/',            label: 'Home',        icon: null },
     { href: '/book',        label: 'Book a Slot', icon: <Calendar size={15} /> },
+    ...(session ? [vaultLink] : []),
     { href: '/games',       label: 'Games',       icon: <Gamepad2 size={15} /> },
     { href: '/passes',      label: 'Passes',      icon: <Award size={15} /> },
     { href: '/watch-party', label: 'Watch Party', icon: <Tv size={15} /> },
@@ -63,7 +65,7 @@ export function Navbar() {
     { href: '/daily-spin',  label: 'Guild Spin',  icon: <RotateCw size={15} /> },
     { href: '/draws',       label: '🎁 Guild Drop', icon: null },
     { href: '/tournaments', label: 'Tournament',  icon: <Trophy size={15} /> },
-    ...desktopAccountLinks,
+    ...desktopAccountLinks.filter(link => link.href !== vaultLink.href),
   ];
 
   const closeMobile = () => setMobileOpen(false);

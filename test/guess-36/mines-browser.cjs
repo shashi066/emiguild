@@ -49,8 +49,11 @@ async function login(context,user) {
  await context.request.post(base+'/api/auth/callback/credentials',{form:{csrfToken:csrf.csrfToken,email:user.email,password,callbackUrl:base},headers:{origin:base}});
  const session=await(await context.request.get(base+'/api/auth/session')).json();assert.equal(session.user?.id,user.id);
 }
-async function member(seed,viewport={width:375,height:812},reduced=false) {
+async function member(seed,viewport={width:375,height:812},reduced=false,tokenCount=seed ? 0 : 1) {
  const user=await prisma.user.create({data:{name:'Expedition browser fixture',email:`expedition-${randomUUID()}@example.test`,password:await bcrypt.hash(password,4)}});
+ for (let index = 0; index < tokenCount; index++) {
+  await prisma.guess36Token.create({ data: { userId: user.id, source: 'ADMIN', sourceRefId: randomUUID(), earnedAt: new Date(), expiresAt: new Date(Date.now() + 86400000) } });
+ }
  let entry;
  if(seed) {
   const round=await prisma.guess36Round.upsert({where:{roundDate:today()},create:{roundDate:today(),minesSnapshot:JSON.stringify(rules)},update:{}});
@@ -62,19 +65,39 @@ async function member(seed,viewport={width:375,height:812},reduced=false) {
  const context=await browser.newContext({viewport,reducedMotion:reduced?'reduce':'no-preference'});await context.addInitScript(traceLoader);await login(context,user);
  const page=await context.newPage();const saveTrace=await traceExpedition(page,dir,`game-${++tracedPages}`);traceSaves.push(saveTrace);page.on('pageerror',e=>errors.push(e.message));page.on('console',message=>{if(message.type()==='error'&&/element type is invalid|lazy element type|ChunkLoadError/i.test(message.text()))errors.push(message.text());});
  // Terminal fixtures exercise explicit recovery, matching the production contract.
- if(entry && entry.mineStatus!=='ACTIVE') await page.route('**/api/guess-36/current',route=>route.continue({url:base+'/api/guess-36/current?recover='+entry.id}));
+ const recover = entry && entry.mineStatus !== 'ACTIVE';
+ if (recover) await page.route('**/api/guess-36/current',route=>route.continue({url:base+'/api/guess-36/current?recover='+entry.id}));
  let documents=0,reads=0,posts=0;
  page.on('request',r=>{if(r.isNavigationRequest()&&r.resourceType()==='document')documents++;if(r.url().includes('/api/guess-36/current'))reads++;if(r.method()==='POST'&&/guess-36\/(reveal|collect)/.test(r.url()))posts++;});
- const entryCheck=page.waitForResponse(response=>response.url().includes('/api/guess-36/current')).then(()=>Date.now());
- await page.goto(base+'/guess-36');await page.getByRole('heading',{name:'Guild Expedition',exact:true}).waitFor({state:'visible',timeout:30000});const checkedAt=await entryCheck;await page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh Guild Expedition"]').disabled);
+ await page.goto(base+'/guess-36');
+ await page.getByRole('heading',{name:'Guild Expedition',exact:true}).waitFor({state:'visible',timeout:30000});
+ if (recover) {
+  const checked = page.waitForResponse(response => response.url().includes('/api/guess-36/current'));
+  await returnToTab(page);
+  await checked;
+ }
+ await waitForGameIdle(page);
  const intros=await page.evaluate(()=>window.__brandLoaderMounts);
  assert.ok(intros<=1,'route fetching and the game must share one intro');
- if(seed)assert.ok(Date.now()-checkedAt<1500,'known run recovery must not wait for the five-second intro');
- else assert.equal(intros,1,'a fresh account must retain the five-second intro');
+ if(!recover)assert.equal(reads,0,'a fresh page should use its server-rendered game state');
+ if(!seed)assert.equal(intros,1,'a fresh account must retain the five-second intro');
  const close=context.close.bind(context);context.close=async()=>{await saveTrace();await close();};
  return {user,entry,context,page,counts:()=>({documents,reads,posts})};
 }
 const tile=(page,index,label='hidden')=>page.getByRole('button',{name:`Tile ${index+1}${label==='hidden'?', hidden':': '+label}`,exact:true});
+const waitForGameIdle = page => page.locator('[aria-label="Guess 36 Guild Expedition"]:not([aria-busy="true"])').waitFor();
+async function returnToTab(page) {
+ // Headless Chrome does not reliably background tabs across contexts.
+ await page.evaluate(() => {
+  const original = Object.getOwnPropertyDescriptor(document, 'hidden');
+  for (const hidden of [true, false]) {
+   Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+   document.dispatchEvent(new Event('visibilitychange'));
+  }
+  if (original) Object.defineProperty(document, 'hidden', original);
+  else delete document.hidden;
+ });
+}
 async function loadingChecks() {
  const context=await browser.newContext({viewport:{width:375,height:812},reducedMotion:'no-preference'});await context.addInitScript(traceLoader);
  let release;const scripts=new Promise(resolve=>release=resolve);
@@ -98,22 +121,23 @@ async function loadingChecks() {
  assert.equal(await page.evaluate(()=>window.__brandLoaderMounts),1);
  await context.close();ok('delayed-JS production entry shows the complete sequence once, with no final-frame flash');
 
- const exhausted=await member(null);
+ const exhausted=await member(null, undefined, false, 0);
  const round=await prisma.guess36Round.upsert({where:{roundDate:today()},create:{roundDate:today(),minesSnapshot:JSON.stringify(rules)},update:{}});
  await prisma.guess36Entry.create({data:{roundId:round.id,userId:exhausted.user.id,gameMode:'MINES',selectionType:null,mineBoard:JSON.stringify(board),mineRevealed:'[5]',mineStatus:'LOST',mineRules:JSON.stringify(rules),mineStartedAt:new Date(),mineExpiresAt:new Date(Date.now()+90000),mineSettledAt:new Date(),mineVersion:1}});
- const opened=Date.now();await exhausted.page.reload();await exhausted.page.getByText('No runs available. Claim a review bonus or return tomorrow.',{exact:true}).waitFor();
- assert.ok(Date.now()-opened>=4900,'ordinary entry still animates after the daily run is used');
+ const opened=Date.now();await exhausted.page.reload();await exhausted.page.getByText('Get a token to play',{exact:true}).waitFor();
+ assert.ok(Date.now()-opened>=4900,'ordinary entry still animates with an empty token balance');
  assert.equal(await exhausted.page.evaluate(()=>window.__brandLoaderMounts),1);
  await exhausted.context.close();ok('fresh and exhausted signed-in accounts both receive one complete page-entry animation');
 
  const active=await member({revealed:[0]});
- await noReload(active,async()=>{await active.page.getByRole('button',{name:'Collect 15 min',exact:true}).click();await active.page.getByRole('article',{name:'Gaming Time: 15 min',exact:true}).waitFor();});
- await active.page.getByRole('button',{name:'Refresh Guild Expedition',exact:true}).click();await active.page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh Guild Expedition"]').disabled);
+ await noReload(active,async()=>{await active.page.getByRole('button',{name:'Collect 15 min',exact:true}).click();await active.page.getByRole('link',{name:'View balance',exact:true}).waitFor();});
+ const returned = active.page.waitForResponse(response => response.url().includes('/api/guess-36/current'));
+ await returnToTab(active.page);await returned;await waitForGameIdle(active.page);
  assert.equal(await active.page.evaluate(()=>window.__brandLoaderMounts),1);
  assert.equal(await active.page.locator('[data-guess36-loader="entry"]').count(),0);
- await active.context.close();ok('active recovery opens promptly; collection and result refresh never restart the intro');
+ await active.context.close();ok('active recovery opens promptly; collection and tab return never restart the intro');
 
- const pending=await member(null);await pending.page.getByRole('button',{name:'Start free daily run',exact:true}).click();
+ const pending=await member(null);await pending.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();
  await pending.page.route('**/api/guess-36/reveal',route=>commitThenDrop(route,pending.context));
  await tile(pending.page,0).click();await pending.page.getByRole('button',{name:'Check result',exact:true}).waitFor();
  const recovered=pending.page.waitForResponse(response=>response.url().includes('/api/guess-36/current')).then(()=>Date.now());
@@ -141,11 +165,11 @@ async function reviewChecks(accountOnly = false) {
   const accountA=await member({revealed:[0]});
   const accountB=await member(null);const nextUser=accountB.user;await accountB.context.close();
   const pendingId=randomUUID();
-  const restored=await accountA.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:10,requestId:pendingId},headers:{origin:base}});
+  const restored=await accountA.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:10,requestId:pendingId,mode:'TOKEN'},headers:{origin:base}});
   assert.equal(restored.status(),200);
   const owned=await(await accountA.context.request.get(base+'/api/guess-36/current?recover='+accountA.entry.id)).json();
   const pendingKey=`emiguild:guess36:${owned.recoveryKey}:start`;
-  await accountA.page.evaluate(({key,requestId,date})=>localStorage.setItem(key,JSON.stringify({requestId,date,index:10})),{key:pendingKey,requestId:pendingId,date:today()});
+  await accountA.page.evaluate(({key,requestId,date})=>localStorage.setItem(key,JSON.stringify({requestId,date,index:10,mode:'TOKEN'})),{key:pendingKey,requestId:pendingId,date:today()});
   const documents=accountA.counts().documents;
   async function switchAccount(user) {
     await login(accountA.context,user);
@@ -159,10 +183,10 @@ async function reviewChecks(accountOnly = false) {
     assert.equal((await(await session).json()).user.id,user.id);
   }
   await switchAccount(nextUser);
-  await accountA.page.getByRole('button',{name:'Start free daily run',exact:true}).waitFor({timeout:6000});
+  await accountA.page.getByRole('button',{name:'Play with 1 token',exact:true}).waitFor({timeout:6000});
   assert.equal(await tile(accountA.page,0,'loot').count(),0,'another account must not see the previous board');
   assert.ok(await accountA.page.evaluate(key=>!!localStorage.getItem(key),pendingKey),'preserve the old account recovery ID');
-  await accountA.page.getByRole('button',{name:'Start free daily run',exact:true}).click();await tile(accountA.page,0).click();
+  await accountA.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();await tile(accountA.page,0).click();
   await accountA.page.getByRole('button',{name:/^Tile 1:/}).waitFor();
   assert.equal(await prisma.guess36Entry.count({where:{userId:nextUser.id}}),1);
   await switchAccount(accountA.user);await tile(accountA.page,0,'loot').waitFor({timeout:6000});
@@ -176,34 +200,43 @@ async function reviewChecks(accountOnly = false) {
   const original=await(await corrupted.context.request.get(base+'/api/guess-36/current')).json();
   const startKey=`emiguild:guess36:${original.recoveryKey}:start`;
   await corrupted.page.route('**/api/guess-36/reveal',route=>commitThenDrop(route,corrupted.context));
-  await corrupted.page.getByRole('button',{name:'Start free daily run',exact:true}).click();await tile(corrupted.page,0).click();
+  await corrupted.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();await tile(corrupted.page,0).click();
   await corrupted.page.getByRole('button',{name:'Retry first tile',exact:true}).waitFor();
-  const saved=await corrupted.page.evaluate(key=>{const saved=localStorage.getItem(key);localStorage.setItem(key,'{');return saved;},startKey);
-  await corrupted.page.getByRole('button',{name:'Retry first tile',exact:true}).click();
-  await corrupted.page.getByText('Saved first reveal could not be read. Check result before continuing.',{exact:false}).waitFor();
-  await corrupted.page.evaluate(({key,value})=>localStorage.setItem(key,value),{key:startKey,value:saved});
+  await corrupted.page.evaluate(key=>localStorage.setItem(key,'{'),startKey);
+  const read = corrupted.page.waitForResponse(response => response.url().endsWith('/api/guess-36/current') && response.request().method() === 'GET');
   await corrupted.page.getByRole('button',{name:'Check result',exact:true}).click();
-  await corrupted.page.getByRole('button',{name:/^Tile 1:/}).waitFor();
+  const response = await read;
+  assert.equal(response.status(),200);
+  const recovered = await response.json();
+  if (recovered.run) await corrupted.page.getByRole('button',{name:/^Tile 1:/}).waitFor();
+  else assert.equal((await prisma.guess36Entry.findFirstOrThrow({where:{userId:corrupted.user.id}})).mineStatus,'LOST');
+  await corrupted.page.getByRole('button',{name:'Check result',exact:true}).waitFor({state:'hidden'});
+  assert.equal(await corrupted.page.evaluate(key=>localStorage.getItem(key),startKey),null);
   assert.equal(corrupted.counts().posts,1);assert.equal(await prisma.guess36Entry.count({where:{userId:corrupted.user.id}}),1);
-  await corrupted.context.close();ok('corrupted saved-start retry stays read-only and recovers without a runtime error or duplicate pick');
+  await corrupted.context.close();ok('corrupted saved-start data clears and recovers current state without a duplicate pick');
+
+  const noLootWarning = await member({seconds:12});
+  await noLootWarning.page.getByText('15 seconds or less remaining.', {exact:true}).waitFor({timeout:7000});
+  assert.equal(await noLootWarning.page.getByRole('button',{name:/^Collect/}).count(),0);
+  await noLootWarning.context.close();ok('zero-green timer warning announces the time without a Collect instruction');
 
   const forbidden=await member({revealed:[0]});
   await forbidden.page.route('**/api/guess-36/current*',route=>route.fulfill({status:403,contentType:'application/json',json:{code:'FORBIDDEN',error:'Forbidden'}}));
-  await forbidden.page.getByRole('button',{name:'Refresh Guild Expedition',exact:true}).click();
+  await returnToTab(forbidden.page);
   await forbidden.page.getByRole('link',{name:'Sign in to play',exact:true}).waitFor();
   assert.equal(await forbidden.page.getByRole('button',{name:/^Tile /}).count(),0);
-  await forbidden.context.close();ok('mocked forbidden refresh removes the private board instead of retaining stale account data');
+  await forbidden.context.close();ok('mocked forbidden tab return removes the private board instead of retaining stale account data');
 
   const exhausted=await member({revealed:[5],status:'LOST'});
   await exhausted.page.goto(base+'/vault');await exhausted.page.getByRole('heading',{name:'Your Vault',exact:true}).waitFor({timeout:30000});
   const card=exhausted.page.locator('article[data-game="guess36"]').first();
-  await card.getByText('Used today',{exact:true}).waitFor();
+  await card.getByText('0 plays left.',{exact:true}).waitFor();
   await card.getByRole('link',{name:'Leave a review',exact:true}).waitFor();
   await exhausted.context.route('https://g.page/**',route=>route.fulfill({body:'Review destination stub'}));
   const popupReady=exhausted.context.waitForEvent('page');
   await card.getByRole('link',{name:'Leave a review',exact:true}).click();await(await popupReady).close();
   await card.getByRole('link',{name:'Play Expedition',exact:true}).waitFor();
-  assert.equal((await(await exhausted.context.request.get(base+'/api/guess-36/current')).json()).eligibility.bonuses.length,1);
+  assert.equal((await(await exhausted.context.request.get(base+'/api/guess-36/current')).json()).eligibility.tokenCount,1);
   await exhausted.context.close();ok('exhausted Vault Expedition exposes its review bonus and becomes playable after the grant');
 
   const stalled=await member({revealed:[5],status:'LOST'});
@@ -214,10 +247,10 @@ async function reviewChecks(accountOnly = false) {
     assert.equal(actual.status(),200);committed();await hold;await route.fulfill({response:actual}).catch(()=>{});
   });
   const popup=stalled.context.waitForEvent('page');await stalled.page.getByRole('link',{name:'Leave a review',exact:true}).click();await(await popup).close();await ready;
-  await stalled.page.getByRole('button',{name:'Check bonus',exact:true}).waitFor({timeout:25000});
+  await stalled.page.getByRole('button',{name:'Check review token',exact:true}).waitFor({timeout:25000});
   release();await stalled.page.unroute('**/api/guess-36/review-token');
-  await stalled.page.getByRole('button',{name:'Check bonus',exact:true}).click();
-  await stalled.page.getByText('Today\u2019s review bonus claimed',{exact:true}).waitFor();
+  await stalled.page.getByRole('button',{name:'Check review token',exact:true}).click();
+  await stalled.page.getByText('Today\u2019s review token claimed',{exact:true}).waitFor();
   assert.equal(await prisma.rewardReceipt.count({where:{actorId:stalled.user.id,operation:'GUESS36_REVIEW'}}),1);
   await stalled.context.close();ok('a timed-out review response recovers the single committed grant without a second bonus');
 
@@ -234,7 +267,7 @@ async function reviewChecks(accountOnly = false) {
   await leaving.page.getByRole('link',{name:'Back to Home',exact:true}).click();await cancelled;
   assert.equal(leaving.counts().documents,beforeLeave,'client navigation must not reload the document');
   finish();await leaving.page.unroute('**/api/guess-36/review-token');
-  await leaving.page.goto(base+'/guess-36');await leaving.page.getByText('Today\u2019s review bonus claimed',{exact:true}).waitFor({timeout:30000});
+  await leaving.page.goto(base+'/guess-36');await leaving.page.getByText('Today\u2019s review token claimed',{exact:true}).waitFor({timeout:30000});
   assert.equal(await prisma.rewardReceipt.count({where:{actorId:leaving.user.id,operation:'GUESS36_REVIEW'}}),1);
   await leaving.context.close();ok('client navigation cancels review UI work while the committed bonus remains recoverable');
 }
@@ -325,16 +358,18 @@ async function finishWithInfo(game,endpoint,action,result) {
    const box=await tile(game.page,0).boundingBox();assert.ok(box.width>=43&&box.height>=44,JSON.stringify(box));
    await infoCheck(game,'escape');await game.page.screenshot({path:path.join(dir,`layout-${width}.png`),fullPage:true});
    if(width===375) {
-    await game.page.getByRole('button',{name:'Start free daily run',exact:true}).click();const before=game.counts();
+    await game.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();const before=game.counts();
     await noReload(game,async()=>{await tile(game.page,0).click();await game.page.getByRole('button',{name:/^Tile 1:/}).waitFor();});
     assert.equal(game.counts().posts,before.posts+1);assert.equal(await prisma.guess36Entry.count({where:{userId:game.user.id}}),1);
    }
    await game.context.close();ok(`real authenticated layout ${width}px, keyboard Info, touch targets`);
   }
   const collect=await member({});const collectReads=collect.counts().reads;
+  const continuation = collect.page.waitForResponse(response => response.url().endsWith('/api/guess-36/reveal'));
   await noReload(collect,async()=>{await tile(collect.page,0).evaluate(el=>{el.click();el.click();});await tile(collect.page,0,'loot').waitFor();await tile(collect.page,10).click();await tile(collect.page,10,'clear').waitFor();});assert.equal(collect.counts().posts,2);assert.equal(collect.counts().reads,collectReads);
-  await infoCheck(collect,'close');await finishWithInfo(collect,'collect',()=>collect.page.getByRole('button',{name:'Collect 15 min',exact:true}).click(),collect.page.getByRole('article',{name:'Gaming Time: 15 min',exact:true}));
-  assert.equal(collect.counts().reads,collectReads,'confirmed collection does not refetch state');assert.equal(await collect.page.getByRole('article',{name:'Gaming Time: 15 min',exact:true}).count(),1);assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:collect.entry.id}}),1);await infoCheck(collect);await collect.page.screenshot({path:path.join(dir,'collected-ticket-375.png'),fullPage:true});await collect.context.close();ok('real collect, duplicate-tap protection, immediate shared ticket, no remount/reload');
+  assert.equal('eligibility' in await (await continuation).json(),false,'continuations do not re-query tokens');
+  await infoCheck(collect,'close');await finishWithInfo(collect,'collect',()=>collect.page.getByRole('button',{name:'Collect 15 min',exact:true}).click(),collect.page.getByRole('link',{name:'View balance',exact:true}));
+  assert.equal(collect.counts().reads,collectReads,'confirmed collection does not refetch state');assert.equal(await collect.page.getByRole('link',{name:'View balance',exact:true}).count(),1);assert.equal(await prisma.playTimeCredit.count({where:{sourceRefId:collect.entry.id}}),1);await infoCheck(collect);await collect.page.screenshot({path:path.join(dir,'collected-ticket-375.png'),fullPage:true});await collect.context.close();ok('real collect, duplicate-tap protection, immediate wallet receipt, no remount/reload');
   const loss=await member({revealed:[0]},{width:375,height:500});let release;let committed;
   const commitReady=new Promise(resolve=>committed=resolve);const allowResponse=new Promise(resolve=>release=resolve);
   await loss.page.route('**/api/guess-36/reveal',async route=>{const result=await route.fetch();committed();await allowResponse;await route.fulfill({response:result});});
@@ -345,60 +380,85 @@ async function finishWithInfo(game,endpoint,action,result) {
   const bronze=await member({revealed:[0,1,2,3]},undefined,true);
   await finishWithInfo(bronze,'reveal',()=>tile(bronze.page,4).click(),bronze.page.getByRole('article',{name:'Bronze Pass: 10 hours',exact:true}));await infoCheck(bronze);assert.equal(await tile(bronze.page,4,'loot').evaluate(el=>getComputedStyle(el).animationName),'none');await bronze.page.screenshot({path:path.join(dir,'bronze-ticket-375.png'),fullPage:true});await bronze.context.close();ok('real fifth green, Bronze ticket, reduced motion and Info');
   const timeout=await member({revealed:[0],seconds:12});await timeout.page.getByRole('button',{name:'Guild Expedition rules'}).click();const timeoutReads=timeout.counts().reads;
-  await noReload(timeout,async()=>{await timeout.page.getByText('Time is up',{exact:true}).waitFor({state:'attached',timeout:20000});});assert.equal(await timeout.page.getByRole('dialog').isVisible(),true);assert.equal(timeout.counts().reads,timeoutReads+1);await timeout.page.getByRole('button',{name:'Got It'}).click();await timeout.page.getByRole('article',{name:'Gaming Time: 15 min',exact:true}).waitFor();await infoCheck(timeout);await timeout.context.close();ok('real deadline while Info stays open settles exactly once');
+  await noReload(timeout,async()=>{await timeout.page.getByText('Time is up',{exact:true}).waitFor({state:'attached',timeout:20000});});assert.equal(await timeout.page.getByRole('dialog').isVisible(),true);assert.equal(timeout.counts().reads,timeoutReads+1);await timeout.page.getByRole('button',{name:'Got It'}).click();await timeout.page.getByRole('link',{name:'View balance',exact:true}).waitFor();await infoCheck(timeout);await timeout.context.close();ok('real deadline while Info stays open settles exactly once');
   for(const seed of [{revealed:[0],status:'COLLECTED',ticket:'REDEEMED'},{revealed:[0],status:'COLLECTED',ticket:'UNUSED',expired:true}]){
    const game=await member(seed);await game.page.getByText(seed.expired?'Reward redemption deadline has passed.':'Reward already redeemed.',{exact:true}).first().waitFor();assert.equal(await game.page.locator('.reward-ticket-card').count(),0);await game.context.close();
   }ok('real redeemed and expired tickets excluded');
   for(const greens of [2,3,4]) {
    const game=await member({revealed:Array.from({length:greens},(_,i)=>i)});const reward=rules.rewards[greens-1];const before=game.counts();
-   await noReload(game,async()=>{await game.page.getByRole('button',{name:`Collect ${reward.value<60?`${reward.value} min`:`${reward.value/60} ${reward.value===60?'hour':'hours'}`}`,exact:true}).click();await game.page.getByRole('article',{name:`Gaming Time: ${reward.value} min`,exact:true}).waitFor();});
-   assert.equal(game.counts().posts,before.posts+1);assert.equal(game.counts().reads,before.reads);assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:game.entry.id}}),1);await game.context.close();
-  }ok('real 30/60/120-minute collection, one ticket and no reward-triggered refresh');
-  const ready=await member(null);await ready.page.getByRole('button',{name:'Start free daily run',exact:true}).click();
-  await ready.page.getByRole('button',{name:'Refresh Guild Expedition'}).click();await ready.page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh Guild Expedition"]').disabled);
-  assert.equal(await tile(ready.page,0).isEnabled(),true);assert.equal(await ready.page.getByRole('button',{name:'Pick a tile'}).count(),1);await ready.context.close();ok('manual refresh preserves Play readiness without consuming an attempt');
+   await noReload(game,async()=>{await game.page.getByRole('button',{name:`Collect ${reward.value<60?`${reward.value} min`:`${reward.value/60} ${reward.value===60?'hour':'hours'}`}`,exact:true}).click();await game.page.getByRole('link',{name:'View balance',exact:true}).waitFor();});
+   assert.equal(game.counts().posts,before.posts+1);assert.equal(game.counts().reads,before.reads);assert.equal(await prisma.playTimeCredit.count({where:{sourceRefId:game.entry.id}}),1);await game.context.close();
+  }ok('real 30/60/120-minute collection, one wallet credit and no reward-triggered refresh');
+  const ready=await member(null);await ready.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();
+  const readyReturn = ready.page.waitForResponse(response => response.url().includes('/api/guess-36/current'));
+  await returnToTab(ready.page);await readyReturn;await waitForGameIdle(ready.page);
+  assert.equal(await tile(ready.page,0).isEnabled(),true);assert.equal(await ready.page.getByText('Your first tile uses 1 token and starts the clock.',{exact:true}).count(),1);await ready.context.close();ok('tab return preserves Play readiness without consuming an attempt');
   const interrupted=await member({revealed:[0]});
   await interrupted.page.route('**/api/guess-36/collect',route=>commitThenDrop(route,interrupted.context));
   await noReload(interrupted,async()=>{await interrupted.page.getByRole('button',{name:'Collect 15 min',exact:true}).click();await interrupted.page.getByRole('button',{name:'Check result',exact:true}).waitFor();});
   assert.equal(await tile(interrupted.page,1).isEnabled(),false);assert.equal(interrupted.counts().posts,1);
-  await noReload(interrupted,async()=>{await interrupted.page.getByRole('button',{name:'Check result',exact:true}).click();await interrupted.page.getByRole('article',{name:'Gaming Time: 15 min',exact:true}).waitFor();});
+  await noReload(interrupted,async()=>{await interrupted.page.getByRole('button',{name:'Check result',exact:true}).click();await interrupted.page.getByRole('link',{name:'View balance',exact:true}).waitFor();});
   assert.equal(interrupted.counts().posts,1);assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:interrupted.entry.id}}),1);
   await noReload(interrupted,async()=>{await interrupted.page.getByRole('button',{name:'View board',exact:true}).click();await interrupted.page.getByRole('button',{name:'Back to game',exact:true}).waitFor();assert.equal(await interrupted.page.getByRole('button',{name:/^Tile \d+:/}).count(),36);await interrupted.page.getByRole('button',{name:'Back to game',exact:true}).click();await interrupted.page.getByRole('button',{name:'View board',exact:true}).waitFor();assert.equal(await interrupted.page.getByRole('button',{name:/^Tile \d+:/}).count(),1);});
   await interrupted.context.close();ok('real committed-but-lost response recovers once; board inspection preserves result');
-  const firstInterrupted=await member(null);await firstInterrupted.page.getByRole('button',{name:'Start free daily run',exact:true}).click();
+  const firstInterrupted=await member(null);await firstInterrupted.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();
   await firstInterrupted.page.route('**/api/guess-36/reveal',route=>commitThenDrop(route,firstInterrupted.context));
-  await tile(firstInterrupted.page,0).click();await firstInterrupted.page.getByRole('button',{name:'Check result',exact:true}).waitFor();await firstInterrupted.page.getByRole('button',{name:'Check result',exact:true}).click();await firstInterrupted.page.getByRole('button',{name:/^Tile 1:/}).waitFor();assert.equal(firstInterrupted.counts().posts,1);assert.equal(await prisma.guess36Entry.count({where:{userId:firstInterrupted.user.id}}),1);await firstInterrupted.context.close();ok('real interrupted first reveal recovers the same daily attempt');
+  await tile(firstInterrupted.page,0).click();await firstInterrupted.page.getByRole('button',{name:'Check result',exact:true}).waitFor();await firstInterrupted.page.getByRole('button',{name:'Check result',exact:true}).click();await firstInterrupted.page.getByRole('button',{name:/^Tile 1:/}).waitFor();assert.equal(firstInterrupted.counts().posts,1);assert.equal(await prisma.guess36Entry.count({where:{userId:firstInterrupted.user.id}}),1);await firstInterrupted.context.close();ok('real interrupted first reveal recovers the same token run');
   const clock=await member({revealed:[0]});const timeLeft=clock.page.getByRole('timer').locator('strong');const seconds=text=>text.split(':').reduce((minutes,value)=>minutes*60+Number(value),0);
   const beforeClock=seconds(await timeLeft.innerText());await clock.page.evaluate(()=>{window.__realNow=Date.now;Date.now=()=>window.__realNow()+7*86400000;});await clock.page.waitForTimeout(2200);const afterClock=seconds(await timeLeft.innerText());assert.ok(afterClock<=beforeClock-1&&afterClock>=beforeClock-4,{beforeClock,afterClock});await clock.page.evaluate(()=>Date.now=window.__realNow);await clock.context.close();ok('real active countdown survives a seven-day phone-clock jump');
   const devices=await member({revealed:[0]});const secondContext=await browser.newContext();await login(secondContext,devices.user);const second=await secondContext.newPage();
   const secondReady=second.waitForResponse(response=>response.url().includes('/api/guess-36/current'));
   await second.goto(base+'/guess-36');await second.getByRole('heading',{name:'Guild Expedition',exact:true}).waitFor();await secondReady;
-  await second.waitForFunction(()=>!document.querySelector('[aria-label="Refresh Guild Expedition"]').disabled);
+  await waitForGameIdle(second);
   // Commit from the other authenticated device without changing browser focus.
   const remotePick=await devices.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:1,runId:devices.entry.id,version:devices.entry.mineVersion},headers:{origin:base}});assert.equal(remotePick.status(),200);
-  await tile(second,2).click();await second.getByRole('button',{name:'Check result',exact:true}).waitFor();assert.equal(await tile(second,3).isEnabled(),false);await second.getByRole('button',{name:'Check result',exact:true}).click();await tile(second,1,'loot').waitFor();await second.getByRole('button',{name:'Collect 30 min',exact:true}).click();await second.getByRole('article',{name:'Gaming Time: 30 min'}).waitFor();await devices.page.getByRole('button',{name:'Refresh Guild Expedition'}).click();await devices.page.getByRole('article',{name:'Gaming Time: 30 min'}).waitFor();assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:devices.entry.id}}),1);await secondContext.close();await devices.context.close();ok('two real devices recover stale versions and share one committed ticket');
+  await tile(second,2).click();await second.getByRole('button',{name:'Check result',exact:true}).waitFor();assert.equal(await tile(second,3).isEnabled(),false);await second.getByRole('button',{name:'Check result',exact:true}).click();await tile(second,1,'loot').waitFor();await second.getByRole('button',{name:'Collect 30 min',exact:true}).click();await second.getByRole('link',{name:'View balance',exact:true}).waitFor();await returnToTab(devices.page);await devices.page.getByRole('link',{name:'View balance',exact:true}).waitFor();assert.equal(await prisma.playTimeCredit.count({where:{sourceRefId:devices.entry.id}}),1);await secondContext.close();await devices.context.close();ok('two real devices recover stale versions and share one committed wallet credit');
   }
   const session=await member({revealed:[0]});await session.context.clearCookies();await noReload(session,async()=>{await tile(session.page,1).click();await session.page.getByRole('button',{name:'Check result',exact:true}).waitFor();await session.page.getByRole('button',{name:'Check result',exact:true}).click();await session.page.getByRole('link',{name:'Sign in to play',exact:true}).waitFor();});assert.equal(await session.page.getByRole('button',{name:/^Tile /}).count(),0);await session.context.close();ok('expired session hides the board through in-place recovery');
   const leaving=await member({revealed:[0]});let releaseLeaving,leavingCommitted;const leavingReady=new Promise(resolve=>leavingCommitted=resolve);const leavingResponse=new Promise(resolve=>releaseLeaving=resolve);
   await leaving.page.route('**/api/guess-36/collect',async route=>{const response=await route.fetch();leavingCommitted();await leavingResponse;await route.fulfill({response}).catch(()=>{});});
-  await leaving.page.getByRole('button',{name:'Collect 15 min',exact:true}).click();await leavingReady;await leaving.page.getByRole('link',{name:'Back to Home',exact:true}).click();await leaving.page.waitForURL(base+'/');releaseLeaving();await leaving.page.waitForTimeout(250);await leaving.page.goBack();await leaving.page.getByRole('article',{name:'Gaming Time: 15 min',exact:true}).waitFor();assert.equal(leaving.counts().posts,1);assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:leaving.entry.id}}),1);await leaving.context.close();ok('navigation during a committed request and Back recover one ticket');
+  await leaving.page.getByRole('button',{name:'Collect 15 min',exact:true}).click();await leavingReady;await leaving.page.getByRole('link',{name:'Back to Home',exact:true}).click();await leaving.page.waitForURL(base+'/');releaseLeaving();await leaving.page.waitForTimeout(250);await leaving.page.goBack();await leaving.page.getByRole('link',{name:'View balance',exact:true}).waitFor();assert.equal(leaving.counts().posts,1);assert.equal(await prisma.playTimeCredit.count({where:{sourceRefId:leaving.entry.id}}),1);await leaving.context.close();ok('navigation during a committed request and Back recover one wallet credit');
   const deadline=await member({revealed:[0],seconds:4});await deadline.page.route('**/api/guess-36/current*',route=>route.abort('failed'));const deadlineReads=deadline.counts().reads;
-  await deadline.page.getByRole('button',{name:'Check result',exact:true}).waitFor({timeout:15000});await deadline.page.waitForTimeout(1200);assert.equal(deadline.counts().reads,deadlineReads+1);await deadline.page.unroute('**/api/guess-36/current*');await deadline.page.getByRole('button',{name:'Check result',exact:true}).click();await deadline.page.getByRole('article',{name:'Gaming Time: 15 min'}).waitFor();await deadline.context.close();ok('failed deadline recovery does not poll; explicit retry settles once');
+  await deadline.page.getByRole('button',{name:'Check result',exact:true}).waitFor({timeout:15000});await deadline.page.waitForTimeout(1200);assert.equal(deadline.counts().reads,deadlineReads+1);await deadline.page.unroute('**/api/guess-36/current*');await deadline.page.getByRole('button',{name:'Check result',exact:true}).click();await deadline.page.getByRole('link',{name:'View balance',exact:true}).waitFor();await deadline.context.close();ok('failed deadline recovery does not poll; explicit retry settles once');
   const overlap=await member({revealed:[0]});let releaseOverlap,overlapCommitted;const overlapReady=new Promise(resolve=>overlapCommitted=resolve);const overlapResponse=new Promise(resolve=>releaseOverlap=resolve);const overlapBefore=overlap.counts();
   await overlap.page.route('**/api/guess-36/reveal',async route=>{const response=await route.fetch();overlapCommitted();await overlapResponse;await route.fulfill({response});});
   await noReload(overlap,async()=>{await tile(overlap.page,1).click();await overlapReady;await overlap.page.evaluate(()=>{for(let i=0;i<3;i++){Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));}});await overlap.page.waitForTimeout(200);releaseOverlap();await tile(overlap.page,1,'loot').waitFor();await overlap.page.waitForTimeout(500);});assert.equal(overlap.counts().posts,overlapBefore.posts+1);assert.equal(overlap.counts().reads,overlapBefore.reads+1);await overlap.page.evaluate(()=>delete document.hidden);await overlap.context.close();ok('simulated return events during a real pending action queue one reconciliation');
   const reanchor=await member({revealed:[0]});let anchorResponses=0;
   await reanchor.page.route('**/api/guess-36/current*',async route=>{const response=await route.fetch();const value=await response.json();anchorResponses++;if(anchorResponses%2===1)value.serverNow=new Date(Date.parse(value.run.expiresAt)+1).toISOString();await route.fulfill({response,json:value});});
-  for(const target of [2,4]){await reanchor.page.getByRole('button',{name:'Refresh Guild Expedition'}).click();const started=Date.now();while(anchorResponses<target){if(Date.now()-started>10000)throw Error('Deadline did not re-anchor');await reanchor.page.waitForTimeout(100);}await reanchor.page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh Guild Expedition"]').disabled);assert.notEqual(await reanchor.page.getByRole('timer').locator('strong').innerText(),'0:00');}await reanchor.context.close();ok('mocked early expiry re-anchors to an active server result and can settle again');
+  for(const target of [2,4]){await returnToTab(reanchor.page);const started=Date.now();while(anchorResponses<target){if(Date.now()-started>10000)throw Error('Deadline did not re-anchor');await reanchor.page.waitForTimeout(100);}await waitForGameIdle(reanchor.page);assert.notEqual(await reanchor.page.getByRole('timer').locator('strong').innerText(),'0:00');}await reanchor.context.close();ok('mocked early expiry re-anchors to an active server result and can settle again');
   const midnight=await member({revealed:[0],status:'COLLECTED',ticket:'UNUSED'});let boundaryResponses=0;let boundary;
-  await midnight.page.route('**/api/guess-36/current*',async route=>{const response=await route.fetch();const value=await response.json();boundary??=Date.parse(value.nextDayAt);boundaryResponses++;const after=boundaryResponses>1;value.serverNow=new Date(boundary+(after?100:-1000)).toISOString();if(after){value.date=new Date(boundary+19800100).toISOString().slice(0,10);value.nextDayAt=new Date(boundary+86400000).toISOString();}if(value.run?.ticket)value.run.ticket.expiresAt=new Date(boundary).toISOString();value.rewardTickets.forEach(ticket=>ticket.expiresAt=new Date(boundary).toISOString());if(!new URL(route.request().url()).searchParams.has('recover')){value.run=null;value.rewardTickets=[];value.eligibility.freeAvailable=true;value.eligibility.review.date=value.date;value.eligibility.review.nextResetAt=value.nextDayAt;}await route.fulfill({response,json:value});});
-  await midnight.page.getByRole('button',{name:'Refresh Guild Expedition'}).click();await midnight.page.getByRole('button',{name:'Guild Expedition rules'}).click();await midnight.page.getByRole('button',{name:"Today's expedition",exact:true}).waitFor({state:'attached',timeout:10000});assert.equal(await midnight.page.getByRole('dialog').isVisible(),true);assert.equal(boundaryResponses,2);await midnight.page.keyboard.press('Escape');assert.equal(await midnight.page.getByRole('article',{name:'Gaming Time: 15 min'}).count(),0);await noReload(midnight,async()=>{await midnight.page.getByRole('button',{name:"Today's expedition",exact:true}).click();await midnight.page.getByRole('button',{name:'Start free daily run',exact:true}).waitFor();});await midnight.context.close();ok('mocked midnight UI keeps Info/result, expires ticket and opens today without loader');
+  const midnightRead = midnight.page.waitForResponse(async response => {
+   if (!response.url().includes('/api/guess-36/current') || response.status() !== 200) return false;
+   return Date.parse((await response.json()).serverNow) > boundary;
+  });
+  await midnight.page.route('**/api/guess-36/current*',async route=>{
+   const response=await route.fetch();const value=await response.json();
+   boundary??=Date.parse(value.nextDayAt);boundaryResponses++;
+   const after=boundaryResponses>1;
+   value.serverNow=new Date(boundary+(after?100:-1000)).toISOString();
+   if(after){value.date=new Date(boundary+19800100).toISOString().slice(0,10);value.nextDayAt=new Date(boundary+86400000).toISOString();}
+   if(value.run?.ticket)value.run.ticket.expiresAt=new Date(boundary).toISOString();
+   value.rewardTickets.forEach(ticket=>ticket.expiresAt=new Date(boundary).toISOString());
+   value.eligibility={...value.eligibility,tokenCount:0,nextTokenExpiresAt:null,review:{...value.eligibility.review,date:value.date,nextResetAt:value.nextDayAt}};
+   await route.fulfill({response,json:value});
+  });
+  await returnToTab(midnight.page);
+  await midnight.page.getByRole('button',{name:'Guild Expedition rules'}).click();
+  await midnightRead;
+  assert.equal(await midnight.page.getByRole('dialog').isVisible(),true);
+  assert.equal(boundaryResponses,2);
+  await midnight.page.keyboard.press('Escape');
+  await midnight.page.getByText('Reward redemption deadline has passed.',{exact:true}).first().waitFor();
+  assert.equal(await midnight.page.getByRole('article',{name:'Gaming Time: 15 min'}).count(),0);
+  assert.equal(await midnight.page.getByRole('button',{name:/Play with 1 token|Play again/}).count(),0);
+  await midnight.context.close();ok('mocked midnight keeps Info open, expires the ticket, and gives no free token');
   const refreshing=await member({revealed:[0]});let refreshRelease;const refreshGate=new Promise(resolve=>refreshRelease=resolve);
   await refreshing.page.route('**/api/guess-36/current*',async route=>{await refreshGate;await route.continue();});
   const beforeRefresh=refreshing.counts();await noReload(refreshing,async()=>{
-   await refreshing.page.getByRole('button',{name:'Refresh Guild Expedition'}).click();await refreshing.page.getByRole('button',{name:'Guild Expedition rules'}).click();
+   const started = refreshing.page.waitForRequest(request => request.url().includes('/api/guess-36/current'));
+   await returnToTab(refreshing.page);await started;await refreshing.page.getByRole('button',{name:'Guild Expedition rules'}).click();
    await refreshing.page.getByRole('dialog').waitFor();assert.equal(await tile(refreshing.page,0,'loot').count(),1);
-   refreshRelease();await refreshing.page.getByRole('button',{name:'Refresh Guild Expedition'}).waitFor();await refreshing.page.waitForFunction(()=>!document.querySelector('[aria-label="Refresh Guild Expedition"]').disabled);
+   refreshRelease();await waitForGameIdle(refreshing.page);
    assert.equal(await refreshing.page.getByRole('dialog').isVisible(),true);
   });assert.equal(refreshing.counts().reads,beforeRefresh.reads+1);await refreshing.page.keyboard.press('Escape');
   await refreshing.page.unroute('**/api/guess-36/current*');ok('real slow refresh preserves board, Info and document');
@@ -417,23 +477,23 @@ async function finishWithInfo(game,endpoint,action,result) {
   const popupReady=bonusGame.context.waitForEvent('page');
   await bonusGame.page.getByRole('link',{name:'Leave a review',exact:true}).click();
   const reviewPopup=await popupReady;await reviewPopup.close();
-  await bonusGame.page.getByText('Today\u2019s review bonus claimed',{exact:true}).waitFor();
-  const granted=await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json();assert.equal(granted.eligibility.bonuses.length,1);
+  await bonusGame.page.getByText('Today\u2019s review token claimed',{exact:true}).waitFor();
+  const granted=await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json();assert.equal(granted.eligibility.tokenCount,1);
   assert.equal(await prisma.towerToken.count({where:{userId:bonusGame.user.id}}),0);
-  await noReload(bonusGame,async()=>{await bonusGame.page.getByRole('button',{name:/Play.*bonus run/}).click();});
+  await noReload(bonusGame,async()=>{await bonusGame.page.getByRole('button',{name:'Play again with 1 token',exact:true}).click();});
   await bonusGame.page.route('**/api/guess-36/reveal',route=>commitThenDrop(route,bonusGame.context));
   await tile(bonusGame.page,0).click();await bonusGame.page.getByRole('button',{name:'Check result',exact:true}).waitFor();
   assert.equal(bonusGame.counts().posts,1);await bonusGame.page.reload();
   await bonusGame.page.getByRole('button',{name:/^Tile 1:/}).waitFor({timeout:30000});
   assert.equal(bonusGame.counts().posts,1);assert.equal(await prisma.guess36Entry.count({where:{userId:bonusGame.user.id}}),2);
-  assert.equal((await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json()).eligibility.bonuses.length,0);
+  assert.equal((await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json()).eligibility.tokenCount,0);
   await bonusGame.context.close();ok('actual review-link bonus, separate Tower wallet and reload recovery of a committed first reveal');
   for(const width of [320,375,430,1280]) {
    const vault=await member({revealed:[0]},{width,height:900},true);
    const grant=await vault.context.request.post(base+'/api/guess-36/review-token',{data:{date:today()},headers:{origin:base}});assert.equal(grant.status(),200);
    await vault.page.goto(base+'/vault');await vault.page.getByRole('heading',{name:'Your Vault',exact:true}).waitFor({timeout:30000});
    const card=vault.page.locator('article[data-game="guess36"]').first();await card.getByRole('link',{name:'Resume Expedition',exact:true}).waitFor();
-   await card.getByText(/^1 bonus run available\. Next expires/).waitFor();
+   await card.getByText('1 play left.',{exact:true}).waitFor();
    assert.equal(await vault.page.getByRole('heading',{name:'Happy Tickets',exact:true}).count(),0);
    assert.equal(await vault.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await vault.page.screenshot({path:path.join(dir,`vault-${width}.png`),fullPage:true});
@@ -484,14 +544,14 @@ async function finishWithInfo(game,endpoint,action,result) {
   const config=await(await adminGame.context.request.get(base+'/api/admin/daily-spin/selection')).json();assert.equal((await adminGame.context.request.put(base+'/api/admin/daily-spin/selection',{data:{...config,enabled:false},headers:{origin:base}})).status(),200);
   await player.context.close();await adminGame.context.close();ok('actual admin activation/change/disable, private Spin/Vault responses, internal history and unchanged reward presentation');
   const recoveredLoss=await member(null);const original=await(await recoveredLoss.context.request.get(base+'/api/guess-36/current')).json();
-  const mockLoss={...original,eligibility:{...original.eligibility,freeAvailable:false,bonuses:[{id:'mock-spare-bonus',expiresAt:original.nextDayAt}]},run:{id:'mock-first-red',date:original.date,status:'LOST',version:2,startedAt:original.serverNow,expiresAt:new Date(Date.parse(original.serverNow)+90000).toISOString(),settledAt:original.serverNow,tiles:[{index:0,color:'RED'}],greens:0,reward:null,nextReward:null,ticketId:null,ticket:null}};
+  const mockLoss={...original,eligibility:{...original.eligibility,tokenCount:1,nextTokenExpiresAt:original.nextDayAt},run:{id:'mock-first-red',date:original.date,status:'LOST',version:2,startedAt:original.serverNow,expiresAt:new Date(Date.parse(original.serverNow)+90000).toISOString(),settledAt:original.serverNow,tiles:[{index:0,color:'RED'}],greens:0,reward:null,nextReward:null,ticketId:null,ticket:null}};
   await recoveredLoss.page.route('**/api/guess-36/reveal',route=>route.abort('failed'));
   await recoveredLoss.page.route('**/api/guess-36/current*',route=>route.fulfill({status:200,contentType:'application/json',json:mockLoss}));
-  await recoveredLoss.page.getByRole('button',{name:'Start free daily run',exact:true}).click();await tile(recoveredLoss.page,0).click();
+  await recoveredLoss.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();await tile(recoveredLoss.page,0).click();
   await recoveredLoss.page.getByRole('button',{name:'Check result',exact:true}).click();await recoveredLoss.page.getByText('Game Over',{exact:true}).waitFor();
   assert.equal(await tile(recoveredLoss.page,1).isEnabled(),false);assert.equal(recoveredLoss.counts().posts,1);
-  await recoveredLoss.page.getByRole('button',{name:/Play again.*bonus run/}).waitFor();
-  await recoveredLoss.context.close();ok('mocked first-pick red recovery preserves the loss and requires explicit Play before the spare bonus');
+  await recoveredLoss.page.getByRole('button',{name:'Play again with 1 token',exact:true}).waitFor();
+  await recoveredLoss.context.close();ok('mocked first-pick red recovery preserves the loss and requires explicit Play before the spare token');
   await reviewChecks();
   assert.deepEqual(errors,[]);console.log(JSON.stringify({checks:checks.length,errors,output:dir,database:'disposable SQLite',realAuthenticated:true},null,2));
  }finally {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   UserPlus, Plus, Trash2, AlertCircle, RefreshCw,
   Calendar, Clock, Monitor, X, CheckCircle, Phone, User, Search, Award, ChevronDown,
@@ -399,7 +399,7 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
     appliedBenefitType: null as string | null,
     notes: '',
   }));
-  const [allUsers, setAllUsers] = useState<FoundUser[]>([]);
+  const [customerSearch, setCustomerSearch] = useState<{ query: string; users: FoundUser[]; failed?: boolean } | null>(null);
   const [userQuery, setUserQuery] = useState('');
   const [showUserDrop, setShowUserDrop] = useState(false);
   const [selectedUser, setSelectedUser] = useState<FoundUser | null>(null);
@@ -407,26 +407,28 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
   const [usePass, setUsePass] = useState(false);
   const [loadingPass, setLoadingPass] = useState(false);
   const userWrapRef = useRef<HTMLDivElement>(null);
-  const deferredUserQuery = useDeferredValue(userQuery);
+  const customerQuery = userQuery.trim();
 
   useEffect(() => {
-    let mounted = true;
-
-    fetch('/api/admin/passes/users')
-      .then((response) => response.json())
-      .then((data) => {
-        if (!mounted) return;
-        setAllUsers((data.users ?? []).map((user: FoundUser) => ({
-          ...user,
-          phone: decryptPhone(user.phone),
-        })));
-      })
-      .catch(() => {});
-
+    if (customerQuery.length < 2 || !showUserDrop) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/admin/passes/users?q=${encodeURIComponent(customerQuery)}`, { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error('Could not search customers.');
+        const data = await response.json() as { users: FoundUser[] };
+        if (!controller.signal.aborted) {
+          setCustomerSearch({ query: customerQuery, users: data.users.map(user => ({ ...user, phone: decryptPhone(user.phone) })) });
+        }
+      } catch {
+        if (!controller.signal.aborted) setCustomerSearch({ query: customerQuery, users: [], failed: true });
+      }
+    }, 250);
     return () => {
-      mounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, []);
+  }, [customerQuery, showUserDrop]);
 
   useEffect(() => {
     const handler = (event: MouseEvent) => {
@@ -478,7 +480,7 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
     : null;
   const stationPassAllowed = selectedStation != null && !psvr2;
   const passDateAllowed = isPassDateEligible(form.date);
-  const activeMembership = selectPreferredGuildMembership(activePasses);
+  const activeMembership = stationPassAllowed ? selectPreferredGuildMembership(activePasses) : null;
   const membershipEligibility = getGuildMembershipEligibility({
     membership: activeMembership,
     bookingDate: form.date,
@@ -507,36 +509,31 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
     }
   }, [form.appliedBenefitType, membershipEligibility.eligible]);
 
-  const filteredUsers = useMemo(() => {
-    const query = deferredUserQuery.trim().toLowerCase();
-    if (!query) return [];
-
-    return allUsers.filter((user) => (
-      user.name.toLowerCase().includes(query)
-      || user.email.toLowerCase().includes(query)
-      || (user.phone ?? '').includes(query)
-    )).slice(0, 8);
-  }, [allUsers, deferredUserQuery]);
+  const currentSearch = customerSearch?.query === customerQuery ? customerSearch : null;
+  const filteredUsers = currentSearch?.users ?? [];
 
   const availableSlots = useMemo(() => getAdminWalkinTimeSlots(slotStep).filter((time) => (
     validateAdminWalkinTime(time, form.duration, slotStep).valid
     && isSlotAvailable(time, form.duration, bookedSlots)
   )), [bookedSlots, form.duration, slotStep]);
 
-  const fetchPassForUser = async (userId: string) => {
-    setLoadingPass(true);
+  const selectedCustomerId = selectedUser?.id;
+  useEffect(() => {
     setActivePasses([]);
     setUsePass(false);
-    try {
-      const response = await fetch(`/api/admin/passes?userId=${userId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setActivePasses(data.passes ?? []);
-      }
-    } finally {
+    if (!stationPassAllowed || !selectedCustomerId) {
       setLoadingPass(false);
+      return;
     }
-  };
+    const controller = new AbortController();
+    setLoadingPass(true);
+    fetch(`/api/admin/passes?userId=${encodeURIComponent(selectedCustomerId)}`, { signal: controller.signal, cache: 'no-store' })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (!controller.signal.aborted) setActivePasses(data?.passes ?? []); })
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setLoadingPass(false); });
+    return () => controller.abort();
+  }, [selectedCustomerId, stationPassAllowed]);
 
   const handleSelectUser = (user: FoundUser) => {
     setSelectedUser(user);
@@ -547,7 +544,6 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
       customerName: user.name,
       customerPhone: user.phone ?? '',
     }));
-    void fetchPassForUser(user.id);
   };
 
   const handleClearUser = () => {
@@ -616,7 +612,7 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
 
                 {/* Search-select for registered users */}
                 <div className="form-group" style={{ marginBottom: 'var(--space-md)' }}>
-                  <label className="form-label">Search Registered Customer <span style={{ color: 'var(--color-text-muted)', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>(optional)</span></label>
+                  <label className="form-label" htmlFor={selectedUser ? undefined : 'walkin-user-search'}>Search Registered Customer <span style={{ color: 'var(--color-text-muted)', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>(optional)</span></label>
                   <div ref={userWrapRef} style={{ position: 'relative' }}>
                     <div
                       style={{
@@ -641,7 +637,7 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
                         }}>
                           <User size={11} />
                           {selectedUser.name}{selectedUser.phone ? ` · ${selectedUser.phone}` : ''}
-                          <button type="button" onClick={(e) => { e.stopPropagation(); handleClearUser(); }}
+                          <button type="button" aria-label="Clear customer" onClick={(e) => { e.stopPropagation(); handleClearUser(); }}
                             style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-accent-primary)', display: 'flex', alignItems: 'center', padding: 0 }}>
                             <X size={12} />
                           </button>
@@ -651,6 +647,7 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
                           id="walkin-user-search"
                           type="text"
                           placeholder="Search by name, email or phone…"
+                          maxLength={80}
                           value={userQuery}
                           onChange={(e) => { setUserQuery(e.target.value); setShowUserDrop(true); }}
                           onFocus={() => { if (userQuery) setShowUserDrop(true); }}
@@ -670,7 +667,7 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
                       }}>
                         {filteredUsers.length > 0 ? filteredUsers.map((u) => (
                           <button key={u.id} type="button"
-                            onMouseDown={() => handleSelectUser(u)}
+                            onClick={() => handleSelectUser(u)}
                             style={{
                               width: '100%', textAlign: 'left', padding: '9px 14px', background: 'none',
                               border: 'none', borderBottom: '1px solid var(--color-border)', cursor: 'pointer',
@@ -688,8 +685,8 @@ function WalkinBookingModal({ stations, refreshStations, controllerPrice, onClos
                             </div>
                           </button>
                         )) : (
-                          <div style={{ padding: '12px 16px', fontSize: '0.82rem', color: 'var(--color-text-muted)', textAlign: 'center' }}>
-                            {userQuery.trim() ? `No customers matching "${userQuery}"` : 'Start typing to search…'}
+                          <div role="status" style={{ padding: '12px 16px', fontSize: '0.82rem', color: 'var(--color-text-secondary)', textAlign: 'center' }}>
+                            {customerQuery.length < 2 ? 'Enter at least two characters.' : !currentSearch ? 'Searching…' : currentSearch.failed ? 'Search unavailable. Close and reopen the results to retry.' : 'No matching customers.'}
                           </div>
                         )}
                       </div>

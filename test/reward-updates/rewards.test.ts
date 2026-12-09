@@ -15,6 +15,7 @@ import { happyPoolState, claimHappyTicket, configureHappyPool, applyHappyTicket,
 import { changeGuildReset, activateBankedReset } from '../../lib/guild-resets';
 import { readHappySettings } from '../../lib/happy-config';
 import { getAdminHappyTicketsReport } from '../../lib/admin-happy-tickets';
+import { getPlayTimeBalance } from '../../lib/play-time';
 import { rewardTransaction } from '../../lib/november';
 
 const url = process.env.DATABASE_URL ?? '';
@@ -25,7 +26,10 @@ const day = (n: number, clock = '12:00:00') => new Date(`2087-04-${String(n).pad
 const fixed = (max: number) => max - 1;
 const setting = (key: string, value: string) => prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
 const owner = (admin = false) => prisma.user.create({ data: { name: 'Reward updates fixture', email: `${randomUUID()}@example.test`, password: 'fixture', role: admin ? 'ADMIN' : 'USER', createdAt: now, happyBalanceDay: getIstDateKey(now) } });
-const start = (userId: string, at = now, index = 5, requestId = randomUUID()) => revealMine(userId, { date: getIstDateKey(at), index, requestId }, at, fixed);
+const start = (userId: string, at = now, index = 5, requestId = randomUUID()) => revealMine(userId, { date: getIstDateKey(at), index, requestId, mode: 'TOKEN' }, at, fixed);
+const token = (userId: string, expiresAt = day(18)) => prisma.guess36Token.create({
+  data: { userId, source: 'ADMIN', sourceRefId: randomUUID(), earnedAt: now, expiresAt },
+});
 
 test('daily review grants are account scoped, idempotent, separate from Tower and pause safe', async () => {
   await setting('guess_36_mines_enabled', 'true');
@@ -34,8 +38,8 @@ test('daily review grants are account scoped, idempotent, separate from Tower an
   assert.equal(new Set(grants.map(grant => grant.id)).size, 1);
   assert.equal(grants.filter(grant => grant.created).length, 1);
   assert.equal(grants[0].expiresAt, '2087-04-16T18:30:00.000Z');
-  assert.equal((await getMineEligibility(u.id, now)).bonuses.length, 1);
-  assert.equal((await getMineEligibility(other.id, now)).bonuses.length, 0);
+  assert.equal((await getMineEligibility(u.id, now)).tokenCount, 1);
+  assert.equal((await getMineEligibility(other.id, now)).tokenCount, 0);
   assert.equal(await prisma.towerToken.count({ where: { userId: u.id } }), 0);
   await setting('guess_36_mines_enabled', 'false');
   assert.equal((await grantGuessReviewBonus(u.id, '2087-04-15', day(16))).id, grants[0].id, 'old grant recovery never extends expiry');
@@ -45,45 +49,45 @@ test('daily review grants are account scoped, idempotent, separate from Tower an
   await assert.rejects(() => grantGuessReviewBonus(other.id, '2087-02-31', now), /Invalid/);
 });
 
-test('free first, oldest bonus next: carryover permits exactly three runs, never a fourth', async () => {
+test('review carryover and direct tokens spend in shared expiry order; midnight adds none', async () => {
   const u = await owner();
   const yesterday = await grantGuessReviewBonus(u.id, '2087-04-15', now);
   const today = await grantGuessReviewBonus(u.id, '2087-04-16', day(16));
+  const direct = await token(u.id, day(17));
   const firstId = randomUUID();
   const first = await start(u.id, day(16), 5, firstId); assert.equal(first.status, 'LOST');
   const second = await start(u.id, day(16)); const third = await start(u.id, day(16));
   const rows = await prisma.guess36Entry.findMany({ where: { userId: u.id }, orderBy: { id: 'asc' } });
-  assert.equal(rows.find(row => row.id === first.id)?.attemptKey, 'FREE');
-  assert.equal(rows.find(row => row.id === second.id)?.reviewReceiptId, yesterday.id);
+  assert.equal(rows.find(row => row.id === first.id)?.reviewReceiptId, yesterday.id);
+  assert.equal((await prisma.guess36Token.findUniqueOrThrow({ where: { id: direct.id } })).spentRunId, second.id);
   assert.equal(rows.find(row => row.id === third.id)?.reviewReceiptId, today.id);
-  await assert.rejects(() => start(u.id, day(16)), /already played/);
-  assert.equal((await start(u.id, day(17), 5, randomUUID())).date, '2087-04-17');
-  const replay = await revealMine(u.id, { date: '2087-04-16', index: 5, requestId: firstId }, day(17), fixed);
+  await assert.rejects(() => start(u.id, day(16)), { code: 'NO_TOKEN' });
+  await assert.rejects(() => start(u.id, day(17)), { code: 'NO_TOKEN' });
+  const replay = await revealMine(u.id, { date: '2087-04-16', index: 5, requestId: firstId, mode: 'TOKEN' }, day(17), fixed);
   assert.equal(replay.id, first.id);
-  await assert.rejects(() => revealMine(u.id, { date: '2087-04-16', index: 6, requestId: firstId }, day(17), fixed), /different action/);
+  await assert.rejects(() => revealMine(u.id, { date: '2087-04-16', index: 6, requestId: firstId, mode: 'TOKEN' }, day(17), fixed), /different action/);
   const recovered = await getMineState(u.id, day(17), undefined, undefined, firstId);
   assert.equal(recovered.run?.id, first.id);
   const stranger = await owner();
   await assert.rejects(() => getMineState(stranger.id, day(17), undefined, undefined, firstId), /No committed/);
 });
 
-test('unrelated and local test receipts never grant playable bonuses', async () => {
+test('unrelated and local test receipts never grant playable tokens', async () => {
   const u = await owner();
   await prisma.rewardReceipt.create({ data: {
     actorId: u.id, operation: 'GUESS36_TEST_GRANT', requestId: randomUUID(),
     fingerprint: 'local-only', response: JSON.stringify({ expiresAt: day(17).toISOString() }),
   } });
-  assert.equal((await getMineEligibility(u.id, now)).bonuses.length, 0);
-  await start(u.id);
-  await assert.rejects(() => start(u.id), /already played/);
+  assert.equal((await getMineEligibility(u.id, now)).tokenCount, 0);
+  await assert.rejects(() => start(u.id), { code: 'NO_TOKEN' });
 });
 
-test('first-pick loss duplicates cannot spend a bonus; concurrent devices cannot create two active runs', async () => {
-  const u = await owner(); await grantGuessReviewBonus(u.id, '2087-04-15', now);
+test('first-pick loss duplicates cannot spend a second token; concurrent devices share an active run', async () => {
+  const u = await owner(); await grantGuessReviewBonus(u.id, '2087-04-15', now); await token(u.id);
   const id = randomUUID();
   const results = await Promise.all([1, 2, 3].map(() => start(u.id, now, 5, id)));
   assert.equal(new Set(results.map(run => run.id)).size, 1);
-  assert.equal((await getMineEligibility(u.id, now)).bonuses.length, 1);
+  assert.equal((await getMineEligibility(u.id, now)).tokenCount, 1);
   const active = await Promise.all([start(u.id, now, 0), start(u.id, now, 1)]);
   assert.equal(new Set(active.map(run => run.id)).size, 1);
   assert.equal(await prisma.guess36Entry.count({ where: { userId: u.id, mineStatus: 'ACTIVE' } }), 1);
@@ -91,16 +95,16 @@ test('first-pick loss duplicates cannot spend a bonus; concurrent devices cannot
   assert.doesNotMatch(JSON.stringify(await getMineState(u.id, now)), /mineBoard|mineRules|password/);
 });
 
-test('bonus start expiry does not truncate a started 90-second run; legacy FREE still permits bonuses', async () => {
+test('token expiry does not truncate a started run; historical draws can still use review tokens', async () => {
   const u = await owner(); const grant = await grantGuessReviewBonus(u.id, '2087-04-15', now);
-  await start(u.id, day(16));
   const run = await start(u.id, day(16, '23:59:40'), 0);
   assert.ok(Date.parse(run.expiresAt) > Date.parse(grant.expiresAt));
   const result = await revealMine(u.id, { date: run.date, index: 1, runId: run.id, version: run.version }, day(17, '00:00:10'));
   assert.equal(result.greens, 2);
   assert.equal((await collectMine(u.id, { runId: run.id, version: result.version }, day(17, '00:00:11'))).reward?.value, 30);
   const unused = await owner(); await grantGuessReviewBonus(unused.id, '2087-04-15', now);
-  assert.equal((await getMineEligibility(unused.id, day(17, '00:00:00'))).bonuses.length, 0);
+  assert.equal((await getMineEligibility(unused.id, day(17, '00:00:00'))).tokenCount, 0);
+  await assert.rejects(() => start(unused.id, day(17, '00:00:00')), { code: 'NO_TOKEN' });
   const legacy = await owner();
   const round = await prisma.guess36Round.findUniqueOrThrow({ where: { roundDate: '2087-04-15' } });
   await prisma.guess36Entry.create({ data: { userId: legacy.id, roundId: round.id, selectionType: 'NUMBER', selectionValue: 1 } });
@@ -109,19 +113,24 @@ test('bonus start expiry does not truncate a started 90-second run; legacy FREE 
   assert.match((await prisma.guess36Entry.findUniqueOrThrow({ where: { id: bonus.id } })).attemptKey, /^REVIEW:/);
 });
 
-test('Vault presents bonus eligibility, prioritizes active Expedition and includes a timeout ticket immediately', async () => {
+test('Vault presents Guess 36 tokens and timeout minutes in the wallet', async () => {
   const u = await owner();
   await Promise.all(['daily_spin_enabled', 'tower_enabled', 'armory_enabled'].map(key => setting(key, 'false')));
   await grantGuessReviewBonus(u.id, '2087-04-15', now);
+  await token(u.id);
   const run = await start(u.id, now, 0);
   const active = await getVaultState(u.id, now);
   assert.equal(selectVaultAction(active.games, now)?.label, 'Resume Expedition');
-  assert.equal(active.games.find(game => game.id === 'guess36')?.facts?.expedition?.bonuses.length, 1);
-  assert.match(active.games.find(game => game.id === 'guess36')!.details.join(' '), /Next expires .*end of day.*IST/);
+  assert.equal(active.games.find(game => game.id === 'guess36')?.facts?.expedition?.tokenCount, 1);
+  assert.equal(active.games.find(game => game.id === 'guess36')?.facts?.expedition?.nextTokenExpiresAt, day(18).toISOString());
+  assert.deepEqual(active.games.find(game => game.id === 'guess36')?.details, ['1 play left.']);
   assert.equal((await getVaultSummary(u.id, now)).pendingCount, 1);
-  const finished = await getVaultState(u.id, new Date(now.getTime() + 91_000));
-  const ticket = await prisma.armoryTicket.findUniqueOrThrow({ where: { source_sourceRefId: { source: 'GUESS_36', sourceRefId: run.id } } });
-  assert.equal(finished.items.filter(item => item.sourceRef === `ArmoryTicket:${ticket.id}`).length, 1);
+  const afterTimeout = new Date(now.getTime() + 91_000);
+  const finished = await getVaultState(u.id, afterTimeout);
+  assert.equal(await prisma.armoryTicket.count({ where: { source: 'GUESS_36', sourceRefId: run.id } }), 0);
+  assert.deepEqual(await getPlayTimeBalance(u.id, afterTimeout), {
+    minutes: 15, buckets: [{ minutes: 15, expiresAt: '2087-04-16T18:30:00.000Z' }],
+  });
   assert.equal((await getVaultSummary(u.id, now)).pendingCount, 1, 'tokens and rewards share one actionable destination');
   assert.ok(!JSON.stringify(finished).includes('Happy Ticket'));
   await setting('armory_enabled', 'true');

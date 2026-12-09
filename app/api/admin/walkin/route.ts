@@ -20,6 +20,7 @@ import {
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadBookingAvailability } from '@/lib/booking-availability-server';
 import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const CONTROLLER_PASS_TYPES = new Set(['BRONZE', 'SILVER', 'GOLD']);
@@ -206,19 +207,7 @@ export async function POST(req: NextRequest) {
     }
 
     const booking = await runSerializableTransaction(async (tx) => {
-      const [capacitySetting, allBookingsToday] = await Promise.all([
-        tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
-        tx.booking.findMany({
-          where: { date, status: { not: 'CANCELLED' } },
-          select: {
-            stationId: true,
-            startTime: true,
-            endTime: true,
-            bookingType: true,
-            station: { select: { bookingProfile: true } },
-          },
-        }),
-      ]);
+      const { capacitySetting, bookings: allBookingsToday } = await loadBookingAvailability(tx, { date, stationId, stationOnly: psvr2 });
       const stationConflict = allBookingsToday.find((existing) => (
         existing.stationId === stationId
         && hasBookingConflict(requestedInterval, [existing])

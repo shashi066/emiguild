@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync as readSourceFile } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 
 // Source assertions must work with both Windows and Unix checkout line endings.
@@ -22,6 +23,10 @@ test('maps every Tower UI state deterministically', () => {
   assert.equal(getTowerScreen({ ...base, error: 'offline' }), 'error');
   assert.equal(getTowerScreen({ ...base, loading: true }), 'loading');
   assert.equal(getTowerScreen({ ...base, enabled: false }), 'disabled');
+  assert.equal(getTowerScreen({ ...base, enabled: false, attemptStatus: 'IN_PROGRESS' }), 'disabled');
+  assert.equal(getTowerScreen({ ...base, enabled: false, attemptStatus: 'IN_PROGRESS', canClaim: true }), 'active');
+  assert.equal(getTowerScreen({ ...base, enabled: false, attemptStatus: 'COMPLETED', canClaim: true }), 'completed');
+  assert.equal(getTowerScreen({ ...base, enabled: false, attemptStatus: 'CLAIMED' }), 'claimed');
   assert.equal(getTowerScreen(base), 'no-ticket');
   assert.equal(getTowerScreen({ ...base, availableTokens: 1 }), 'ready');
   assert.equal(getTowerScreen({ ...base, attemptStatus: 'IN_PROGRESS' }), 'active');
@@ -119,10 +124,12 @@ test('colors terminal history fully without revealing active red cards', () => {
 
 test('uses one local countdown interval without polling Tower state', () => {
   const source = readFileSync(new URL('../../components/TowerClient.tsx', import.meta.url), 'utf8');
+  const review = readFileSync(new URL('../../components/TowerReviewButton.tsx', import.meta.url), 'utf8');
   assert.equal(source.match(/window\.setInterval/g)?.length, 1);
   assert.equal(source.match(/fetch\(endpoint/g)?.length, 1);
   assert.equal(source.includes('`/api/tower/current?attemptId=${encodeURIComponent(recoveryAttemptId)}`'), true);
-  assert.equal(source.includes('refresh(activeAttemptId).catch'), true);
+  assert.equal(source.includes('refresh(activeAttemptId, { keepError: true }).catch'), true);
+  assert.equal(review.includes('/api/tower/current'), false);
   assert.equal(source.includes('refresh(attempt.attemptId).catch'), true);
 });
 
@@ -131,9 +138,9 @@ test('keeps booking check-in grants automatic without a redundant row action', (
   const grantRoute = readFileSync(new URL('../../app/api/tower/grant-token/route.ts', import.meta.url), 'utf8');
   const adminGrantRoute = readFileSync(new URL('../../app/api/admin/tower/tokens/route.ts', import.meta.url), 'utf8');
   const adminSource = readFileSync(new URL('../../components/admin/AdminTower.tsx', import.meta.url), 'utf8');
-  assert.equal(source.match(/\/api\/tower\/grant-token/g)?.length, 1);
+  assert.equal(source.includes('/api/tower/grant-token'), false);
   assert.equal(source.includes("newStatus === 'CHECKED_IN'"), true);
-  assert.equal(source.includes('Grant one manually from Admin > Tower.'), true);
+  assert.equal(source.includes('data.booking?.towerTokenGranted'), true);
   assert.equal(source.includes('ensureTowerToken'), false);
   assert.equal(source.includes('tower-token-${b.id}'), false);
   assert.equal(source.includes('title="Ensure Tower Token"'), false);
@@ -168,7 +175,7 @@ test('grants an idempotent 1 to 10 token batch without clearing the selected tes
   assert.equal(source.includes('This ${grantedQuantity}-token grant was already stored'), true);
 });
 
-test('confirms one promotional token for every user through an idempotent private route', () => {
+test('confirms one promotional token per player account through an idempotent private route', () => {
   const source = readFileSync(new URL('../../components/admin/AdminTower.tsx', import.meta.url), 'utf8');
   const route = readFileSync(new URL('../../app/api/admin/tower/tokens/promotion/route.ts', import.meta.url), 'utf8');
   const tower = readFileSync(new URL('../../lib/tower.ts', import.meta.url), 'utf8');
@@ -183,9 +190,10 @@ test('confirms one promotional token for every user through an idempotent privat
   assert.equal(tower.includes("where: { role: 'USER' }"), true);
   assert.equal(tower.includes('tx.towerToken.createMany'), true);
   assert.equal(source.match(/\/api\/admin\/tower\/tokens\/promotion/g)?.length, 2);
-  assert.equal(source.includes('Grant to All Users'), true);
-  assert.equal(source.includes('Grant one token to every user?'), true);
-  assert.equal(source.includes('Tokens they already have will remain available.'), true);
+  assert.equal(source.includes('Grant to Player Accounts'), true);
+  assert.equal(source.includes('Grant one Tower Token per player?'), true);
+  assert.equal(source.includes('Admin accounts are excluded.'), true);
+  assert.equal(source.includes('<small>Player accounts</small>'), true);
   assert.equal(source.includes('disabled={!enabled || grantBusy}'), true);
   assert.equal(source.includes('promotionRequestIdRef.current = newRequestId();'), true);
   assert.equal(source.includes("if (item.source === 'PROMOTION') return `Promotion${grantor}`"), true);
@@ -233,8 +241,9 @@ test('keeps the Admin Tower editor readable and compact on mobile', () => {
   assert.equal(rewardEditorSource.includes('GOLD'), false);
   assert.equal(source.includes('grid-template-columns: 82px minmax(180px,1fr) minmax(120px,.6fr)'), true);
   assert.equal(source.includes('@media (max-width: 520px)'), true);
-  assert.equal(source.includes('.history-row { grid-template-columns: minmax(0,1fr); gap: 8px;'), true);
-  assert.equal(source.includes('.history-meta { grid-template-columns: auto minmax(0,1fr);'), true);
+  assert.match(source, /className="history-table-scroll"[^>]+tabIndex=\{0\}/);
+  assert.match(source, /\.history-table-scroll \{[^}]+overflow-x: auto/);
+  assert.deepEqual(Array.from(source.matchAll(/<th scope="col">([^<]+)<\/th>/g), (match) => match[1]), ['Player', 'Token', 'Result', 'Reward']);
   assert.equal(source.includes('aria-label="Search Tower history"'), true);
   assert.equal(source.includes('aria-label="Filter Tower history by status"'), true);
 });
@@ -479,7 +488,7 @@ test('keeps Tower duration server-configured and exposes only public timing valu
 
 test('shows a one-time lightweight confirmation after a successful Tower claim', () => {
   const source = readFileSync(new URL('../../components/TowerClient.tsx', import.meta.url), 'utf8');
-  const claimStart = source.indexOf('const claim = async () =>');
+  const claimStart = source.indexOf('const claim = async (');
   const claimEnd = source.indexOf('\n\n  return (', claimStart);
   const claimSource = source.slice(claimStart, claimEnd);
 
@@ -500,6 +509,29 @@ test('shows a one-time lightweight confirmation after a successful Tower claim',
   assert.equal(source.includes('onClick={() => closeClaimPopup(true)}'), true);
   assert.equal(source.includes('onClose={() => closeClaimPopup()}'), true);
   assert.equal(source.includes('setClaimedTicket(initialState'), false);
+  assert.equal(source.includes("const floorLabel = floorClaim ? 'Claimed' : rewardLabel(floor.reward);"), true);
+  assert.equal(source.includes('<span className="floor-reward">{floorLabel}</span>'), true);
+});
+
+test('both next-token actions receive Tower’s scoped styles', () => {
+  const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL('../../components/TowerClient.tsx', import.meta.url), 'utf8');
+  const { code } = require('next/dist/compiled/babel/core').transformSync(source, {
+    filename: 'TowerClient.tsx',
+    babelrc: false,
+    configFile: false,
+    parserOpts: { plugins: ['typescript', 'jsx'] },
+    plugins: [require('styled-jsx/babel')],
+  }) as { code: string };
+
+  const buttons = code.split('\n').filter(line => line.includes('<button') && line.includes('Use Next Token'));
+  assert.equal(buttons.length, 2);
+  assert.match(buttons[0], /className=\{[^}]+\.dynamic\([^}]+"tower-secondary-button tower-claim-next"\}/);
+  assert.match(buttons[1], /className=\{[^}]+\.dynamic\([^}]+"tower-main-button"\}/);
+
+  const groups = code.split('\n').filter(line => line.includes('<div') && line.includes('"tower-actions"'));
+  assert.equal(groups.length, 1);
+  assert.match(groups[0], /className=\{[^}]+\.dynamic\([^}]+"tower-actions"\}/);
 });
 
 test('closes the claim confirmation before scrolling and focusing Reward Tickets', () => {
@@ -531,7 +563,7 @@ test('stages one lightweight red card before the terminal tower reveal', () => {
   assert.equal(pickSource.includes('redCardRevealTimerRef.current = window.setTimeout(() => {'), true);
   assert.equal(pickSource.includes('}, redCardRevealDelay);'), true);
   assert.equal(source.includes('window.clearTimeout(redCardRevealTimerRef.current);'), true);
-  assert.equal(source.includes('nextRemaining === 0 && !redCardRevealActive'), true);
+  assert.equal(source.includes('nextRemaining === 0 && !mutationPending.current && !redCardRevealActive'), true);
   assert.equal(source.includes("!result && !loading && !redCardRevealActive"), true);
   assert.equal(source.includes('attempt?.canClaim && runIsOpen && !redCardRevealActive'), true);
   assert.equal(source.includes("pendingSafeLevel && attempt?.canClaim && runIsOpen && !redCardRevealActive"), true);
@@ -576,7 +608,7 @@ test('shows one action-aware spinner while Tower requests are pending', () => {
   assert.equal(source.includes('Securing...'), true);
   assert.equal(source.includes('.tower-pending-spinner { animation: none; }'), true);
   assert.equal(source.match(/@keyframes/g)?.length, 2);
-  assert.equal(source.match(/window\.setTimeout/g)?.length, 1);
+  assert.equal(pickSource.match(/window\.setTimeout/g)?.length, 1);
 });
 
 test('pulses the selected safe card without delaying reward actions', () => {
@@ -594,7 +626,7 @@ test('pulses the selected safe card without delaying reward actions', () => {
   assert.equal(safeKeyframes.includes('transform:'), true);
   assert.equal(safeKeyframes.includes('opacity:'), false);
   assert.equal(source.match(/@keyframes/g)?.length, 2);
-  assert.equal(source.match(/window\.setTimeout/g)?.length, 1);
+  assert.equal(source.match(/}, redCardRevealDelay\)/g)?.length, 1);
   assert.equal(source.includes("lastResolvedFloor?.result === 'SAFE'"), true);
   assert.equal(source.includes('(canClaim || canClimb) && ('), true);
   assert.equal(source.includes('infinite'), false);

@@ -2,14 +2,29 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { applyMineAction, mineClock, mineNow, minePhase, mineSeconds, nextMineBoundary, olderMineResult, hasMineAttempt, skipMineEntry, readMineStart, mineStartKey } from '@/lib/guess-36-client';
+import { applyMineAction, hasMineAttempt, mineClock, mineNow, minePhase, mineSeconds, nextMineBoundary, olderMineResult, skipMineEntry, readMineStart, mineStartKey, type PendingMineStart } from '@/lib/guess-36-client';
 import type { MineActionResponse, MineRun, MineState } from '@/lib/guess-36-mines-rules';
+import { PLAY_TIME_NAME } from '@/lib/play-time-types';
 import { useCompleteGuess36Entry } from './Guess36LoadingBoundary';
 
 type Refresh = { view?: 'board' | 'recover' | 'current'; id?: string; reason?: 'entry' | 'manual' | 'resume' | 'deadline' | 'boundary' };
 type Pending = number | 'collect' | 'refresh' | null;
+const ENTRY_FRESHNESS_MS = 15_000;
+let lastServerEntry: string | undefined;
+
 class MineRequestError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
+}
+
+// Undefined means an unreadable pending start. Reconcile on the server without making a pick.
+function readStartForRecovery(state: MineState): PendingMineStart | null | undefined {
+  try {
+    return readMineStart(state);
+  } catch {
+    const key = mineStartKey(state);
+    try { if (key) localStorage.removeItem(key); } catch { /* The read-only check still works without storage. */ }
+    return undefined;
+  }
 }
 
 async function request<T>(url: string, signal: AbortSignal, body?: unknown): Promise<T> {
@@ -48,17 +63,19 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
   const expired = useRef<string | null>(null);
   const warned = useRef<string | null>(null);
   const boundaryAttempt = useRef<number | null>(null);
+  const checkServerEntry = useRef<boolean | null>(null);
 
   const install = useCallback((next: MineState, board = false) => {
     if (olderMineResult(current.current, next)) return false;
-    if (prepared.current && !board && next.run?.status !== 'ACTIVE' && next.enabled && hasMineAttempt(next)) next = { ...next, run: null };
+    if (prepared.current && !board && next.run?.status !== 'ACTIVE' && next.authenticated && next.enabled && hasMineAttempt(next)) next = { ...next, run: null };
+    else prepared.current = false;
     current.current = next;
     boardView.current = board;
     clock.current = mineClock(next.serverNow, performance.now());
     setNow(clock.current.serverMs);
     setState(next); setInspecting(board); setUncertain(false); setError('');
     if (skipMineEntry(next) || !next.authenticated) completeEntry();
-    setArmed(previous => previous && next.authenticated && next.enabled && hasMineAttempt(next) && !next.run);
+    setArmed(prepared.current);
     if (next.run?.status === 'ACTIVE' && Date.parse(next.run.expiresAt) > clock.current.serverMs) expired.current = null;
     return true;
   }, [completeEntry]);
@@ -66,8 +83,8 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
   const clearSession = useCallback(() => {
     prepared.current = false; setRetryStart(false);
     const previous = current.current;
-    if (previous) install({ ...previous, authenticated: false, recoveryKey: null, run: null, rewardTickets: [], legacyUsedToday: false,
-      eligibility: { ...previous.eligibility, unlimitedRetries: undefined, freeAvailable: false, bonuses: [], review: { ...previous.eligibility.review, claimed: false } },
+    if (previous) install({ ...previous, authenticated: false, recoveryKey: null, run: null, rewardTickets: [],
+      eligibility: { ...previous.eligibility, tokenCount: 0, nextTokenExpiresAt: null, review: { ...previous.eligibility.review, claimed: false } },
       serverNow: new Date(mineNow(clock.current, performance.now())).toISOString() });
   }, [install]);
 
@@ -91,17 +108,28 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
     const board = options.view === 'board' || (!options.view && boardView.current);
     if (selected && options.view !== 'current') query.set(board ? 'inspect' : 'recover', selected);
     try {
-      const saved = current.current?.authenticated ? readMineStart(current.current) : null;
-      if (saved) { query.delete('inspect'); query.delete('recover'); query.set('startRequest', saved.requestId); setUncertain(true); setRetryStart(true); }
-      const next = await request<MineState>(`/api/guess-36/current${query.size ? `?${query}` : ''}`, abort.signal);
+      const previous = current.current;
+      const saved = previous?.authenticated ? readStartForRecovery(previous) : null;
+      if (saved) { query.delete('inspect'); query.delete('recover'); query.set('startRequest', saved.requestId); setUncertain(true); setRetryStart(saved.mode === 'TOKEN'); }
+      let next: MineState;
+      try {
+        next = await request<MineState>(`/api/guess-36/current${query.size ? `?${query}` : ''}`, abort.signal);
+      } catch (cause) {
+        // A legacy or practice start can recover its result, but cannot start a new run.
+        if (!saved || saved.mode === 'TOKEN' || !(cause instanceof MineRequestError) || !['START_NOT_FOUND', 'REFRESH_REQUIRED'].includes(cause.code ?? '')
+            || !mounted.current || sequence !== generation.current) throw cause;
+        const key = previous && mineStartKey(previous);
+        if (key) localStorage.removeItem(key);
+        next = await request<MineState>('/api/guess-36/current', abort.signal);
+      }
       if (mounted.current && sequence === generation.current) {
-        const accountStart = !saved && next.authenticated ? readMineStart(next) : null;
-        if (saved && next.run) { const key = mineStartKey(current.current!); if (key) localStorage.removeItem(key); setRetryStart(false); }
+        const accountStart = !saved && next.authenticated ? readStartForRecovery(next) : null;
+        if (saved && next.run && previous) { const key = mineStartKey(previous); if (key) localStorage.removeItem(key); setRetryStart(false); }
         install(next, board && !saved);
         if (accountStart) {
           // An account restored after sign-in may have its own interrupted start.
           // Reconcile it before enabling picks; never replay the transaction.
-          setUncertain(true); setRetryStart(true); queued.current = { reason: 'entry' };
+          setUncertain(true); setRetryStart(accountStart.mode === 'TOKEN'); queued.current = { reason: 'entry' };
         }
       }
     } catch (cause) {
@@ -131,24 +159,41 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
     if (initialError || (current.current && skipMineEntry(current.current))) completeEntry();
     const invalidate = () => { generation.current++; };
     let resume: ReturnType<typeof setTimeout> | undefined;
-    // App Router Back can restore old server props after a pending request.
-    // Verify once on entry, retaining content and never repeating a mutation.
-    if (current.current?.authenticated) { try { if (readMineStart(current.current)) { completeEntry(); setUncertain(true); setRetryStart(true); } } catch { completeEntry(); setUncertain(true); setError('Saved first reveal could not be read. Check result before continuing.'); } }
-    if (current.current?.authenticated) resume = setTimeout(() => void refreshRef.current({ reason: 'entry' }), 0);
+    const snapshot = current.current;
+    if (snapshot?.authenticated) {
+      const saved = readStartForRecovery(snapshot);
+      if (saved !== null) {
+        completeEntry();
+        setUncertain(true);
+        setRetryStart(saved?.mode === 'TOKEN');
+      }
+      if (checkServerEntry.current === null) {
+        // App Router Back can reuse the last server snapshot after a mutation.
+        const entry = `${snapshot.recoveryKey}:${snapshot.serverNow}`;
+        checkServerEntry.current = saved !== null || entry === lastServerEntry || Date.now() - Date.parse(snapshot.serverNow) > ENTRY_FRESHNESS_MS;
+        lastServerEntry = entry;
+      }
+      if (checkServerEntry.current) resume = setTimeout(() => void refreshRef.current({ reason: 'entry' }), 0);
+    }
     let hidden = document.hidden;
+    const resumeGame = () => {
+      setNow(mineNow(clock.current, performance.now()));
+      clearTimeout(resume);
+      resume = setTimeout(() => void refreshRef.current({ reason: 'resume' }), 100);
+    };
     const onVisibility = () => {
       const returning = hidden && !document.hidden; hidden = document.hidden;
-      if (returning) {
-        setNow(mineNow(clock.current, performance.now()));
-        clearTimeout(resume);
-        resume = setTimeout(() => void refreshRef.current({ reason: 'resume' }), 100);
-      }
+      if (returning) resumeGame();
     };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted && !document.hidden) resumeGame(); };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
+      if (gate.current && current.current?.run?.status === 'ACTIVE') checkServerEntry.current = true;
       mounted.current = false; invalidate(); gate.current = false; queued.current = null;
       clearTimeout(resume); controller.current?.abort(); controller.current = null;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
     };
   }, [completeEntry, initialError]);
 
@@ -159,7 +204,8 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
       const instant = mineNow(clock.current, performance.now()); setNow(instant);
       const left = mineSeconds(run, instant);
       if (left > 0 && left <= 15 && warned.current !== run.id) {
-        warned.current = run.id; setAnnouncement('15 seconds or less remaining. Collect to secure your reward.');
+        warned.current = run.id;
+        setAnnouncement(run.greens > 0 ? '15 seconds or less remaining. Your reward will be secured when time runs out.' : '15 seconds or less remaining.');
       }
       if (!left && expired.current !== run.id) {
         expired.current = run.id; void refreshRef.current({ reason: 'deadline' });
@@ -186,6 +232,8 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
     const previous = current.current;
     if (!previous?.authenticated || gate.current || (uncertain && !retry) || boardView.current) return null;
     if (index === undefined && previous.run?.status !== 'ACTIVE') return null;
+    const wasArmed = prepared.current;
+    if (!retry && previous.run?.status !== 'ACTIVE' && (!wasArmed || !previous.enabled || !hasMineAttempt(previous))) return null;
     prepared.current = false; setArmed(false);
     gate.current = true; setPending(index ?? 'collect'); setError(''); setAnnouncement('');
     const sequence = ++generation.current;
@@ -196,17 +244,17 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
       // device's active board has since been restored. It must not add a pick.
       const activeRun = !retry && previous.run?.status === 'ACTIVE' ? previous.run : null;
       let start = !activeRun ? readMineStart(previous) : null;
-      if (!activeRun && index !== undefined && !start) {
+      if (!activeRun && index !== undefined && !start && wasArmed) {
         const key = mineStartKey(previous);
         if (!key) throw new Error('Refresh your account before starting.');
-        start = { requestId: crypto.randomUUID(), date: previous.date, index };
+        start = { requestId: crypto.randomUUID(), date: previous.date, index, mode: 'TOKEN' };
         localStorage.setItem(key, JSON.stringify(start));
       }
+      if (!activeRun && start?.mode !== 'TOKEN') throw new Error('Check your result before starting again.');
       const result = await request<MineActionResponse>(`/api/guess-36/${index === undefined ? 'collect' : 'reveal'}`, abort.signal,
         index === undefined ? { runId: activeRun!.id, version: activeRun!.version }
           : activeRun ? { date: activeRun.date, index, runId: activeRun.id, version: activeRun.version } : start);
       if (!mounted.current || sequence !== generation.current) return null;
-      prepared.current = false;
       if (!install(applyMineAction(previous, result))) return null;
       if (start) { const key = mineStartKey(previous); if (key) localStorage.removeItem(key); setRetryStart(false); }
       const { run } = result;
@@ -215,7 +263,9 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
         ? run.reward
           ? run.practice && !run.ticketId
             ? `Test run complete. ${run.reward.name} earned in practice.`
-            : `${run.reward.name} secured. Added to Reward Tickets.`
+            : run.playTimeCredit
+              ? `${run.playTimeCredit.minutes} minutes added to ${PLAY_TIME_NAME}.`
+              : `${run.reward.name} secured. Added to Reward Tickets.`
           : 'Run finished. No reward.'
         : tile?.color === 'GREEN' ? `Uncollected reward: ${run.reward?.name}. Collect to keep it.` : tile ? 'Clear. Choose another tile.' : 'Your active expedition was restored. Continue on this board.');
       return run;
@@ -226,7 +276,7 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
           if ((retry || previous.run?.status !== 'ACTIVE') && cause instanceof MineRequestError && cause.status < 500 && cause.code !== 'REQUEST_CONFLICT') {
             try { const key = mineStartKey(previous); if (key) localStorage.removeItem(key); } catch { /* Preserve recovery when storage is unavailable. */ }
           }
-          setUncertain(true); try { setRetryStart(!!readMineStart(previous)); } catch { /* Keep uncertain state. */ }
+          setUncertain(true); try { setRetryStart(readMineStart(previous)?.mode === 'TOKEN'); } catch { /* Keep uncertain state. */ }
         }
         setError(cause instanceof Error && cause.name !== 'AbortError' ? cause.message : 'Response interrupted. Check result before continuing.');
       }
@@ -235,19 +285,15 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
   };
 
   const retryFirstAction = () => {
-    try {
-      const saved = current.current && readMineStart(current.current);
-      if (saved) void act(saved.index, true);
-      else { setRetryStart(false); void refresh(); }
-    } catch {
-      setUncertain(true); setError('Saved first reveal could not be read. Check result before continuing.');
-    }
+    const saved = current.current && readStartForRecovery(current.current);
+    if (saved?.mode === 'TOKEN') void act(saved.index, true);
+    else { setRetryStart(false); void refresh(); }
   };
 
   return {
     state, error, pending, busy: pending !== null, armed, uncertain, inspecting, announcement,
     seconds: mineSeconds(run, now), now, phase: minePhase(state),
     retryFirst: retryStart ? retryFirstAction : undefined,
-    play: () => { const value = current.current; if (!value || uncertain || gate.current || !value.enabled || !hasMineAttempt(value) || value.run?.status === 'ACTIVE') return; prepared.current = true; boardView.current = false; install({ ...value, run: null }); setArmed(true); }, act, refresh,
+    play: () => { const value = current.current; if (!value?.authenticated || uncertain || gate.current || !value.enabled || !hasMineAttempt(value) || value.run?.status === 'ACTIVE') return; prepared.current = true; boardView.current = false; install({ ...value, run: null }); }, act, refresh,
   };
 }

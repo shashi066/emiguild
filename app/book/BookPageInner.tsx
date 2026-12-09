@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useState, useRef } from 'react';
+import { Fragment, useEffect, useMemo, useState, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
@@ -19,6 +19,8 @@ import {
   getActiveSpecialOpening,
   getIndiaClock,
   getSpecialOpeningNotice,
+  isBookingStartPastInIndia,
+  validatePublicBookingTime,
 } from '@/lib/public-booking-time';
 import { isPassDateEligible } from '@/lib/pass-rules';
 import {
@@ -33,6 +35,9 @@ import { happyBookingProblem, readHappyConfig } from '@/lib/happy-ticket-rules';
 import { submitRewardRequest } from '@/lib/reward-request-client';
 import { CUSTOMER_GAME_REQUEST_MAX_LENGTH } from '@/lib/game-request';
 import { formatSessionDuration, getPsvr2Packages, isPsvr2Station, stationSessionPrice, stationSlotStep, type StationBookingProfile } from '@/lib/station-booking';
+import { authPageHref } from '@/lib/auth-return';
+import { clearPsvr2DraftNotes, PSVR2_DRAFT_PARAM, psvr2DraftPath, readPsvr2DraftNotes, savePsvr2DraftNotes } from '@/lib/psvr2-booking-draft';
+import styles from './booking.module.css';
 
 type Station = StationBookingProfile & {
   id: string;
@@ -42,6 +47,13 @@ type Station = StationBookingProfile & {
   hasControllers: boolean;
   position: number;
 };
+
+async function fetchActiveStations(signal?: AbortSignal): Promise<Station[]> {
+  const response = await fetch('/api/stations', { cache: 'no-store', signal });
+  if (!response.ok) throw new Error('Could not load stations.');
+  const data = await response.json();
+  return (data.stations ?? []).filter((station: Station & { isActive: boolean }) => station.isActive);
+}
 
 type BookedSlot = { startTime: string; endTime: string; status: string };
 type BookingBenefitMode = 'STANDARD' | 'HOUR_PASS' | 'GUILD' | 'HAPPY_TICKET';
@@ -67,15 +79,16 @@ export default function BookPageInner({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const draftId = searchParams.get(PSVR2_DRAFT_PARAM);
   const { data: session } = useSession();
   const initialIndiaClock = getIndiaClock(new Date(serverNow));
 
   const [step, setStep] = useState(1);
   const [stations, setStations] = useState<Station[]>([]);
   const [stationsLoading, setStationsLoading] = useState(true);
-  const [bookedSlots, setBookedSlots] = useState<BookedSlot[]>([]);
-  const [slotRequestFailed, setSlotRequestFailed] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [stationLoadFailed, setStationLoadFailed] = useState(false);
+  const [slotAvailability, setSlotAvailability] = useState<{ key: string; bookings: BookedSlot[] | null } | null>(null);
+  const [slotRefresh, setSlotRefresh] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -84,7 +97,10 @@ export default function BookPageInner({
   const [selectedStation, setSelectedStation]   = useState<Station | null>(null);
   const appliedStationLink = useRef<string | null>(null);
   const isVrBooking = isPsvr2Station(selectedStation);
+  const shouldLoadBenefits = selectedStation != null && !isVrBooking;
+  const sessionUserId = session?.user?.id;
   const [selectedTime, setSelectedTime]         = useState('');
+  const [resumeTime, setResumeTime]             = useState('');
   const [selectedDuration, setSelectedDuration] = useState<number>(1);
   const [extraControllers, setExtraControllers] = useState(0);
   const [controllerPrice, setControllerPrice]   = useState(
@@ -103,19 +119,44 @@ export default function BookPageInner({
   const [happyTicketId, setHappyTicketId] = useState(searchParams.get('happyTicket') ?? '');
   const [pendingHappyBooking, setPendingHappyBooking] = useState<Record<string, unknown> | null>(null);
   useEffect(() => {
-    let alive = true;
-    if (!session?.user?.id) { setHappyTickets([]); return; }
-    fetch('/api/happy-tickets', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(data => {
-      if (!alive) return;
-      setHappyTickets(data?.wallet?.tickets?.filter((t: { status: string }) => t.status === 'CLAIMED') ?? []);
-      if (searchParams.get('happyTicket')) setBenefitMode('HAPPY_TICKET');
-    }).catch(() => undefined);
-    try { const raw = localStorage.getItem(`emiguild:reward:${session.user.id}:HAPPY_BOOKING`); if (raw) setPendingHappyBooking(JSON.parse(raw).payload); } catch { setError('Saved booking could not be read. Check My Bookings before retrying.'); }
-    return () => { alive = false; };
-  }, [session?.user?.id, searchParams]);
+    try {
+      const raw = sessionUserId && localStorage.getItem(`emiguild:reward:${sessionUserId}:HAPPY_BOOKING`);
+      setPendingHappyBooking(raw ? JSON.parse(raw).payload : null);
+    } catch {
+      setError('Saved booking could not be read. Check My Bookings before retrying.');
+    }
+  }, [sessionUserId]);
+
+  const linkedHappyTicketId = searchParams.get('happyTicket');
+  useEffect(() => {
+    if (!sessionUserId || !shouldLoadBenefits) {
+      setActivePasses([]);
+      setHappyTickets([]);
+      return;
+    }
+
+    const request = new AbortController();
+    fetch('/api/user/pass', { signal: request.signal })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (!request.signal.aborted) setActivePasses(data?.passes ?? []); })
+      .catch(() => undefined);
+    fetch('/api/happy-tickets', { cache: 'no-store', signal: request.signal })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (request.signal.aborted) return;
+        setHappyTickets(data?.wallet?.tickets?.filter((ticket: { status: string }) => ticket.status === 'CLAIMED') ?? []);
+        if (linkedHappyTicketId) setBenefitMode('HAPPY_TICKET');
+      })
+      .catch(() => undefined);
+
+    return () => request.abort();
+  }, [sessionUserId, shouldLoadBenefits, linkedHappyTicketId]);
   const happyTicket = happyTickets.find(t => t.id === happyTicketId);
   const usesHappyTicket = !isVrBooking && benefitMode === 'HAPPY_TICKET';
-  const bookingNow = new Date(`${bookingClock.date}T${bookingClock.time}:00+05:30`);
+  const bookingNow = useMemo(() => new Date(`${bookingClock.date}T${bookingClock.time}:00+05:30`), [bookingClock.date, bookingClock.time]);
+  const today = bookingClock.date;
+  const maxDateStr = addIndiaCalendarDays(today, 30) ?? today;
+  const specialOpening = useMemo(() => getActiveSpecialOpening(settingsMap, today), [settingsMap, today]);
   const happyProblem = happyTicket && selectedStation && selectedTime ? happyBookingProblem({ config: readHappyConfig(happyTicket.rulesSnapshot), stationId: selectedStation.id, hasControllers: selectedStation.hasControllers,
     date: selectedDate, startTime: selectedTime, duration: selectedDuration, expiresAt: new Date(happyTicket.expiresAt), now: bookingNow }) : 'Choose a ticket and session.';
   const controllerSectionRef = useRef<HTMLDivElement>(null);
@@ -155,15 +196,18 @@ export default function BookPageInner({
     if (selectedDate >= bookingClock.date) return;
     setSelectedDate(bookingClock.date);
     setSelectedTime('');
+    setResumeTime('');
+    setSlotRefresh(current => current + 1);
   }, [bookingClock.date, selectedDate]);
 
   // Load stations
   useEffect(() => {
-    setStationsLoading(true);
-    fetch('/api/stations')
-      .then((r) => r.json())
-      .then((d) => setStations((d.stations ?? []).filter((s: { isActive: boolean }) => s.isActive)))
-      .finally(() => setStationsLoading(false));
+    const request = new AbortController();
+    fetchActiveStations(request.signal)
+      .then(activeStations => { if (!request.signal.aborted) setStations(activeStations); })
+      .catch(() => { if (!request.signal.aborted) setStationLoadFailed(true); })
+      .finally(() => { if (!request.signal.aborted) setStationsLoading(false); });
+    return () => request.abort();
   }, []);
 
   // Load controller price from settings
@@ -177,16 +221,6 @@ export default function BookPageInner({
       });
   }, [initialSettings]);
 
-  // Fetch active pass when session is available
-  useEffect(() => {
-    if (session?.user) {
-      fetch('/api/user/pass')
-        .then((r) => (r.ok ? r.json() : { passes: [] }))
-        .then((d) => setActivePasses(d.passes ?? []))
-        .catch(() => setActivePasses([]));
-    }
-  }, [session]);
-
   // Pre-select station from URL param after stations load
   useEffect(() => {
     const stationId = searchParams.get('station');
@@ -195,47 +229,90 @@ export default function BookPageInner({
       return;
     }
     const link = searchParams.toString();
-    if (appliedStationLink.current !== link) {
-      const found = stations.find((st) => st.id === stationId);
-      if (found) {
-        appliedStationLink.current = link;
-        setSelectedStation(found);
-        if (isPsvr2Station(found)) {
-          const packages = getPsvr2Packages(found);
-          const pkg = packages.find(item => item.key === searchParams.get('package')) ?? packages[0];
-          setSelectedDuration((pkg?.minutes ?? 15) / 60);
-          setBenefitMode('STANDARD');
-          const date = searchParams.get('date');
-          if (date && date >= initialIndiaClock.date && date <= (addIndiaCalendarDays(initialIndiaClock.date, 30) ?? initialIndiaClock.date) && addIndiaCalendarDays(date, 0)) setSelectedDate(date);
-        }
-        setStep(3);
+    if (stationsLoading || appliedStationLink.current === link) return;
+
+    appliedStationLink.current = link;
+    const found = stations.find((station) => station.id === stationId);
+    const isVrLink = isPsvr2Station(found) || searchParams.has('package');
+    const date = searchParams.get('date');
+    const validDate = date && date >= today && date <= maxDateStr && addIndiaCalendarDays(date, 0) === date;
+    const packages = getPsvr2Packages(found);
+    if (isVrLink && validDate) setSelectedDate(date);
+
+    setSelectedTime('');
+    setResumeTime('');
+    setSlotRefresh(current => current + 1);
+    if (!found || (isVrLink && !packages.length)) {
+      setSelectedStation(null);
+      setStep(2);
+      setError(stationLoadFailed ? 'Could not load stations. Refresh to try again.' : 'That station is unavailable. Choose another station.');
+      return;
+    }
+
+    setError('');
+    setSelectedStation(found);
+    if (isVrLink) {
+      const linkedPackage = packages.find(item => item.key === searchParams.get('package'));
+      setSelectedDuration((linkedPackage ?? packages[0]).minutes / 60);
+      setBenefitMode('STANDARD');
+      setExtraControllers(0);
+      const startTime = searchParams.get('time');
+      setNotes(startTime && linkedPackage && validDate
+        ? readPsvr2DraftNotes(draftId, psvr2DraftPath(found.id, linkedPackage.key, date, startTime)) ?? ''
+        : '');
+      if (startTime && linkedPackage && validDate) {
+        setResumeTime(startTime);
+      } else if (startTime) {
+        setError('Choose a new time for your PSVR2 session.');
       }
     }
-  }, [searchParams, stations, initialIndiaClock.date]);
+    setStep(3);
+  }, [searchParams, stations, stationsLoading, stationLoadFailed, today, maxDateStr, draftId]);
 
   // Load booked slots when station or date changes
   const selectedStationId = selectedStation?.id;
+  const slotParams = selectedStationId && selectedDate
+    ? new URLSearchParams({ stationId: selectedStationId, date: selectedDate }).toString()
+    : '';
+  const slotKey = `${slotParams}:${slotRefresh}`;
+  const checkedAvailability = slotParams && slotAvailability?.key === slotKey ? slotAvailability : null;
+  const loading = !!slotParams && !checkedAvailability;
+  const slotRequestFailed = checkedAvailability?.bookings === null;
+  const bookedSlots = checkedAvailability?.bookings ?? null;
   useEffect(() => {
-    if (!selectedStationId || !selectedDate) return;
+    if (!slotParams) return;
     const request = new AbortController();
-    setLoading(true);
-    setSlotRequestFailed(false);
-    const params = new URLSearchParams({ stationId: selectedStationId, date: selectedDate });
-    fetch('/api/slots?' + params, { signal: request.signal })
+    fetch('/api/slots?' + slotParams, { signal: request.signal, cache: 'no-store' })
       .then(res => {
         if (!res.ok) throw new Error('Could not check availability.');
         return res.json();
       })
-      .then(data => { if (!request.signal.aborted) setBookedSlots(data.bookings ?? []); })
+      .then(data => {
+        if (!Array.isArray(data.bookings)) throw new Error('Missing availability data.');
+        if (!request.signal.aborted) setSlotAvailability({ key: slotKey, bookings: data.bookings });
+      })
       .catch(() => {
         if (!request.signal.aborted) {
-          setSlotRequestFailed(true);
+          setSlotAvailability({ key: slotKey, bookings: null });
           setSelectedTime('');
         }
-      })
-      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+      });
     return () => request.abort();
-  }, [selectedStationId, selectedDate]);
+  }, [slotParams, slotKey]);
+
+  useEffect(() => {
+    if (!resumeTime || !bookedSlots || !isVrBooking) return;
+    setResumeTime('');
+    if (!validatePublicBookingTime(selectedDate, resumeTime, selectedDuration, specialOpening, 15).valid
+      || isBookingStartPastInIndia(selectedDate, resumeTime, bookingNow, 0)
+      || !isSlotAvailable(resumeTime, selectedDuration, bookedSlots)) {
+      setError('That time is no longer available. Choose a different slot.');
+      return;
+    }
+
+    setSelectedTime(resumeTime);
+    setStep(4);
+  }, [resumeTime, bookedSlots, isVrBooking, selectedDate, selectedDuration, specialOpening, bookingNow]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -244,6 +321,11 @@ export default function BookPageInner({
   const controllerCharge = extraControllers * controllerPrice * selectedDuration;
   const packageOptions = getPsvr2Packages(selectedStation);
   const selectedPackage = packageOptions.find(pkg => pkg.minutes === selectedDuration * 60);
+  const bookingCallback = selectedStation && selectedPackage && selectedTime
+    ? psvr2DraftPath(selectedStation.id, selectedPackage.key, selectedDate, selectedTime)
+    : null;
+  const loginHref = authPageHref('/login', bookingCallback);
+  const loginHrefWithDraft = () => authPageHref('/login', bookingCallback && savePsvr2DraftNotes(bookingCallback, notes));
   const sessionCost = selectedStation ? stationSessionPrice(selectedStation, selectedDuration) ?? 0 : 0;
   const normalPrice = sessionCost + controllerCharge;
   const usesHourPass = !isVrBooking && benefitMode === 'HOUR_PASS';
@@ -287,12 +369,15 @@ export default function BookPageInner({
   }, [benefitMode, canUseHourPass, membershipEligibility.eligible]);
 
   const handleSubmit = async () => {
-    if (!selectedStation || (isVrBooking && !selectedPackage)) return;
+    if (!selectedStation || !selectedTime || (isVrBooking && !selectedPackage)) return;
     if (!session) {
-      if (selectedPackage) {
-        const bookingUrl = '/book?' + new URLSearchParams({ station: selectedStation.id, package: selectedPackage.key, date: selectedDate });
-        router.push('/login?' + new URLSearchParams({ callbackUrl: bookingUrl }));
-      } else router.push('/login');
+      router.push(loginHrefWithDraft());
+      return;
+    }
+    if (isVrBooking && isBookingStartPastInIndia(selectedDate, selectedTime, bookingNow, 0)) {
+      setSelectedTime('');
+      setStep(3);
+      setError('That time has already passed. Choose a different slot.');
       return;
     }
     setError('');
@@ -321,18 +406,28 @@ export default function BookPageInner({
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? 'Booking failed. Please try again.');
-        if (isVrBooking && data.code === 'PRICE_CHANGED') {
-          const updated = await fetch('/api/stations', { cache: 'no-store' });
-          if (updated.ok) {
-            const freshStations = ((await updated.json()).stations ?? []).filter((station: { isActive: boolean }) => station.isActive) as Station[];
-            setStations(freshStations);
-            const fresh = freshStations.find(station => station.id === selectedStation.id);
-            if (fresh) setSelectedStation(fresh);
+        if (data.code === 'STATION_CONFLICT' || data.code === 'VENUE_FULL') {
+          setSelectedTime('');
+          setStep(3);
+          setSlotRefresh(current => current + 1);
+        } else if (isVrBooking && ['PRICE_CHANGED', 'STATION_UNAVAILABLE', 'INVALID_PACKAGE'].includes(data.code)) {
+          const freshStations = await fetchActiveStations();
+          setStations(freshStations);
+          const fresh = freshStations.find(station => station.id === selectedStation.id);
+          const freshPackage = getPsvr2Packages(fresh).some(pkg => pkg.key === selectedPackage?.key);
+          if (fresh && freshPackage) {
+            setSelectedStation(fresh);
+          } else {
+            setSelectedStation(null);
+            setSelectedTime('');
+            setStep(2);
+            setError('That PSVR2 session is unavailable. Choose another station.');
           }
         }
         setSubmitting(false);
         return;
       }
+      clearPsvr2DraftNotes(draftId);
       router.push(`/book/confirm?id=${data.booking.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Something went wrong. Please try again.');
@@ -344,8 +439,16 @@ export default function BookPageInner({
   const canProceed = () => {
     if (step === 1) return !!selectedDate;
     if (step === 2) return !!selectedStation;
-    if (step === 3) return !!selectedTime && (!isVrBooking || !!selectedPackage) && (!usesHappyTicket || !happyProblem);
+    if (step === 3) return !!bookedSlots && !!selectedTime && (!isVrBooking || !!selectedPackage) && (!usesHappyTicket || !happyProblem);
     return true;
+  };
+
+  const selectDate = (nextDate: string) => {
+    if (nextDate === selectedDate) return;
+    setSelectedDate(nextDate);
+    setSelectedTime('');
+    setResumeTime('');
+    setSlotRefresh(current => current + 1);
   };
 
   const selectStation = (station: Station) => {
@@ -353,6 +456,9 @@ export default function BookPageInner({
     setSelectedDuration(station.minDuration ?? 1);
     if (isPsvr2Station(station)) setBenefitMode('STANDARD');
     setSelectedTime('');
+    setResumeTime('');
+    setSlotRefresh(current => current + 1);
+    setError('');
     setExtraControllers(0);
     setTimeout(
       () => controllerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
@@ -360,9 +466,6 @@ export default function BookPageInner({
     );
   };
 
-  const today = bookingClock.date;
-  const maxDateStr = addIndiaCalendarDays(today, 30) ?? today;
-  const specialOpening = getActiveSpecialOpening(settingsMap, today);
   const specialOpeningNotice = getSpecialOpeningNotice(
     specialOpening,
     bookingClock.minutes,
@@ -435,7 +538,7 @@ export default function BookPageInner({
                 value={selectedDate}
                 min={today}
                 max={maxDateStr}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => selectDate(e.target.value)}
                 style={{ fontSize: '1rem', padding: '16px' }}
               />
             </div>
@@ -473,7 +576,7 @@ export default function BookPageInner({
                   <button
                     key={dateStr}
                     className={`btn ${selectedDate === dateStr ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                    onClick={() => setSelectedDate(dateStr)}
+                    onClick={() => selectDate(dateStr)}
                   >
                     {label}
                   </button>
@@ -499,6 +602,8 @@ export default function BookPageInner({
               </p>
             </div>
 
+            {error && <p className="alert alert-error" role="alert">{error}</p>}
+            {stationLoadFailed && !error && <p className="alert alert-error" role="alert">Could not load stations. Refresh to try again.</p>}
             <div className="stations-grid booking-station-grid">
               {stationsLoading
                 ? /* ── Skeleton placeholder cards ── */
@@ -653,6 +758,8 @@ export default function BookPageInner({
               {selectedStation?.name} · {formatDate(selectedDate)}
             </p>
 
+            {error && <p className="alert alert-error" role="alert">{error}</p>}
+
             {/* Duration selector */}
             <div className="form-group" style={{ marginBottom: 'var(--space-xl)' }}>
               <label className="form-label">Session Duration</label>
@@ -671,6 +778,7 @@ export default function BookPageInner({
                     onClick={() => {
                       setSelectedDuration(opt.value);
                       setSelectedTime('');
+                      setResumeTime('');
                     }}
                   >
                     {opt.label}
@@ -694,13 +802,16 @@ export default function BookPageInner({
                 Loading availability...
               </div>
             ) : slotRequestFailed ? (
-              <p className="alert alert-error" role="alert">Availability could not be checked. Change the date or station to try again.</p>
+              <div className="alert alert-error" role="alert">
+                Availability could not be checked.
+                <button className="btn btn-ghost btn-sm" type="button" onClick={() => setSlotRefresh(current => current + 1)}>Try again</button>
+              </div>
             ) : (
               <>
                 <div className="form-label" style={{ marginBottom: 'var(--space-sm)' }}>
                   Available Start Times
                 </div>
-                <div className="time-slots-grid">
+                <div className={`time-slots-grid ${styles.timeSlots}`}>
                   {getTimeSlotsForDate(selectedDate, stationSlotStep(selectedStation), specialOpening).map((time) => {
                     const [slotH, slotM] = time.split(':').map(Number);
                     const slotStartMinsVal = slotH * 60 + slotM;
@@ -718,7 +829,7 @@ export default function BookPageInner({
                     );
 
                     // Detect frozen (BLOCKED) vs normal booked overlap
-                    const isFrozen = bookedSlots.some((b) => {
+                    const isFrozen = bookedSlots?.some((b) => {
                       if (b.status !== 'BLOCKED') return false;
                       const [bSH, bSM] = b.startTime.split(':').map(Number);
                       const [bEH, bEM] = b.endTime.split(':').map(Number);
@@ -726,7 +837,7 @@ export default function BookPageInner({
                       const bEndM = bEH * 60 + bEM;
                       return slotStartMinsVal < bEndM && slotEndMinsVal > bStartM;
                     });
-                    const booked = !isFrozen && !isSlotAvailable(time, selectedDuration, bookedSlots);
+                    const booked = !isFrozen && !isSlotAvailable(time, selectedDuration, bookedSlots ?? []);
                     const unavailable = isPast || isFrozen || booked;
 
                     // Determine slot state class
@@ -740,8 +851,12 @@ export default function BookPageInner({
                       <button
                         key={time}
                         className={`time-slot ${slotClass}`}
-                        onClick={() => !unavailable && setSelectedTime(time)}
+                        onClick={() => {
+                          setSelectedTime(time);
+                          setError('');
+                        }}
                         disabled={unavailable}
+                        aria-pressed={selectedTime === time && !unavailable}
                         title={
                           isPast    ? 'This time has already passed'
                           : isFrozen  ? 'Reserved for walk-in customer'
@@ -766,7 +881,7 @@ export default function BookPageInner({
                   </span>
                   {/* Selected */}
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ width: 12, height: 12, background: 'var(--gradient-primary)', borderRadius: 2, boxShadow: '0 2px 6px rgba(108,99,255,0.45)' }} />
+                    <span className={styles.selectedSlotSwatch} />
                     Selected
                   </span>
                   {/* Past */}
@@ -1093,7 +1208,12 @@ export default function BookPageInner({
                 <span>
                   You need to{' '}
                   <Link
-                    href="/login"
+                    href={loginHref}
+                    onNavigate={(event) => {
+                      if (!bookingCallback || !notes.trim()) return;
+                      event.preventDefault();
+                      router.push(loginHrefWithDraft());
+                    }}
                     style={{ color: 'var(--color-accent-secondary)', fontWeight: 700 }}
                   >
                     sign in

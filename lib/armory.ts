@@ -1,4 +1,5 @@
-import { requireCurrentUser } from './november';
+import { requireCurrentUser, RewardError } from './november';
+import { mineTicketExpiry } from './guess-36-mines-rules';
 import { FUSION_ODDS, FUSION_VERSION, type FusionTier } from './armory-fusion-rules';
 import { armoryTransaction } from './armory-transaction';
 import crypto from 'crypto';
@@ -7,6 +8,7 @@ import { caseInsensitiveContains } from '@/lib/prisma-search';
 import { encryptNumber } from '@/lib/crypto';
 import { expireArmoryTradeListings } from '@/lib/armory-marketplace';
 import { getIstDateKey, getNextIstMidnight } from '@/lib/armory-clock';
+import { towerCheckInTokenData } from '@/lib/tower-check-in-token';
 
 export const ARMORY_SLOTS = ['HEADGEAR', 'ARMOR', 'GLOVES', 'BOOTS'] as const;
 export type ArmorySlot = typeof ARMORY_SLOTS[number];
@@ -690,18 +692,37 @@ const checkInBookingInclude = {
   station: { select: { id: true, name: true } },
 } as const;
 
-// Check-in no longer awards Armory artifacts. Historical `checkin_<bookingId>` claims stay in place.
 export async function checkInBooking(bookingId: string, actorId?: string) {
-  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude });
-  if (!booking) throw new Error('BOOKING_NOT_FOUND');
-  if (booking.status === 'CHECKED_IN' && booking.checkedInAt) return booking;
-
-  const checkedInAt = booking.checkedInAt
-    ?? (booking.status === 'CHECKED_IN' ? booking.updatedAt : new Date());
   return armoryTransaction(async (tx) => {
     if (actorId) await requireCurrentUser(actorId, tx, true);
-    await tx.booking.updateMany({ where: { id: bookingId, checkedInAt: null }, data: { status: 'CHECKED_IN', checkedInAt } });
-    return tx.booking.update({ where: { id: bookingId }, data: { status: 'CHECKED_IN' }, include: checkInBookingInclude });
+    const booking = await tx.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude });
+    if (!booking) throw new Error('BOOKING_NOT_FOUND');
+    if (booking.status !== 'CONFIRMED' && booking.status !== 'CHECKED_IN') {
+      throw new RewardError('INVALID_STATUS_TRANSITION', 'Only confirmed bookings can be checked in.', 409);
+    }
+    const now = new Date();
+    const firstCheckIn = booking.status === 'CONFIRMED' && !booking.checkedInAt;
+    const alreadyCheckedIn = booking.status === 'CHECKED_IN' && booking.checkedInAt !== null;
+    const checkedInAt = booking.checkedInAt ?? (booking.status === 'CHECKED_IN' ? booking.updatedAt : now);
+    const updated = alreadyCheckedIn ? booking : await tx.booking.update({
+      where: { id: bookingId }, data: { status: 'CHECKED_IN', checkedInAt }, include: checkInBookingInclude,
+    });
+    if (!updated.userId) return { ...updated, guess36TokenGranted: false, towerTokenGranted: false };
+
+    if (firstCheckIn) {
+      await tx.guess36Token.create({ data: {
+        userId: updated.userId, source: 'CHECK_IN', sourceRefId: `CHECK_IN:${updated.id}`,
+        grantedById: actorId, earnedAt: checkedInAt, expiresAt: mineTicketExpiry(checkedInAt),
+      } });
+    }
+
+    const towerToken = towerCheckInTokenData(updated.id, updated.userId, checkedInAt, actorId);
+    // A retry can recover an unexpired grant missed by the old two-request check-in.
+    const canGrantTowerToken = towerToken.expiresAt > now
+      && !await tx.towerToken.findUnique({ where: { checkInId: updated.id }, select: { id: true } });
+    if (canGrantTowerToken) await tx.towerToken.create({ data: towerToken });
+
+    return { ...updated, guess36TokenGranted: firstCheckIn, towerTokenGranted: canGrantTowerToken };
   });
 }
 
@@ -992,7 +1013,7 @@ export async function getArmoryConsumedSets(date?: string) {
   const claimDate = date || getArmoryToday();
   return prisma.armoryTicket.findMany({
     where: {
-      claimDate,
+      claimDate, source: 'ARMORY',
     },
     select: {
       id: true,

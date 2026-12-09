@@ -1,5 +1,5 @@
 // Presentation-only Chrome checks against a running loopback application.
-// Every game action is fulfilled locally: no real runs, bonuses or rewards spent.
+// Every game action is fulfilled locally: no real runs, tokens or rewards spent.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
@@ -41,7 +41,7 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
     assert.ok((await (await auth.request.get(base + '/api/auth/session')).json()).user?.id, 'Existing review login required.');
     const original = await (await auth.request.get(base + '/api/guess-36/current')).json();
     const storageState = await auth.storageState(); await auth.close();
-    const ready = () => ({ ...original, authenticated: true, enabled: true, legacyUsedToday: false, run: null, rewardTickets: [], eligibility: { ...original.eligibility, unlimitedRetries: undefined, freeAvailable: true, bonuses: [{ id: 'ui-spare-bonus', expiresAt: original.nextDayAt }], review: { ...original.eligibility.review, claimed: true } } });
+    const ready = () => ({ ...original, authenticated: true, enabled: true, run: null, rewardTickets: [], eligibility: { ...original.eligibility, unlimitedRetries: undefined, tokenCount: 3, nextTokenExpiresAt: original.nextDayAt, review: { ...original.eligibility.review, claimed: true } } });
 
     for (const width of [320, 375, 430, 1280]) {
       const context = await browser.newContext({ storageState, viewport: { width, height: 812 } });
@@ -57,24 +57,36 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
         const body = request.postDataJSON(), at = new Date().toISOString();
         if (pathname.endsWith('/reveal')) {
           const prior = state.run?.status === 'ACTIVE' ? state.run : null;
-          if (!prior) runSequence++;
+          if (!prior) {
+            runSequence++;
+            assert.equal(body.mode, 'TOKEN');
+            assert.ok(body.requestId);
+            const tokenCount = state.eligibility.tokenCount - 1;
+            state = { ...state, eligibility: { ...state.eligibility, tokenCount, nextTokenExpiresAt: tokenCount ? original.nextDayAt : null } };
+          }
           const color = body.index === 5 ? 'RED' : [22, 23].includes(body.index) ? 'YELLOW' : 'GREEN';
           const tiles = [...(prior?.tiles ?? []), { index: body.index, color }];
           const greens = tiles.filter(t => t.color === 'GREEN').length;
-          state = { ...state, eligibility: { ...state.eligibility, freeAvailable: false }, run: {
+          state = { ...state, run: {
             id: `ui-run-${runSequence}`, date: state.date, status: color === 'RED' ? 'LOST' : greens === 5 ? 'COMPLETED' : 'ACTIVE',
             version: (prior?.version ?? 0) + 1, startedAt: prior?.startedAt ?? at, expiresAt: prior?.expiresAt ?? new Date(Date.now() + 90000).toISOString(), settledAt: color === 'RED' || greens === 5 ? at : null,
             tiles, greens, reward: color === 'RED' || !greens ? null : state.rules.rewards[greens - 1], nextReward: state.rules.rewards[greens] ?? null, ticketId: null, ticket: null,
           } };
         } else if (pathname.endsWith('/collect')) {
-          state = { ...state, run: { ...state.run, status: 'COLLECTED', version: state.run.version + 1, settledAt: at, nextReward: null, ticketId: 'ui-ticket', ticket: { id: 'ui-ticket', status: 'UNUSED', expiresAt: original.nextDayAt } } };
+          state = { ...state, run: { ...state.run, status: 'COLLECTED', version: state.run.version + 1, settledAt: at, nextReward: null,
+            playTimeCredit: { id: 'ui-credit', minutes: state.run.reward.value, expiresAt: original.nextDayAt },
+          } };
         } else throw Error('Unexpected game request: ' + pathname);
         return route.fulfill(json({ run: state.run, serverNow: at, eligibility: state.eligibility }));
       });
       const page = await context.newPage();
       page.on('pageerror', error => errors.push(error.message));
       page.on('request', request => { if (request.isNavigationRequest() && request.resourceType() === 'document') documentRequests++; });
-      await page.goto(base + '/guess-36'); await page.getByRole('button', { name: 'Play free daily run', exact: true }).waitFor({ timeout: 30000 });
+      await page.goto(base + '/guess-36'); await page.getByRole('button', { name: 'Play with 1 token', exact: true }).waitFor({ timeout: 30000 });
+      assert.equal(await page.getByRole('button', { name: 'Play with 1 token', exact: true }).count(), 1);
+      assert.equal(await page.getByRole('button', { name: 'Refresh Guild Expedition', exact: true }).count(), 0);
+      const tokenBalance = page.getByRole('status', { name: 'Guess 36 token balance', exact: true });
+      await tokenBalance.getByText('3', { exact: true }).waitFor();
       const remaining = page.getByRole('group', { name: 'Remaining tiles', exact: true });
       await assertRemaining(remaining, 5, 5, 26);
       assert.equal(await countRolls(remaining).count(), 0);
@@ -103,7 +115,9 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
       await page.screenshot({ path: path.join(out, `ready-${width}.png`), fullPage: true });
       const beforeDocuments = documentRequests;
       const root = await page.locator('[aria-label="Guess 36 Guild Expedition"]').elementHandle();
-      await page.getByRole('button', { name: 'Play free daily run', exact: true }).click();
+      await page.getByRole('button', { name: 'Play with 1 token', exact: true }).click();
+      assert.equal(mutations, 0, 'arming leaves the balance untouched');
+      assert.ok(await tokenBalance.getByText('3', { exact: true }).isVisible());
       if (width === 375) {
         block = true; wait = new Promise(resolve => { release = resolve; });
         await page.waitForFunction(() => {
@@ -130,6 +144,7 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
         ok('slow first reveal locks duplicate picks, announces pending and bounds motion; simulated background pauses it');
       } else await tile(page, 0).click();
       const collect = page.getByRole('button', { name: 'Collect 15 min', exact: true }); await collect.waitFor();
+      await tokenBalance.getByText('2', { exact: true }).waitFor();
       await assertRemaining(remaining, 5, 4, 26);
       await assertCountRoll(remaining, 'GREEN', 5);
       const reward = page.locator('strong[data-bump]'); await reward.waitFor();
@@ -156,7 +171,13 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
         // Restore a board with 16 clear tiles revealed, then cross the digit boundary.
         const clears = Array.from({ length: 16 }, (_, index) => ({ index: index + 6, color: 'YELLOW' }));
         state.run = { ...state.run, tiles: [...state.run.tiles, ...clears], version: state.run.version + clears.length };
-        await page.getByRole('button', { name: 'Refresh Guild Expedition', exact: true }).click();
+        await page.evaluate(() => {
+          for (const hidden of [true, false]) {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+          delete document.hidden;
+        });
         await assertRemaining(remaining, 5, 4, 10);
         assert.equal(await countRolls(remaining).count(), 0);
         const yellowCount = remaining.locator('[data-color=YELLOW] strong');
@@ -179,13 +200,17 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
         await assertRemaining(remaining, 5, 3, 8);
         assert.equal(await countRolls(remaining).count(), 0);
         assert.equal(await page.getByText('TIME LEFT', { exact: true }).count(), 0);
-        assert.equal(await page.getByText('FINAL REWARD', { exact: true }).count(), 1);
-        await page.getByRole('button', { name: /Play again.*bonus run/, exact: true }).click();
+        assert.equal(await page.getByText('FINAL REWARD', { exact: true }).count(), 0);
+        const balance = page.getByRole('link', { name: 'View balance', exact: true });
+        assert.equal(await balance.count(), 1);
+        assert.equal(await balance.getAttribute('href'), '/vault#solo-play-time');
+        await page.getByRole('button', { name: 'Play again with 1 token', exact: true }).click();
         await assertRemaining(remaining, 5, 5, 26);
         assert.equal(await countRolls(remaining).count(), 0);
-        assert.equal(await page.locator('[data-fresh]').count(), 0, 'previous highlights cannot leak into a fast bonus restart');
-        ok('reward stages advance, terminal timer disappears and fast bonus restart clears feedback');
+        assert.equal(await page.locator('[data-fresh]').count(), 0, 'previous highlights cannot leak into a fast token restart');
+        ok('reward stages advance, terminal timer disappears and fast token restart clears feedback');
         await tile(page, 0).click(); await page.getByRole('button', { name: 'Collect 15 min', exact: true }).waitFor();
+        await tokenBalance.getByText('1', { exact: true }).waitFor();
         block = true; wait = new Promise(resolve => { release = resolve; });
         await collect.click(); await page.getByRole('button', { name: 'Guild Expedition rules', exact: true }).click();
         const info = page.getByRole('dialog'); await info.waitFor(); await info.evaluate(el => el.scrollTop = 35);
@@ -196,8 +221,10 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
         assert.equal(await root.evaluate(el => el.isConnected), true); assert.equal(documentRequests, beforeDocuments);
         await page.screenshot({ path: path.join(out, 'secured-375.png'), fullPage: true });
         ok('collection preserves the page, revealed board and open Info modal');
-        await page.getByRole('button', { name: /Play again.*bonus run/, exact: true }).click(); await tile(page, 0).click(); await collect.waitFor();
+        await page.getByRole('button', { name: 'Play again with 1 token', exact: true }).click(); await tile(page, 0).click(); await collect.waitFor();
+        await tokenBalance.getByText('0', { exact: true }).waitFor();
         await tile(page, 5).click(); await page.getByText('Game Over', { exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Play again with 1 token', exact: true }).count(), 0);
         await assertRemaining(remaining, 4, 4, 26);
         await assertCountRoll(remaining, 'RED', 5);
         assert.equal(await page.getByText('TIME LEFT', { exact: true }).count(), 0);

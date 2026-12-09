@@ -6,13 +6,12 @@ import { MINE_RULES, type MineRun, type MineState } from '../../lib/guess-36-min
 const now = '2026-11-08T12:00:00.000Z';
 const reward = MINE_RULES.rewards[0];
 const run: MineRun = { id: 'run', date: '2026-11-08', status: 'ACTIVE', version: 1, startedAt: now, expiresAt: '2026-11-08T12:01:30.000Z', settledAt: null, tiles: [{ index: 0, color: 'GREEN' }], greens: 1, reward, nextReward: MINE_RULES.rewards[1], ticketId: null };
-const state: MineState = { recoveryKey: 'fixture-key', eligibility: { freeAvailable: false, bonuses: [], review: { claimed: false, date: run.date, nextResetAt: '2026-11-08T18:30:00.000Z', serverNow: now } }, mode: 'MINES', enabled: true, authenticated: true, serverNow: now, date: run.date, nextDayAt: '2026-11-08T18:30:00.000Z', legacyUsedToday: false, rules: MINE_RULES, run, rewardTickets: [] };
+const state: MineState = { recoveryKey: 'fixture-key', eligibility: { tokenCount: 0, nextTokenExpiresAt: null, review: { claimed: false, date: run.date, nextResetAt: '2026-11-08T18:30:00.000Z', serverNow: now } }, mode: 'MINES', enabled: true, authenticated: true, serverNow: now, date: run.date, nextDayAt: '2026-11-08T18:30:00.000Z', rules: MINE_RULES, run, rewardTickets: [] };
 
 test('page entry animates for fresh and depleted accounts while recovered runs and pauses open promptly', () => {
   assert.equal(skipMineEntry(state), true);
   assert.equal(skipMineEntry({ ...state, run: null }), false);
-  assert.equal(skipMineEntry({ ...state, run: null, legacyUsedToday: true }), false);
-  const fresh = { ...state, run: null, eligibility: { ...state.eligibility, freeAvailable: true } };
+  const fresh = { ...state, run: null, eligibility: { ...state.eligibility, tokenCount: 1, nextTokenExpiresAt: state.nextDayAt } };
   assert.equal(skipMineEntry(fresh), false);
   assert.equal(skipMineEntry({ ...fresh, enabled: false }), true);
   assert.equal(skipMineEntry({ ...fresh, run: { ...run, status: 'LOST' } }), true);
@@ -45,9 +44,9 @@ test('phase distinguishes uncollected progress, secured rewards, losses and time
   assert.equal(minePhase({ ...state, run: { ...run, status: 'COLLECTED' } }), 'SECURED');
   assert.equal(minePhase({ ...state, run: { ...run, status: 'LOST', reward: null } }), 'LOST');
   assert.equal(minePhase({ ...state, run: { ...run, status: 'TIMED_OUT' } }), 'TIMED_OUT');
-  assert.equal(minePhase({ ...state, run: null }), 'READY');
+  assert.equal(minePhase({ ...state, run: null, eligibility: { ...state.eligibility, tokenCount: 1 } }), 'READY');
   assert.equal(minePhase({ ...state, run: null, enabled: false }), 'PAUSED');
-  assert.equal(minePhase({ ...state, run: null, legacyUsedToday: true }), 'USED');
+  assert.equal(minePhase({ ...state, run: null }), 'NO_TOKEN');
   assert.equal(minePhase({ ...state, authenticated: false }), 'SIGN_IN');
 });
 
@@ -65,12 +64,14 @@ test('one boundary selects the earliest ticket expiry or IST day change', () => 
 });
 
 
-test('bonus availability is separate from free or legacy eligibility, with an independent expiry boundary', () => {
- const bonus = { ...state, run: null, legacyUsedToday: true, eligibility: { ...state.eligibility, bonuses: [{ id: 'bonus', expiresAt: '2026-11-08T13:00:00Z' }] } };
- assert.equal(hasMineAttempt(bonus), true); assert.equal(minePhase(bonus), 'READY');
- assert.equal(nextMineBoundary(bonus, Date.parse(now)), Date.parse('2026-11-08T13:00:00Z'));
- const updated = applyMineAction(bonus, { run, serverNow: now, eligibility: { ...bonus.eligibility, bonuses: [] } });
+test('a token opens a board and a spent balance still allows the active run to continue', () => {
+ const tokens = { ...state, run: null, eligibility: { ...state.eligibility, tokenCount: 1, nextTokenExpiresAt: '2026-11-08T13:00:00Z' } };
+ assert.equal(hasMineAttempt(tokens), true); assert.equal(minePhase(tokens), 'READY');
+ assert.equal(nextMineBoundary(tokens, Date.parse(now)), Date.parse('2026-11-08T13:00:00Z'));
+ const updated = applyMineAction(tokens, { run, serverNow: now, eligibility: state.eligibility });
  assert.equal(hasMineAttempt(updated), false);
+ assert.equal(minePhase(updated), 'PLAYING');
+ assert.equal(minePhase({ ...updated, run: null }), 'NO_TOKEN');
 });
 test('first-reveal recovery is account scoped and malformed saved requests fail closed', t => {
  const saved = { requestId: 'fixture-request-id-0001', date: state.date, index: 5 };
@@ -81,5 +82,7 @@ test('first-reveal recovery is account scoped and malformed saved requests fail 
  t.after(() => Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: previous }));
  assert.deepEqual(readMineStart(state), saved);
  assert.equal(readMineStart({ ...state, recoveryKey: 'another-account' }), null);
+ storage.set(key, JSON.stringify({ ...saved, mode: 'PRACTICE' })); assert.equal(readMineStart(state)?.mode, 'PRACTICE');
+ storage.set(key, JSON.stringify({ ...saved, mode: 'FREE' })); assert.throws(() => readMineStart(state), /Saved first reveal/);
  storage.set(key, JSON.stringify({ ...saved, index: 36 })); assert.throws(() => readMineStart(state), /Saved first reveal/);
 });

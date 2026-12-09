@@ -3,14 +3,16 @@ import type { Guess36Entry, Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { armoryTransaction } from './armory-transaction';
 import { receipt, saveReceipt, requestIdSchema, requireCurrentUser, RewardError } from './november';
-import { getMineEligibility } from './guess-36-bonuses';
+import { getMineEligibility, nextMineToken } from './guess-36-bonuses';
 import { getIstDateKey, getNextIstMidnight } from './guess-36-clock';
 import { serializeGuess36RewardTicket } from './guess-36';
+import { awardPlayTime, findPlayTimeCredit } from './play-time-credits';
 import { MINE_RULES, generateMineBoard, parseMineBoard, parseMineRevealed, mineReward, mineTicketExpiry, type MineRun, type MineState, type MineStatus, type MineReward } from './guess-36-mines-rules';
 
 export const MINES_ENABLED_KEY = 'guess_36_mines_enabled';
 const SOURCE = 'GUESS_36';
 const PRACTICE_ATTEMPT_PREFIX = 'TEST:';
+type RevealInput = { date: string; index: number; runId?: string; version?: number; requestId?: string; mode?: 'TOKEN' | 'PRACTICE' };
 type Tx = Prisma.TransactionClient;
 type Entry = Guess36Entry & { round: { roundDate: string } };
 function rulesFor(entry: Guess36Entry): typeof MINE_RULES {
@@ -34,6 +36,14 @@ export function publicMineRun(entry: Entry, ticket: { id: string; status: string
 async function ticketFor(tx: Tx, id: string) {
   return tx.armoryTicket.findUnique({ where: { source_sourceRefId: { source: SOURCE, sourceRefId: id } }, select: { id: true, status: true, expiresAt: true } });
 }
+async function readMineRun(db: Tx, entry: Entry, showBoard = false): Promise<MineRun> {
+  if (entry.mineStatus === 'ACTIVE' || !entry.mineReward) return publicMineRun(entry, null, showBoard);
+  const [ticket, credit] = await Promise.all([
+    ticketFor(db, entry.id),
+    findPlayTimeCredit(db, SOURCE, entry.id),
+  ]);
+  return { ...publicMineRun(entry, ticket, showBoard), ...(credit && { playTimeCredit: credit }) };
+}
 async function settle(tx: Tx, entry: Entry, status: Exclude<MineStatus, 'ACTIVE'>, at: Date): Promise<Entry> {
   if (entry.mineStatus !== 'ACTIVE') return entry;
   const board = parseMineBoard(entry.mineBoard);
@@ -42,17 +52,36 @@ async function settle(tx: Tx, entry: Entry, status: Exclude<MineStatus, 'ACTIVE'
   const changed = await tx.guess36Entry.updateMany({ where: { id: entry.id, mineStatus: 'ACTIVE', mineVersion: entry.mineVersion },
     data: { mineStatus: status, mineSettledAt: at, mineReward: reward ? JSON.stringify(reward) : null, mineVersion: { increment: 1 } } });
   if (changed.count !== 1) throw new RewardError('STALE_RUN', 'Your run changed. Check result.', 409);
-  if (reward && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) await tx.armoryTicket.create({ data: { userId: entry.userId, setId: null,
+  if (reward?.type === 'GAMING_TIME' && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) {
+    await awardPlayTime(tx, { userId: entry.userId, source: SOURCE, sourceRefId: entry.id, minutes: reward.value!, earnedAt: at });
+  }
+  if (reward?.type === 'PASS' && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) await tx.armoryTicket.create({ data: { userId: entry.userId, setId: null,
     code: `G36-${crypto.randomBytes(9).toString('hex').toUpperCase()}`, source: SOURCE, sourceRefId: entry.id,
     claimDate: getIstDateKey(at), claimedAt: at, expiresAt: mineTicketExpiry(at),
     rewardSnapshot: JSON.stringify({ source: 'Guess 36 Guild Expedition', mode: 'MINES', reward,
-      rewardType: reward.type, gamingMinutes: reward.type === 'GAMING_TIME' ? reward.value : undefined,
-      passType: reward.type === 'PASS' ? 'BRONZE' : undefined, description: reward.name,
+      rewardType: reward.type, passType: 'BRONZE', description: reward.name,
       roundDate: entry.round.roundDate, greens, rulesVersion: rulesFor(entry).version }) } });
   return tx.guess36Entry.findUniqueOrThrow({ where: { id: entry.id }, include: { round: { select: { roundDate: true } } } });
 }
 async function expire(tx: Tx, entry: Entry, now: Date) {
   return entry.mineStatus === 'ACTIVE' && entry.mineExpiresAt! <= now ? settle(tx, entry, 'TIMED_OUT', entry.mineExpiresAt!) : entry;
+}
+
+export async function settleExpiredMineRuns(userId: string, now: Date, tx?: Tx): Promise<Entry | null> {
+  const due = await (tx ?? prisma).guess36Entry.findMany({
+    where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE', mineExpiresAt: { lte: now } },
+    select: { id: true }, orderBy: { mineStartedAt: 'desc' }, take: 2,
+  });
+  if (!due.length) return null;
+  const settleDue = async (db: Tx) => {
+    let latest: Entry | null = null;
+    for (const { id } of due) {
+      const result = await expire(db, await loadOwned(db, userId, id), now);
+      latest ??= result;
+    }
+    return latest;
+  };
+  return tx ? settleDue(tx) : armoryTransaction(settleDue);
 }
 async function rate(tx: Tx, entry: Entry, now: Date) {
   const same = entry.mineRateAt && now.getTime() - entry.mineRateAt.getTime() < 60_000;
@@ -64,18 +93,21 @@ async function loadOwned(tx: Tx, userId: string, id: string) {
   if (!entry || entry.userId !== userId || entry.gameMode !== 'MINES') throw new RewardError('NOT_FOUND', 'Run not found.', 404);
   return entry;
 }
-export async function revealMine(userId: string, input: { date: string; index: number; runId?: string; version?: number; requestId?: string }, clock: Date | (() => Date) = () => new Date(), randomInt = (max: number) => crypto.randomInt(max)) {
+export async function revealMine(userId: string, input: RevealInput, clock: Date | (() => Date) = () => new Date(), randomInt = (max: number) => crypto.randomInt(max)) {
   if (!Number.isInteger(input.index) || input.index < 0 || input.index >= 36) throw new RewardError('INVALID_TILE', 'Choose a tile from 1-36.');
   return armoryTransaction(async tx => {
     const user = await requireCurrentUser(userId, tx);
     if (!['USER', 'ADMIN'].includes(user.role)) throw new RewardError('FORBIDDEN', 'Account not eligible to play.', 403);
     const now = typeof clock === 'function' ? clock() : clock;
     const startId = input.requestId ?? `guess_free_${input.date}`;
-    const startPayload = input.requestId ? { date: input.date, index: input.index } : { date: input.date };
+    const startPayload = input.requestId
+      ? { date: input.date, index: input.index, ...(input.mode && { mode: input.mode }) }
+      : { date: input.date };
     if (!input.runId) {
       requestIdSchema.parse(startId);
       const replay = await receipt<{ runId: string }>(tx, userId, 'GUESS36_START', startId, startPayload);
-      if (replay) { const recovered = await expire(tx, await loadOwned(tx, userId, replay.runId), now); return publicMineRun(recovered, await ticketFor(tx, recovered.id)); }
+      if (replay) { const recovered = await expire(tx, await loadOwned(tx, userId, replay.runId), now); return readMineRun(tx, recovered); }
+      if (input.mode === 'PRACTICE') throw new RewardError('PRACTICE_UNAVAILABLE', 'Practice is no longer available. Refresh to play with a token.', 409);
     }
     let started = false;
     let entry: Entry;
@@ -89,31 +121,37 @@ export async function revealMine(userId: string, input: { date: string; index: n
       if (previous) {
         const recovered = await expire(tx, await rate(tx, previous, now), now);
         // This first-pick request returned an existing run. Bind its recovery ID
-        // too, so a lost response cannot spend a bonus after that run finishes.
+        // too, so a lost response cannot spend a token after that run finishes.
         // Legacy day-derived IDs still address that day's FREE attempt, not
         // an older run carried across midnight.
         if (input.requestId) await saveReceipt(tx, userId, 'GUESS36_START', startId, startPayload, { runId: recovered.id });
-        return publicMineRun(recovered, await ticketFor(tx, previous.id));
+        return readMineRun(tx, recovered);
       }
+      if (!input.requestId || !input.mode) throw new RewardError('REFRESH_REQUIRED', 'Refresh Guess 36 to start a new run.', 409);
       if ((await tx.setting.findUnique({ where: { key: MINES_ENABLED_KEY } }))?.value !== 'true') throw new RewardError('PAUSED', 'New runs are paused.', 403);
-      const eligibility = await getMineEligibility(userId, now, tx);
-      // Older clients without a durable request ID can only address their FREE attempt.
-      const testRun = eligibility.unlimitedRetries && !!input.requestId;
-      const bonus = !testRun && !eligibility.freeAvailable && input.requestId ? eligibility.bonuses[0] : undefined;
-      if (!testRun && !eligibility.freeAvailable && !bonus) throw new RewardError('DAILY_USED', 'Today is already played. Claim a review bonus or return tomorrow.', 409);
+      const token = await nextMineToken(userId, now, tx);
+      if (!token) throw new RewardError('NO_TOKEN', 'You need a Guess 36 token to play.', 409);
       let round = await tx.guess36Round.findUnique({ where: { roundDate: input.date } });
       if (!round) round = await tx.guess36Round.create({ data: { roundDate: input.date, minesSnapshot: JSON.stringify(MINE_RULES) } });
       else if (!round.minesSnapshot) round = await tx.guess36Round.update({ where: { id: round.id }, data: { minesSnapshot: JSON.stringify(MINE_RULES) } });
       entry = await tx.guess36Entry.create({ data: { roundId: round.id, userId, gameMode: 'MINES', selectionType: null,
-        attemptKey: testRun ? `${PRACTICE_ATTEMPT_PREFIX}${startId}` : bonus ? `REVIEW:${bonus.id}` : 'FREE', reviewReceiptId: bonus?.id,
+        attemptKey: `${token.source === 'REVIEW' ? 'REVIEW' : 'TOKEN'}:${token.id}`,
+        reviewReceiptId: token.source === 'REVIEW' ? token.id : undefined,
         mineBoard: JSON.stringify(generateMineBoard(randomInt)), mineStatus: 'ACTIVE', mineRules: round.minesSnapshot,
         mineStartedAt: now, mineExpiresAt: new Date(now.getTime() + 90_000) }, include: { round: { select: { roundDate: true } } } });
+      if (token.source === 'LEDGER') {
+        const spent = await tx.guess36Token.updateMany({
+          where: { id: token.id, userId, usedAt: null, expiresAt: { gt: now } },
+          data: { usedAt: now, spentRunId: entry.id },
+        });
+        if (spent.count !== 1) throw new RewardError('NO_TOKEN', 'That Guess 36 token is unavailable. Check your balance.', 409);
+      }
       started = true;
     }
     entry = await rate(tx, entry, now);
     entry = await expire(tx, entry, now);
     const revealed = parseMineRevealed(entry.mineRevealed);
-    if (entry.mineStatus !== 'ACTIVE' || revealed.includes(input.index)) return publicMineRun(entry, await ticketFor(tx, entry.id));
+    if (entry.mineStatus !== 'ACTIVE' || revealed.includes(input.index)) return readMineRun(tx, entry);
     // A retried first request recovers the initial run; it cannot reveal another tile.
     if (!input.runId && revealed.length) return publicMineRun(entry);
     if (input.runId && input.version !== entry.mineVersion) throw new RewardError('STALE_RUN', 'Your run changed. Check result.', 409);
@@ -125,7 +163,7 @@ export async function revealMine(userId: string, input: { date: string; index: n
     if (board[input.index] === 'RED') entry = await settle(tx, entry, 'LOST', now);
     else if (revealed.filter(i => board[i] === 'GREEN').length === 5) entry = await settle(tx, entry, 'COMPLETED', now);
     if (started) await saveReceipt(tx, userId, 'GUESS36_START', startId, startPayload, { runId: entry.id });
-    return publicMineRun(entry, await ticketFor(tx, entry.id));
+    return readMineRun(tx, entry);
   });
 }
 export async function collectMine(userId: string, input: { runId: string; version: number }, clock: Date | (() => Date) = () => new Date()) {
@@ -139,9 +177,33 @@ export async function collectMine(userId: string, input: { runId: string; versio
       if (!publicMineRun(entry).greens) throw new RewardError('NO_REWARD', 'Find a green tile to collect.');
       entry = await settle(tx, entry, 'COLLECTED', now);
     }
-    return publicMineRun(entry, await ticketFor(tx, entry.id));
+    return readMineRun(tx, entry);
   });
 }
+
+async function readMineProgress(userId: string | null, now: Date, includeTickets: boolean) {
+  const [setting] = await Promise.all([
+    prisma.setting.findUnique({ where: { key: MINES_ENABLED_KEY }, select: { value: true } }),
+    userId ? requireCurrentUser(userId) : null,
+  ]);
+  const settled = userId ? await settleExpiredMineRuns(userId, now) : null;
+  const [active, eligibility, tickets] = await Promise.all([
+    userId ? prisma.guess36Entry.findFirst({ where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE' }, include: { round: { select: { roundDate: true } } } }) : null,
+    getMineEligibility(userId, now),
+    userId && includeTickets ? prisma.armoryTicket.findMany({ where: { userId, source: SOURCE, status: 'UNUSED', expiresAt: { gt: now } }, select: { id: true, rewardSnapshot: true, expiresAt: true }, orderBy: { claimedAt: 'desc' }, take: 20 }) : [],
+  ]);
+  // A fresh load restores live runs and just-settled timeouts. Older results use explicit recovery.
+  return {
+    enabled: setting?.value === 'true', eligibility, tickets, current: active ?? settled,
+    recoveryKey: userId ? crypto.createHash('sha256').update(`expedition:${userId}`).digest('hex') : null,
+  };
+}
+
+export async function getMineProgressSnapshot(userId: string, now: Date) {
+  const { enabled, recoveryKey, eligibility, current } = await readMineProgress(userId, now, false);
+  return { enabled, recoveryKey, eligibility, run: current ? publicMineRun(current) : null };
+}
+
 export async function getMineState(userId: string | null, at?: Date, inspectId?: string, recoverId?: string, startRequestId?: string): Promise<MineState> {
   if ([inspectId, recoverId, startRequestId].filter(Boolean).length > 1) throw new RewardError('INVALID_VIEW', 'Choose recovery or board inspection.');
   if (startRequestId) {
@@ -154,25 +216,8 @@ export async function getMineState(userId: string | null, at?: Date, inspectId?:
   }
   const now = at ?? new Date();
   const date = getIstDateKey(now);
-  const enabled = (await prisma.setting.findUnique({ where: { key: MINES_ENABLED_KEY }, select: { value: true } }))?.value === 'true';
-  let settled: Entry | null = null;
-  if (userId) {
-    await requireCurrentUser(userId);
-    // Only open a write transaction when there is actually an expired run.
-    const expired = await prisma.guess36Entry.findMany({ where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE', mineExpiresAt: { lte: now } }, select: { id: true }, orderBy: { mineStartedAt: 'desc' }, take: 2 });
-    for (const row of expired) {
-      const result = await armoryTransaction(async tx => expire(tx, await loadOwned(tx, userId, row.id), now));
-      settled ??= result;
-    }
-  }
-  const [today, active, tickets] = await Promise.all([
-    userId ? prisma.guess36Entry.findFirst({ where: { userId, attemptKey: { not: { startsWith: PRACTICE_ATTEMPT_PREFIX } }, round: { roundDate: date } }, orderBy: [{ mineStartedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }], include: { round: { select: { roundDate: true } } } }) : null,
-    userId ? prisma.guess36Entry.findFirst({ where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE' }, include: { round: { select: { roundDate: true } } } }) : null,
-    userId ? prisma.armoryTicket.findMany({ where: { userId, source: SOURCE, status: 'UNUSED', expiresAt: { gt: now } }, select: { id: true, rewardSnapshot: true, expiresAt: true }, orderBy: { claimedAt: 'desc' }, take: 20 }) : [],
-  ]);
-  // A fresh load restores live runs; finished runs use explicit owned recovery.
-  // Keep a just-settled timeout visible while confirming its secured reward.
-  let current = active ?? settled;
+  const { enabled, eligibility, tickets, recoveryKey, current: progressRun } = await readMineProgress(userId, now, true);
+  let current = progressRun;
   const selectedId = inspectId ?? recoverId;
   if (selectedId) {
     if (!userId) throw new RewardError('UNAUTHORIZED', 'Sign in.', 401);
@@ -181,15 +226,9 @@ export async function getMineState(userId: string | null, at?: Date, inspectId?:
     if (inspectId && inspect.mineStatus === 'ACTIVE') throw new RewardError('ACTIVE_BOARD', 'Finish the run before viewing its board.', 409);
     current = inspect;
   }
-  const ticket = current ? await prisma.armoryTicket.findUnique({
-    where: { source_sourceRefId: { source: SOURCE, sourceRefId: current.id } },
-    select: { id: true, status: true, expiresAt: true },
-  }) : null;
   return { mode: 'MINES', enabled, authenticated: !!userId, serverNow: (at ?? new Date()).toISOString(), date, nextDayAt: getNextIstMidnight(now).toISOString(),
-    recoveryKey: userId ? crypto.createHash('sha256').update(`expedition:${userId}`).digest('hex') : null,
-    eligibility: await getMineEligibility(userId, now),
-    legacyUsedToday: today?.gameMode === 'LEGACY', rules: MINE_RULES,
-    run: current ? publicMineRun(current, ticket, !!inspectId) : null,
+    recoveryKey, eligibility, rules: MINE_RULES,
+    run: current ? await readMineRun(prisma, current, !!inspectId) : null,
     rewardTickets: tickets.map(serializeGuess36RewardTicket) };
 }
 

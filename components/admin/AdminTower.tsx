@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Castle,
@@ -29,6 +29,7 @@ import {
 type AdminView = 'grant' | 'rewards' | 'history';
 type ConfigEditor = 'availability' | 'timer' | 'rewards' | 'risk' | null;
 type UserResult = { id: string; name: string; email: string };
+type HistoryTicket = { id: string; name: string; expiresAt: string; status: 'Available' | 'Redeemed' | 'Expired' };
 type HistoryItem = {
   id: string;
   source: string;
@@ -39,13 +40,14 @@ type HistoryItem = {
   user: UserResult;
   grantedBy?: { name: string } | null;
   attempt?: { status: string; securedLevel: number } | null;
+  claimedRewardName?: string | null;
+  rewardTicket?: HistoryTicket | null;
 };
-type HistoryPage = { items: HistoryItem[]; nextCursor: string | null };
+type HistoryPage = { items: HistoryItem[]; nextCursor: string | null; filter: string };
 type PromotionPreview = { enabled: boolean; recipientCount: number; expiresAt: string };
 
 type Props = {
   initialConfig?: { enabled: boolean; rewards: TowerRewardConfig[]; runDurationSeconds: number; redCardsPerFloor: TowerFloorRiskConfig[] };
-  initialHistory?: HistoryPage;
   manualGrantExpiresAt?: string;
   initialError?: string;
 };
@@ -129,15 +131,6 @@ function historyStatusForItem(item: HistoryItem) {
   if (item.effectiveStatus === 'EXPIRED') return 'EXPIRED';
   if (['IN_PROGRESS', 'COMPLETED'].includes(item.effectiveStatus)) return 'IN_CLIMB';
   return item.effectiveStatus;
-}
-
-function historyDetailForItem(item: HistoryItem) {
-  const status = historyStatusForItem(item);
-  if (status === 'TOKEN_READY') return 'Not started';
-  if (status === 'NO_REWARD' || status === 'EXPIRED') return 'Zero reward';
-  if (status === 'REWARD_CLAIMED') return `Claimed floor ${item.attempt?.securedLevel ?? 0}`;
-  if (item.attempt) return `Secured floor ${item.attempt.securedLevel}`;
-  return 'Not started';
 }
 
 function historySourceLabel(item: HistoryItem) {
@@ -225,7 +218,7 @@ function TowerSummaryCard({ title, onEdit, children }: { title: string; onEdit: 
   );
 }
 
-export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt, initialError = '' }: Props) {
+export function AdminTower({ initialConfig, manualGrantExpiresAt, initialError = '' }: Props) {
   const [view, setView] = useState<AdminView>('grant');
   const [enabled, setEnabled] = useState(initialConfig?.enabled ?? true);
   const [rewards, setRewards] = useState<TowerRewardConfig[]>(initialConfig?.rewards ?? []);
@@ -235,7 +228,7 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
   const [redCardsPerFloor, setRedCardsPerFloor] = useState<TowerFloorRiskConfig[]>(
     initialConfig?.redCardsPerFloor ?? Array.from({ length: 10 }, (_, index) => ({ level: index + 1, redCount: index >= 6 ? 2 : 1 })),
   );
-  const [history, setHistory] = useState<HistoryPage>(initialHistory ?? { items: [], nextCursor: null });
+  const [history, setHistory] = useState<HistoryPage | null>(null);
   const [query, setQuery] = useState('');
   const [activeEditor, setActiveEditor] = useState<ConfigEditor>(null);
   const [enabledDraft, setEnabledDraft] = useState(enabled);
@@ -257,11 +250,18 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyStatus, setHistoryStatus] = useState('ALL');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [redemption, setRedemption] = useState<{ ticket: HistoryTicket; player: string } | null>(null);
+  const [redeeming, setRedeeming] = useState(false);
+  const [redemptionError, setRedemptionError] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     initialError ? { type: 'error', text: initialError } : null,
   );
   const requestIdRef = useRef(newRequestId());
   const promotionRequestIdRef = useRef(newRequestId());
+  const historyRequest = useRef<AbortController | null>(null);
+  const redeemRequest = useRef(false);
+  const historyFilter = new URLSearchParams({ take: '25', status: historyStatus, q: historyQuery.trim() }).toString();
+  const matchingHistory = history?.filter === historyFilter ? history : null;
   const configError = validationError(rewards);
   const draftConfigError = activeEditor === 'rewards' ? validationError(rewardDraft) : '';
   const draftRiskError = activeEditor === 'risk' ? riskValidationError(riskDraft) : '';
@@ -377,33 +377,69 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
     }
   };
 
-  const loadHistory = async (options: { append?: boolean; cursor?: string | null } = {}) => {
+  const loadHistory = useCallback(async (cursor?: string) => {
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    historyRequest.current = controller;
     setHistoryLoading(true);
     try {
-      const params = new URLSearchParams({ take: '25', status: historyStatus });
-      if (historyQuery.trim()) params.set('q', historyQuery.trim());
-      if (options.cursor) params.set('cursor', options.cursor);
-      const response = await fetch(`/api/admin/tower/history?${params}`, { cache: 'no-store' });
+      const params = new URLSearchParams(historyFilter);
+      if (cursor) params.set('cursor', cursor);
+      const response = await fetch(`/api/admin/tower/history?${params}`, { cache: 'no-store', signal: controller.signal });
       const data = await response.json();
+      if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(data.error ?? 'History could not load.');
-      setHistory((current) => ({
-        items: options.append ? [...current.items, ...(data.items ?? [])] : data.items ?? [],
+      setHistory((current) => cursor && current?.filter !== historyFilter ? current : ({
+        items: cursor && current ? [...current.items, ...data.items] : data.items,
         nextCursor: data.nextCursor ?? null,
+        filter: historyFilter,
       }));
     } catch (error) {
+      if (controller.signal.aborted) return;
+      if (!cursor) setHistory({ items: [], nextCursor: null, filter: historyFilter });
       setNotice({ type: 'error', text: error instanceof Error ? error.message : 'History could not load.' });
     } finally {
-      setHistoryLoading(false);
+      if (historyRequest.current === controller) {
+        historyRequest.current = null;
+        setHistoryLoading(false);
+      }
     }
-  };
+  }, [historyFilter]);
 
   useEffect(() => {
     if (view !== 'history') return;
-    const timer = window.setTimeout(() => { loadHistory(); }, 250);
-    return () => window.clearTimeout(timer);
-    // Filters intentionally own history refreshes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, historyStatus, historyQuery]);
+    const timer = window.setTimeout(() => { void loadHistory(); }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      historyRequest.current?.abort();
+    };
+  }, [view, loadHistory]);
+
+  const redeem = async () => {
+    if (!redemption || redeemRequest.current) return;
+    const { ticket } = redemption;
+    redeemRequest.current = true;
+    setRedeeming(true);
+    setRedemptionError('');
+    try {
+      const response = await fetch(`/api/admin/tower/rewards/${encodeURIComponent(ticket.id)}/redeem`, { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? 'Could not confirm redemption.');
+      setHistory((current) => current && ({
+        ...current,
+        items: current.items.map((item) => item.rewardTicket?.id === ticket.id
+          ? { ...item, rewardTicket: { ...item.rewardTicket, status: data.ticket.status } }
+          : item),
+      }));
+      setRedemption(null);
+      setNotice({ type: 'success', text: `${ticket.name} ticket marked used.` });
+    } catch (error) {
+      setRedemptionError(error instanceof Error ? error.message : 'Could not confirm redemption.');
+    } finally {
+      redeemRequest.current = false;
+      setRedeeming(false);
+    }
+  };
 
   const grant = async () => {
     if (!selectedUser || promotionLoading || promotionGranting) return;
@@ -426,7 +462,6 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
           : `This ${grantedQuantity}-token grant was already stored for ${selectedUser.name}. It expires ${formatDate(data.expiresAt)}.`,
       });
       requestIdRef.current = newRequestId();
-      await loadHistory();
     } catch (error) {
       setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Token could not be granted.' });
     } finally {
@@ -453,7 +488,7 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
       if (data.enabled === false) throw new Error('Enable Tower before granting promotional tokens.');
       const recipientCount = Number(data.recipientCount);
       if (!Number.isInteger(recipientCount) || recipientCount < 1) {
-        throw new Error('No user accounts are available for this promotion.');
+        throw new Error('No player accounts are available for this promotion.');
       }
       setPromotionPreview({ enabled: true, recipientCount, expiresAt: data.expiresAt });
       setPromotionOpen(true);
@@ -481,13 +516,12 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
       setNotice({
         type: 'success',
         text: data.created
-          ? `${recipientCount} promotional Tower Token${recipientCount === 1 ? '' : 's'} added. Valid until ${formatDate(data.expiresAt)}.`
-          : `This promotion was already completed for ${recipientCount} user${recipientCount === 1 ? '' : 's'}. It expires ${formatDate(data.expiresAt)}.`,
+          ? `Promotion sent to ${recipientCount} player account${recipientCount === 1 ? '' : 's'}. Valid until ${formatDate(data.expiresAt)}.`
+          : `This promotion was already completed for ${recipientCount} player account${recipientCount === 1 ? '' : 's'}. It expires ${formatDate(data.expiresAt)}.`,
       });
       promotionRequestIdRef.current = newRequestId();
       setPromotionOpen(false);
       setPromotionPreview(null);
-      await loadHistory();
     } catch (error) {
       setPromotionError(error instanceof Error ? error.message : 'Promotional tokens could not be granted.');
     } finally {
@@ -534,8 +568,8 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
           </div>
           <div className="tower-promotion-row">
             <span className="tower-promotion-icon" aria-hidden="true"><Megaphone size={20} /></span>
-            <div><strong>Promotional Grant</strong><small>Add one Tower Token to every user account.</small></div>
-            <button type="button" className="btn btn-ghost tower-promotion-action" onClick={openPromotionDialog} disabled={!enabled || grantBusy}>{promotionLoading ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}{!enabled ? 'Enable Tower First' : promotionLoading ? 'Checking...' : 'Grant to All Users'}</button>
+            <div><strong>Promotional Grant</strong><small>Add one Tower Token to each player account.</small></div>
+            <button type="button" className="btn btn-ghost tower-promotion-action" onClick={openPromotionDialog} disabled={!enabled || grantBusy}>{promotionLoading ? <LoaderCircle size={16} className="spin" /> : <Users size={16} />}{!enabled ? 'Enable Tower First' : promotionLoading ? 'Checking...' : 'Grant to Player Accounts'}</button>
           </div>
         </section>
       )}
@@ -682,18 +716,18 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
           <div className="tower-promotion-modal">
             <div className="tower-promotion-modal-head">
               <span aria-hidden="true"><Megaphone size={22} /></span>
-              <div><small>Promotional Grant</small><h2 id="tower-promotion-title">Grant one token to every user?</h2></div>
+              <div><small>Promotional Grant</small><h2 id="tower-promotion-title">Grant one Tower Token per player?</h2></div>
               <button type="button" aria-label="Close promotional grant" onClick={closePromotionDialog} disabled={promotionGranting}><X size={18} /></button>
             </div>
-            <p id="tower-promotion-description">Each existing user account will receive one additional Tower Token. Tokens they already have will remain available.</p>
+            <p id="tower-promotion-description">Admin accounts are excluded.</p>
             <div className="tower-promotion-facts">
-              <span><Users size={17} /><small>Recipients</small><strong>{promotionPreview.recipientCount.toLocaleString('en-IN')}</strong></span>
+              <span><Users size={17} /><small>Player accounts</small><strong>{promotionPreview.recipientCount.toLocaleString('en-IN')}</strong></span>
               <span><Clock3 size={17} /><small>Valid until</small><strong>{formatDate(promotionPreview.expiresAt)}</strong></span>
             </div>
             {promotionError && <div className="form-error" role="alert"><AlertCircle size={15} />{promotionError}</div>}
             <div className="tower-promotion-actions">
               <button type="button" className="btn btn-ghost" onClick={closePromotionDialog} disabled={promotionGranting}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={grantPromotion} disabled={promotionGranting} autoFocus>{promotionGranting ? <LoaderCircle size={16} className="spin" /> : <Megaphone size={16} />}{promotionGranting ? 'Granting...' : `Grant to ${promotionPreview.recipientCount.toLocaleString('en-IN')} Users`}</button>
+              <button type="button" className="btn btn-primary" onClick={grantPromotion} disabled={promotionGranting} autoFocus>{promotionGranting ? <LoaderCircle size={16} className="spin" /> : <Megaphone size={16} />}{promotionGranting ? 'Granting...' : `Grant to ${promotionPreview.recipientCount.toLocaleString('en-IN')} ${promotionPreview.recipientCount === 1 ? 'player' : 'players'}`}</button>
             </div>
           </div>
         </AdminModalShell>
@@ -701,13 +735,82 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
 
       {view === 'history' && (
         <section className="tower-admin-panel" aria-labelledby="history-title">
-          <div className="panel-title"><History size={19} /><div><h2 id="history-title">Recent Tower Activity</h2><p>Newest tokens and attempts first.</p></div></div>
-          <div className="history-filters"><div className="search-input-wrap"><span className="search-leading-icon" aria-hidden="true"><Search size={16} /></span><input className="form-input" aria-label="Search Tower history" value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="User name or email" /></div><select className="form-input" aria-label="Filter Tower history by status" value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value)}><option value="ALL">All statuses</option><option value="AVAILABLE">Token ready</option><option value="IN_CLIMB">In climb</option><option value="REWARD_CLAIMED">Reward claimed</option><option value="NO_REWARD">No reward</option><option value="EXPIRED">Expired</option></select></div>
-          <div className="history-list">{history.items.map((item) => (
-            <article key={item.id} className="history-row"><div className="history-main"><strong>{item.user.name}</strong><small>{item.user.email}</small><span>{historySourceLabel(item)}</span><small>Earned {formatDate(item.earnedAt)}</small></div><div className="history-meta"><b data-status={historyStatusForItem(item)}>{historyStatusLabel(historyStatusForItem(item))}</b><span>{historyDetailForItem(item)}</span><small><Clock3 size={12} /> Expires {formatDate(item.expiresAt)}</small></div></article>
-          ))}{!history.items.length && !historyLoading && <div className="history-empty">No Tower activity found.</div>}</div>
-          {history.nextCursor && <button type="button" className="btn btn-ghost tower-load-more" disabled={historyLoading} onClick={() => loadHistory({ append: true, cursor: history.nextCursor })}>{historyLoading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}Load More</button>}
+          <div className="panel-title"><History size={19} /><h2 id="history-title">Tower Activity</h2></div>
+          <div className="history-filters">
+            <div className="search-input-wrap">
+              <span className="search-leading-icon" aria-hidden="true"><Search size={16} /></span>
+              <input className="form-input" aria-label="Search Tower history" value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="Player name or email" />
+            </div>
+            <select className="form-input" aria-label="Filter Tower history by status" value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value)}>
+              <option value="ALL">All statuses</option>
+              <option value="AVAILABLE">Token ready</option>
+              <option value="IN_CLIMB">In climb</option>
+              <option value="REWARD_CLAIMED">Reward claimed</option>
+              <option value="NO_REWARD">No reward</option>
+              <option value="EXPIRED">Expired</option>
+            </select>
+          </div>
+          <div className="history-table-scroll" role="region" aria-labelledby="history-title" tabIndex={0}>
+            <table className="history-table" aria-busy={historyLoading}>
+              <thead><tr>
+                <th scope="col">Player</th>
+                <th scope="col">Token</th>
+                <th scope="col">Result</th>
+                <th scope="col">Reward</th>
+              </tr></thead>
+              <tbody>
+                {matchingHistory?.items.map((item) => {
+                  const status = historyStatusForItem(item);
+                  const floor = item.attempt?.securedLevel ?? 0;
+                  const ticket = item.rewardTicket;
+                  return (
+                    <tr key={item.id}>
+                      <td><strong>{item.user.name}</strong><small>{item.user.email}</small></td>
+                      <td>
+                        {historySourceLabel(item)}
+                        <small>Earned <time dateTime={item.earnedAt}>{formatDate(item.earnedAt)} IST</time></small>
+                        {status === 'TOKEN_READY' && <small>Expires {formatDate(item.expiresAt)} IST</small>}
+                      </td>
+                      <td>
+                        {historyStatusLabel(status)}
+                        {floor > 0 && (status === 'IN_CLIMB' || status === 'REWARD_CLAIMED') && <small>Floor {floor}</small>}
+                      </td>
+                      <td>
+                        <strong>{ticket?.name ?? item.claimedRewardName ?? '—'}</strong>
+                        {ticket && <small>{ticket.status === 'Redeemed' ? 'Used' : ticket.status}</small>}
+                        {ticket?.status === 'Available' && (
+                          <>
+                            <small>Use by {formatDate(new Date(Date.parse(ticket.expiresAt) - 1).toISOString())} IST</small>
+                            <button className="btn btn-secondary btn-sm tower-redeem" type="button" disabled={historyLoading} onClick={() => {
+                              setRedemptionError('');
+                              setRedemption({ ticket, player: item.user.name });
+                            }}>Redeem</button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!matchingHistory?.items.length && <tr><td className="history-empty" colSpan={4}>{historyLoading || !matchingHistory ? 'Loading Tower activity…' : 'No Tower activity found.'}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {matchingHistory?.nextCursor && <button type="button" className="btn btn-ghost tower-load-more" disabled={historyLoading} onClick={() => void loadHistory(matchingHistory.nextCursor ?? undefined)}>{historyLoading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}Load More</button>}
         </section>
+      )}
+
+      {redemption && (
+        <AdminModalShell labelledBy="tower-redemption-title" describedBy="tower-redemption-description" onClose={() => { if (!redeemRequest.current) setRedemption(null); }}>
+          <div className="tower-redemption-modal">
+            <h2 id="tower-redemption-title">Confirm counter redemption</h2>
+            <p id="tower-redemption-description">Give <strong>{redemption.ticket.name}</strong> to <strong>{redemption.player}</strong> before marking the ticket used.</p>
+            {redemptionError && <p className="form-error" role="alert">{redemptionError}</p>}
+            <div className="tower-promotion-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => setRedemption(null)} disabled={redeeming} autoFocus>Back</button>
+              <button type="button" className="btn btn-primary" onClick={() => void redeem()} disabled={redeeming}>{redeeming ? 'Confirming…' : 'Mark used'}</button>
+            </div>
+          </div>
+        </AdminModalShell>
       )}
 
       <style jsx>{`
@@ -739,8 +842,8 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
         .tower-user-results { position: absolute; z-index: 3; top: calc(100% + 4px); left: 0; right: 0; display: grid; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; background: #101827; box-shadow: 0 10px 24px rgba(0,0,0,.35); }
         .tower-user-results button { min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 9px; padding: 11px; border: 0; border-bottom: 1px solid var(--color-border); background: transparent; color: var(--color-text-primary); text-align: left; cursor: pointer; }
         .tower-user-results button:last-child { border-bottom: 0; }
-        .tower-user-results span, .selected-user span, .history-main, .history-meta { min-width: 0; display: grid; gap: 2px; }
-        .tower-user-results small, .selected-user small, .history-row small { color: var(--color-text-muted); overflow-wrap: anywhere; }
+        .tower-user-results span, .selected-user span { min-width: 0; display: grid; gap: 2px; }
+        .tower-user-results small, .selected-user small { color: var(--color-text-muted); overflow-wrap: anywhere; }
         .selected-user { display: flex; align-items: center; gap: 10px; padding: 11px; border: 1px solid rgba(97,232,255,.28); border-radius: 8px; background: rgba(97,232,255,.05); }
         .tower-grant-controls { min-width: 0; display: grid; gap: 8px; }
         .tower-token-quantity { min-width: 0; display: grid; gap: 6px; color: var(--color-text-muted); font-size: .72rem; font-weight: 700; }
@@ -807,16 +910,17 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
         .form-error { display: flex; align-items: center; gap: 7px; color: #fca5a5; font-size: .8rem; }
         .history-filters { display: grid; gap: 8px; }
         .history-filters .form-input { width: 100%; }
-        .history-list { display: grid; }
-        .history-row { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--color-border); }
-        .history-main > span { color: var(--color-text-secondary); font-size: .75rem; }
-        .history-meta { justify-items: end; text-align: right; }
-        .history-meta b { color: #8ee8ff; font-size: .7rem; }
-        .history-meta b[data-status="NO_REWARD"], .history-meta b[data-status="EXPIRED"] { color: #fca5a5; }
-        .history-meta b[data-status="REWARD_CLAIMED"] { color: #86efac; }
-        .history-meta > span { color: var(--color-text-secondary); font-size: .75rem; }
-        .history-meta small { display: inline-flex; align-items: center; gap: 4px; font-size: .68rem; }
-        .history-empty { padding: 30px 12px; color: var(--color-text-muted); text-align: center; }
+        .history-table-scroll { min-width: 0; overflow-x: auto; border: 1px solid #263349; border-radius: 10px; }
+        .history-table-scroll:focus-visible { outline: 2px solid #84e6ff; outline-offset: 3px; }
+        .history-table { width: 100%; min-width: 530px; border-collapse: collapse; font-size: .8rem; }
+        .history-table th, .history-table td { padding: 12px; text-align: left; vertical-align: top; }
+        .history-table th { background: var(--color-bg-elevated); color: #a8bad1; }
+        .history-table td { border-top: 1px solid #263349; overflow-wrap: anywhere; }
+        .history-table small { display: block; margin-top: 3px; color: #98abc5; font-size: .75rem; }
+        .history-table .history-empty { padding: 24px 12px; color: #98abc5; text-align: center; }
+        .tower-redeem { margin-top: 8px; min-height: 44px; }
+        .tower-redemption-modal { display: grid; gap: 12px; padding: 16px; max-width: 440px; }
+        .tower-redemption-modal h2, .tower-redemption-modal p { margin: 0; }
         .tower-load-more { justify-self: center; }
         .spin { animation: spin 900ms linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
@@ -837,12 +941,6 @@ export function AdminTower({ initialConfig, initialHistory, manualGrantExpiresAt
           .admin-tower-page { gap: 14px; }
           .admin-tower-head h1 { font-size: 1.32rem; line-height: 1.18; }
           .tower-admin-panel { gap: 14px; padding: 12px; }
-          .history-row { grid-template-columns: minmax(0,1fr); gap: 8px; padding: 14px 0; }
-          .history-main { gap: 3px; }
-          .history-main strong { overflow-wrap: anywhere; }
-          .history-meta { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 4px 10px; justify-items: start; text-align: left; }
-          .history-meta > span { justify-self: end; text-align: right; }
-          .history-meta small { grid-column: 1 / -1; }
         }
         @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
       `}</style>

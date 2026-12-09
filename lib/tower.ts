@@ -2,9 +2,11 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
-import { rewardTransaction as runSerializableTransaction } from '@/lib/november';
+import { requireCurrentUser, rewardTransaction as runSerializableTransaction } from '@/lib/november';
 import { getArmoryToday } from '@/lib/armory';
 import { getNextIstMidnight } from '@/lib/armory-clock';
+import { towerCheckInTokenData } from '@/lib/tower-check-in-token';
+import { awardPlayTime, findPlayTimeCredit } from '@/lib/play-time-credits';
 import {
   DEFAULT_TOWER_RUN_DURATION_SECONDS,
   TOWER_RUN_DURATION_OPTIONS_SECONDS,
@@ -111,6 +113,9 @@ export function friendlyTowerError(error: unknown) {
     NO_PROMOTION_RECIPIENTS: { error: 'No user accounts are available for this promotion.', status: 409 },
     NO_TOWER_TOKEN: { error: 'No valid Tower Token is available.', status: 404 },
     TOKEN_USED: { error: 'This Tower Token has already been used.', status: 409 },
+    TICKET_NOT_FOUND: { error: 'Tower ticket not found.', status: 404 },
+    TICKET_EXPIRED: { error: 'This Tower ticket has expired.', status: 410 },
+    TICKET_UNAVAILABLE: { error: 'This Tower ticket cannot be used.', status: 409 },
     ACTIVE_ATTEMPT_EXISTS: { error: 'You already have an active Tower attempt.', status: 409 },
     INVALID_ATTEMPT: { error: 'Tower attempt not found.', status: 404 },
     ATTEMPT_ENDED: { error: 'This Tower attempt has already ended.', status: 409 },
@@ -551,12 +556,7 @@ export async function grantTowerToken(checkInId: string, actor: { id: string; ro
       if (booking.status !== 'CHECKED_IN') throw new TowerError('INVALID_CHECKIN');
       const earnedAt = booking.checkedInAt ?? booking.updatedAt;
       const token = await tx.towerToken.create({
-        data: {
-          userId: booking.userId, checkInId, source: 'CHECK_IN', sourceRefId: `CHECK_IN:${checkInId}`,
-          grantedById: actor.role === 'ADMIN' ? actor.id : null,
-          earnedAt,
-          expiresAt: getTowerTokenExpiry(earnedAt),
-        },
+        data: towerCheckInTokenData(checkInId, booking.userId, earnedAt, actor.role === 'ADMIN' ? actor.id : null),
       });
       return { token, created: true };
     });
@@ -802,7 +802,7 @@ export async function getTowerAdminHistory(input: { cursor?: string; take?: numb
       id: true, source: true, status: true, earnedAt: true, expiresAt: true,
       user: { select: { id: true, name: true, email: true } },
       grantedBy: { select: { name: true } },
-      attempt: { select: { status: true, securedLevel: true, runExpiresAt: true, claimedAt: true } },
+      attempt: { select: { id: true, status: true, securedLevel: true, runExpiresAt: true, claimedAt: true, securedRewardSnapshot: true } },
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
@@ -810,8 +810,15 @@ export async function getTowerAdminHistory(input: { cursor?: string; take?: numb
   });
   const hasMore = rows.length > take;
   const page = hasMore ? rows.slice(0, take) : rows;
+  const claimedAttemptIds = page.flatMap(row => row.attempt?.claimedAt ? [row.attempt.id] : []);
+  const tickets = claimedAttemptIds.length ? await prisma.armoryTicket.findMany({
+    where: { source: 'TOWER', sourceRefId: { in: claimedAttemptIds } },
+    select: { id: true, sourceRefId: true, rewardSnapshot: true, status: true, expiresAt: true },
+  }) : [];
+  const ticketsByAttempt = new Map(tickets.map(ticket => [ticket.sourceRefId, ticket]));
   return {
     items: page.map((row) => {
+      const ticket = row.attempt ? ticketsByAttempt.get(row.attempt.id) : undefined;
       let effectiveStatus = row.attempt?.status ?? (isTowerTokenExpired(row.expiresAt, now) ? 'EXPIRED' : row.status);
       if (row.attempt && ['IN_PROGRESS', 'COMPLETED'].includes(row.attempt.status)) {
         if (isTowerTokenExpired(row.expiresAt, now)) effectiveStatus = 'EXPIRED';
@@ -824,6 +831,9 @@ export async function getTowerAdminHistory(input: { cursor?: string; take?: numb
         : effectiveStatus === 'EXPIRED' ? 'EXPIRED'
         : ['IN_PROGRESS', 'COMPLETED'].includes(effectiveStatus) ? 'IN_CLIMB'
         : effectiveStatus;
+      const claimedReward = adminStatus === 'REWARD_CLAIMED' && !ticket
+        ? parseJson<TowerPublicReward | null>(row.attempt?.securedRewardSnapshot, null)
+        : null;
       return {
         id: row.id,
         source: row.source,
@@ -833,6 +843,13 @@ export async function getTowerAdminHistory(input: { cursor?: string; take?: numb
         grantedBy: row.grantedBy,
         effectiveStatus,
         adminStatus,
+        claimedRewardName: claimedReward?.name ?? null,
+        rewardTicket: ticket ? {
+          id: ticket.id,
+          name: serializeTowerRewardTicket(ticket).reward.name,
+          expiresAt: ticket.expiresAt,
+          status: ticket.status === 'REDEEMED' ? 'Redeemed' : ticket.expiresAt <= now ? 'Expired' : 'Available',
+        } : null,
         attempt: row.attempt ? {
           status: row.attempt.status,
           securedLevel: ['TIMED_OUT', 'EXPIRED'].includes(effectiveStatus) ? 0 : row.attempt.securedLevel,
@@ -841,6 +858,27 @@ export async function getTowerAdminHistory(input: { cursor?: string; take?: numb
     }),
     nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
   };
+}
+
+export async function redeemTowerRewardTicket(ticketId: string, adminId: string, clock = () => new Date()) {
+  return runSerializableTransaction(async (tx) => {
+    await requireCurrentUser(adminId, tx, true);
+    const ticket = await tx.armoryTicket.findFirst({
+      where: { id: ticketId, source: 'TOWER' },
+      select: { id: true, status: true, expiresAt: true },
+    });
+    if (!ticket) throw new TowerError('TICKET_NOT_FOUND');
+    if (ticket.status === 'REDEEMED') return { id: ticket.id, status: 'Redeemed' as const };
+
+    const now = clock();
+    if (ticket.expiresAt <= now) throw new TowerError('TICKET_EXPIRED');
+    const changed = await tx.armoryTicket.updateMany({
+      where: { id: ticket.id, source: 'TOWER', status: 'UNUSED', expiresAt: { gt: now } },
+      data: { status: 'REDEEMED', redeemedAt: now },
+    });
+    if (changed.count !== 1) throw new TowerError('TICKET_UNAVAILABLE');
+    return { id: ticket.id, status: 'Redeemed' as const };
+  });
 }
 
 export async function getTowerHomePrompt(userId: string, now: Date = new Date()) {
@@ -876,21 +914,20 @@ export async function getTowerCurrent(
 ) {
   const config = await getTowerConfig();
   const recoveryAttemptId = options.recoveryAttemptId?.trim();
+  const live: Prisma.TowerAttemptWhereInput = {
+    status: { in: ['IN_PROGRESS', 'COMPLETED'] },
+    runExpiresAt: { gt: now },
+    token: { expiresAt: { gt: now } },
+  };
   const attemptWhere: Prisma.TowerAttemptWhereInput = recoveryAttemptId
-    ? { id: recoveryAttemptId, userId }
-    : {
-      userId,
-      status: { in: ['IN_PROGRESS', 'COMPLETED'] },
-      runExpiresAt: { gt: now },
-      token: { expiresAt: { gt: now } },
-    };
-  const [attempt, availableTokens, nextToken, rewardTickets, reviewToken] = await Promise.all([
+    ? { userId, OR: [live, { id: recoveryAttemptId }] }
+    : { userId, ...live };
+  const [attempt, inventory, rewardTickets, reviewToken] = await Promise.all([
     prisma.towerAttempt.findFirst({ where: attemptWhere, include: { token: true }, orderBy: { startedAt: 'desc' } }),
-    prisma.towerToken.count({ where: { userId, status: 'AVAILABLE', expiresAt: { gt: now } } }),
-    prisma.towerToken.findFirst({
+    prisma.towerToken.aggregate({
       where: { userId, status: 'AVAILABLE', expiresAt: { gt: now } },
-      select: { expiresAt: true },
-      orderBy: [{ expiresAt: 'asc' }, { earnedAt: 'asc' }, { id: 'asc' }],
+      _count: true,
+      _min: { expiresAt: true },
     }),
     prisma.armoryTicket.findMany({
       where: { userId, source: 'TOWER', status: 'UNUSED', expiresAt: { gt: now } },
@@ -907,13 +944,13 @@ export async function getTowerCurrent(
     enabled: config.enabled,
     lossRewardsEnabled: false,
     runDurationSeconds: config.runDurationSeconds,
-    availableTokens,
+    availableTokens: inventory._count,
     review: {
       claimed: Boolean(reviewToken),
       nextResetAt: getNextIstMidnight(now).toISOString(),
       serverNow: now.toISOString(),
     },
-    nextTokenExpiresAt: nextToken?.expiresAt.toISOString() ?? null,
+    nextTokenExpiresAt: inventory._min.expiresAt?.toISOString() ?? null,
     rewardTickets: rewardTickets.map(serializeTowerRewardTicket),
     attempt: attempt ? serializeAttempt(attempt, config.rewards, now) : null,
   };
@@ -1109,6 +1146,17 @@ export async function claimTowerReward(userId: string, attemptId: string, now: D
           success: true,
           reward,
           ticket: existingTicket,
+          playTimeCredit: null,
+          attempt: serializeAttempt(attempt, config.rewards, now),
+        };
+        const existingCredit = attempt.status === 'CLAIMED' && reward?.type === 'GAMING_TIME'
+          ? await findPlayTimeCredit(tx, 'TOWER', attempt.id)
+          : null;
+        if (existingCredit) return {
+          success: true,
+          reward,
+          ticket: null,
+          playTimeCredit: existingCredit,
           attempt: serializeAttempt(attempt, config.rewards, now),
         };
         if (isTowerTokenExpired(attempt.token.expiresAt, now)) throw new TowerError('TOWER_EXPIRED', undefined, 410);
@@ -1125,14 +1173,20 @@ export async function claimTowerReward(userId: string, attemptId: string, now: D
         });
         if (claimedAttempt.count !== 1) throw new TowerError('ATTEMPT_ENDED', undefined, 409);
 
+        const claimed = await tx.towerAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { token: true } });
+        if (reward.type === 'GAMING_TIME') {
+          const playTimeCredit = await awardPlayTime(tx, {
+            userId, source: 'TOWER', sourceRefId: attempt.id, minutes: reward.value!, earnedAt: now,
+          });
+          return { success: true, reward, ticket: null, playTimeCredit, attempt: serializeAttempt(claimed, config.rewards, now) };
+        }
         const ticket = await tx.armoryTicket.create({
           data: {
             userId, setId: null, code, status: 'UNUSED', source: 'TOWER', sourceRefId: attempt.id,
             claimDate: getArmoryToday(now), rewardSnapshot, expiresAt: attempt.token.expiresAt,
           },
         });
-        const claimed = await tx.towerAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { token: true } });
-        return { success: true, reward, ticket, attempt: serializeAttempt(claimed, config.rewards, now) };
+        return { success: true, reward, ticket, playTimeCredit: null, attempt: serializeAttempt(claimed, config.rewards, now) };
       });
     } catch (error) {
       if (!isUniqueConstraintError(error)) throw error;

@@ -7,7 +7,7 @@ import styles from '@/components/guess36-mines.module.css';
 
 export const metadata = {
   title: 'Guess 36 - Guild Expedition | EMI Guild',
-  description: 'Find five treasures, avoid five traps and collect your reward. One free 90-second Guild Expedition daily.',
+  description: 'Play a 90-second Guild Expedition with a Guess 36 Token. Find five treasures, avoid five traps and collect your reward.',
 };
 
 export const dynamic = 'force-dynamic';

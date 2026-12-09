@@ -2,12 +2,15 @@ import Link from 'next/link';
 import type { DailyRewardKind } from '@/lib/daily-reward-client';
 import { VaultRouteLoader } from '@/components/VaultLoadingBoundary';
 import { ExpeditionReviewButton } from '@/components/ExpeditionReviewButton';
+import { GamePlayExpiry } from '@/components/GamePlayBalance';
 import { TowerReviewButton } from '@/components/TowerReviewButton';
 import { ArrowRight, Castle, Check, Flame, Gift, Hammer, RotateCw, Target, User, Shield, Footprints, HardHat, Hand, ChevronRight } from 'lucide-react';
 import { AccountState, GameProgress, orderVaultItems, formatVaultTime } from '@/lib/lifecycle/rules';
 import { selectNextUnlock, selectVaultAction } from '@/lib/lifecycle/vault-presentation';
+import { NEXT_PLAY_EXPIRY_LABEL } from '@/lib/game-play-balance';
 import styles from './vault.module.css';
 import { VaultSpinProgress } from '@/components/rewards/VaultSpinProgress';
+import { PlayTimeWallet, SOLO_PLAY_TIME_ANCHOR } from '@/components/PlayTimeWallet';
 
 const icons = { guess36: Target, spin: RotateCw, artifacts: Hammer, tower: Castle, 'guild-drop': Gift };
 function Action({ href, children, primary = false }: { href: string; children: React.ReactNode; primary?: boolean }) {
@@ -20,10 +23,14 @@ function VaultTime({ value }: { value: string }) {
   return <time dateTime={value} title={formatVaultTime(value)}>{label}</time>;
 }
 function Deadline({ game }: { game: GameProgress }) {
-  return game.deadline ? <p className={styles.helper}>{game.deadline.label} · <VaultTime value={game.deadline.at} /></p> : null;
+  const deadline = game.deadline;
+  if (!deadline) return null;
+  return <p className={styles.helper}>{deadline.label === NEXT_PLAY_EXPIRY_LABEL ? <GamePlayExpiry expiresAt={deadline.at} />
+    : <>{deadline.label} · <VaultTime value={deadline.at} /></>}</p>;
 }
 function Badge({ game }: { game: GameProgress }) {
-  const label = game.status === 'error' ? 'Unavailable' : game.status === 'disabled' ? 'Paused' : game.facts?.usedToday ? 'Used today' : game.status === 'empty' ? 'Not started' : game.status;
+  const empty = game.id === 'guess36' || game.id === 'tower' ? 'No plays' : 'Not started';
+  const label = game.status === 'error' ? 'Unavailable' : game.status === 'disabled' ? 'Paused' : game.facts?.usedToday ? 'Used today' : game.status === 'empty' ? empty : game.status;
   return <span className={styles.badge} data-available={game.status === 'available' && !game.facts?.usedToday}>{label}{game.facts?.usedToday && game.status !== 'disabled' && <Check size={14} aria-hidden="true" />}</span>;
 }
 function CardHeader({ game, title }: { game: GameProgress; title?: string }) {
@@ -102,13 +109,16 @@ export function VaultDashboard({ state, loading, error, refresh, now, onDailyAct
   const action = selectVaultAction(games, now), unlock = selectNextUnlock(games);
   const rewards = state ? orderVaultItems(state.items, now).filter((item) => item.kind === 'reward') : [];
   const stats = [
-    { game: 'tower', label: 'Tower Tokens', value: tower?.facts?.tokenExpiries?.filter((at) => Date.parse(at) > now.getTime()).length, Icon: Castle, failed: tower?.status === 'error' },
+    { game: 'tower', label: 'Tower plays left', value: tower?.facts?.tokenExpiries?.filter((at) => Date.parse(at) > now.getTime()).length, Icon: Castle, failed: tower?.status === 'error' },
     { game: 'spin', label: spin?.facts?.legendary?.enabled ? 'Legendary Streak' : 'Day Streak', value: spin?.facts?.legendary?.enabled ? spin.facts.legendary.current : spin?.progress?.current, Icon: Flame, failed: spin?.status === 'error' },
     { game: 'artifacts', label: 'Artifacts', value: artifacts?.facts?.ownedArtifacts, Icon: Hammer, failed: artifacts?.status === 'error' },
   ];
   return <div className={styles.shell}>
     <header className={styles.header}><div><h1 id="vault-heading" tabIndex={-1}>Your Vault</h1><p>Everything you’ve earned at EmiGuild.</p></div><Link className={styles.profile} href="/profile" aria-label="Your profile"><User size={22} /></Link></header>
     <div className={styles.refresh}><button onClick={refresh} disabled={loading} aria-label="Refresh Vault"><RotateCw size={15} />{loading ? 'Refreshing…' : 'Refresh'}</button></div>
+    <div id={SOLO_PLAY_TIME_ANCHOR} className={styles.playTimeAnchor} tabIndex={-1}>
+      {state && <PlayTimeWallet refreshKey={state.evaluatedAt} />}
+    </div>
     {error && <div className={styles.card} role="alert"><p>{error}</p><button className="btn btn-secondary" onClick={refresh}>Try again</button></div>}
     {loading && !state && <VaultRouteLoader compact />}
     {state && <>

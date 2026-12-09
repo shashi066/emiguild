@@ -52,6 +52,9 @@ model User {
   armoryLoadout                 ArmoryLoadout?
   armoryDailyClaims             ArmoryDailyClaim[]
   armoryTickets                 ArmoryTicket[]
+  playTimeCredits               PlayTimeCredit[]
+  guess36Tokens                 Guess36Token[]         @relation("Guess36TokenOwner")
+  guess36TokensGranted          Guess36Token[]         @relation("Guess36TokenGrantor")
   towerTokens                   TowerToken[]           @relation("TowerTokenOwner")
   towerTokensGranted            TowerToken[]           @relation("TowerTokenGrantor")
   towerAttempts                 TowerAttempt[]
@@ -133,6 +136,7 @@ model Booking {
   userPass UserPass?        @relation(fields: [userPassId], references: [id], onDelete: SetNull)
   fnbItems BookingFnbItem[]
 
+  @@index([date, stationId])
   @@map("bookings")
 }
 
@@ -350,6 +354,7 @@ model Guess36Entry {
   attemptKey String @default("FREE")
   reviewReceiptId String? @unique
   reviewReceipt RewardReceipt? @relation(fields: [reviewReceiptId], references: [id], onDelete: Restrict)
+  spentToken Guess36Token?
 
   @@unique([roundId, userId, attemptKey])
   @@index([roundId, selectionType, selectionValue])
@@ -581,6 +586,56 @@ model ArmoryTicket {
   @@index([claimDate])
   @@unique([source, sourceRefId])
   @@map("armory_tickets")
+}
+
+model PlayTimeCredit {
+  id          String   @id @default(cuid())
+  userId      String
+  source      String
+  sourceRefId String
+  minutes     Int
+  remaining   Int
+  earnedAt    DateTime
+  expiresAt   DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([source, sourceRefId])
+  @@index([userId, expiresAt])
+  @@map("play_time_credits")
+}
+
+model PlayTimeRedemption {
+  bookingId            String   @id
+  userId               String
+  actorId              String
+  minutes              Int
+  allocations          String
+  originalGamingCharge Float?
+  soloDiscount         Float?
+  createdAt            DateTime @default(now())
+
+  @@index([userId])
+  @@map("play_time_redemptions")
+}
+
+model Guess36Token {
+  id          String    @id @default(cuid())
+  userId      String
+  source      String
+  sourceRefId String    @unique
+  grantedById String?
+  earnedAt    DateTime  @default(now())
+  expiresAt   DateTime
+  usedAt      DateTime?
+  spentRunId  String?   @unique
+
+  user      User          @relation("Guess36TokenOwner", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User?         @relation("Guess36TokenGrantor", fields: [grantedById], references: [id], onDelete: SetNull)
+  spentRun  Guess36Entry? @relation(fields: [spentRunId], references: [id], onDelete: SetNull)
+
+  @@index([userId, usedAt, expiresAt])
+  @@map("guess_36_tokens")
 }
 
 model TowerToken {

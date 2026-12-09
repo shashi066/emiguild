@@ -18,6 +18,8 @@ interface Booking {
   endTime: string;
   duration: number;
   totalPrice: number;
+  soloMinutesApplied?: number;
+  soloDiscount?: number | null;
   extraControllers: number;
   notes: string | null;
   status: string;
@@ -167,6 +169,10 @@ export default function ConfirmationContent() {
               </div>
             )}
             {booking.happyDiscount > 0 && booking.status !== 'CANCELLED' && <div className="booking-detail-item happy-ticket-used" style={{ gridColumn: '1 / -1' }} role="status"><div className="booking-detail-label"><Ticket size={14} aria-hidden="true" /> Happy Ticket used</div><div className="booking-detail-value">1 free PS5 hour · −{formatCurrency(booking.happyDiscount)}</div></div>}
+            {!!booking.soloMinutesApplied && <div className="booking-detail-item" style={{ gridColumn: '1 / -1' }}>
+              <div className="booking-detail-label"><Clock size={14} aria-hidden="true" /> Play time applied</div>
+              <div className="booking-detail-value">{booking.soloMinutesApplied} min{booking.soloDiscount ? ` · −${formatCurrency(booking.soloDiscount)}` : ''}</div>
+            </div>}
             {appliedMembership && (
               <div
                 className="booking-detail-item"
@@ -190,7 +196,7 @@ export default function ConfirmationContent() {
             >
               <div className="booking-detail-label">
                 <IndianRupee size={12} style={{ display: 'inline', marginRight: 4 }} />
-                {booking.paymentStatus === 'PAID' ? 'Amount Paid' : 'Amount Due at Counter'}
+                {booking.paymentStatus === 'PAID' ? 'Amount Paid' : booking.soloMinutesApplied && booking.soloDiscount === null ? 'Recorded Gaming Charge' : 'Amount Due at Counter'}
               </div>
               <div
                 className="booking-detail-value"

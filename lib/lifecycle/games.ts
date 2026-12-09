@@ -1,10 +1,10 @@
 import { prisma } from '@/lib/prisma';
 import { detectCompleteSet, getForgeAvailability } from '@/lib/armory';
 import { getSpinState } from '@/lib/daily-spin';
-import { hasMineAttempt } from '@/lib/guess-36-client';
-import { getMineState } from '@/lib/guess-36-mines';
+import { getMineProgressSnapshot } from '@/lib/guess-36-mines';
 import { getTowerProgressSnapshot } from '@/lib/tower';
-import { GameId, GameProgress, VaultItem, formatEndOfDay } from './rules';
+import { NEXT_PLAY_EXPIRY_LABEL, playBalanceUnit } from '@/lib/game-play-balance';
+import { GameId, GameProgress, VaultItem } from './rules';
 
 export type GameResult = { game: GameProgress; items: VaultItem[] };
 export const GAME_LINKS: Record<GameId, { title: string; href: string }> = {
@@ -18,20 +18,19 @@ function game(id: GameId, data: Partial<GameProgress>): GameProgress {
   return { id, ...GAME_LINKS[id], status: 'empty', summary: 'No current activity', details: [], action: 'View game', ...data };
 }
 export async function guess36Progress(userId: string, now: Date): Promise<GameResult> {
-  const state = await getMineState(userId, now);
+  const state = await getMineProgressSnapshot(userId, now);
   const run = state.run;
   const active = run?.status === 'ACTIVE';
   const eligibility = state.eligibility;
-  const available = state.enabled && hasMineAttempt(state);
-  const nextBonus = eligibility.bonuses[0];
+  const available = state.enabled && eligibility.tokenCount > 0;
+  const { tokenCount, nextTokenExpiresAt } = eligibility;
   return { items: [], game: game('guess36', {
-    status: active ? 'active' : available ? 'available' : state.enabled ? 'completed' : 'disabled',
-    summary: active ? `${run.greens}/5 rewards found` : available ? 'Your Guild Expedition is ready' : run?.practice && !run.ticketId ? 'Test run complete' : run?.reward ? `${run.reward.name} secured` : state.enabled ? 'No runs available' : 'New runs are paused',
-    details: [eligibility.unlimitedRetries ? 'Testing mode allows unlimited retries.' : eligibility.freeAvailable ? '1 free daily run available.' : 'Free daily run used.', `${eligibility.bonuses.length} bonus run${eligibility.bonuses.length === 1 ? '' : 's'} available.${nextBonus ? ` Next expires ${formatEndOfDay(nextBonus.expiresAt)} IST.` : ''}`, eligibility.unlimitedRetries || run?.practice
-      ? 'Practice rewards appear on the result screen only.'
-      : 'Collect before red. Redeem rewards by the end of the following IST day.'],
-    facts: { dailyAvailable: state.enabled && eligibility.freeAvailable, usedToday: !available && !active, expedition: { ...eligibility, enabled: state.enabled, recoveryKey: state.recoveryKey } },
-    deadline: { at: active ? run.expiresAt : nextBonus?.expiresAt ?? state.nextDayAt, label: active ? 'Run ends' : nextBonus ? 'Next bonus expires' : 'Daily reset' },
+    status: active ? 'active' : available ? 'available' : !state.enabled ? 'disabled' : run ? 'completed' : 'empty',
+    summary: active ? `${run.greens}/5 rewards found` : !state.enabled ? 'New runs are paused' : available ? 'Your Guild Expedition is ready' : run?.practice ? 'Practice run complete' : run?.reward ? `${run.reward.name} secured` : 'Earn a token to play',
+    details: [`${tokenCount} ${playBalanceUnit(tokenCount)}.`],
+    facts: { expedition: { ...eligibility, enabled: state.enabled, recoveryKey: state.recoveryKey } },
+    deadline: active ? { at: run.expiresAt, label: 'Run ends' }
+      : nextTokenExpiresAt ? { at: nextTokenExpiresAt, label: NEXT_PLAY_EXPIRY_LABEL } : undefined,
     action: active ? 'Resume Expedition' : available ? 'Play Expedition' : 'Open Guess 36',
   }) };
 }
@@ -102,7 +101,7 @@ export async function artifactProgress(userId: string, now: Date, includeGoals =
 export async function towerProgress(userId: string, now: Date): Promise<GameResult> {
   const state = await getTowerProgressSnapshot(userId, now);
   const { attempt, tokens } = state;
-  const details = [`${tokens.length} Tower Token${tokens.length === 1 ? '' : 's'} available.`];
+  const details = [`${tokens.length} ${playBalanceUnit(tokens.length)}.`];
   if (attempt) {
     details.push(`Current floor: ${attempt.level} of ${attempt.totalLevels}.`);
     if (attempt.canClaim && attempt.securedReward) details.push(`Available to claim: ${attempt.securedReward.name}.`);
@@ -115,7 +114,7 @@ export async function towerProgress(userId: string, now: Date): Promise<GameResu
     details, action: 'Open Tower',
     facts: { review: state.review, tokenCount: tokens.length, tokenExpiries: tokens.map((token) => token.expiresAt.toISOString()), canClaim: attempt?.canClaim ?? false, rewardName: attempt?.securedReward?.name },
     ...(attempt ? { progress: { current: attempt.level, total: attempt.totalLevels, label: 'Tower floor' }, deadline: { at: attempt.runExpiresAt, label: 'Run ends' } }
-      : tokens[0] ? { deadline: { at: tokens[0].expiresAt.toISOString(), label: 'Next token expires' } } : {}),
+      : tokens[0] ? { deadline: { at: tokens[0].expiresAt.toISOString(), label: NEXT_PLAY_EXPIRY_LABEL } } : {}),
   }) };
 }
 

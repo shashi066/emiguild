@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { LogIn } from 'lucide-react';
 import { GOOGLE_REVIEW_URL, type TowerReviewState } from '@/lib/tower-review';
@@ -10,77 +10,25 @@ type TowerReviewGrant = { created: boolean; expiresAt: string };
 export function TowerReviewButton({
   initialReview,
   onTokenGranted,
+  onClaimingChange,
   statusSource = 'tower',
 }: {
   statusSource?: 'tower' | 'vault';
   initialReview?: TowerReviewState;
   onTokenGranted?: (grant: TowerReviewGrant) => void;
+  onClaimingChange?: (busy: boolean) => void;
 }) {
-  const [ownReview, setReview] = useState(initialReview);
-  const review = statusSource === 'vault' ? initialReview : ownReview;
-  const [enabled, setEnabled] = useState(true);
+  const review = initialReview;
   const [busy, setBusy] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
 
-  useEffect(() => {
-    if (busy || statusSource === 'vault') return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let controller: AbortController | undefined;
-    const refresh = async () => {
-      controller?.abort();
-      const requestController = new AbortController();
-      controller = requestController;
-      clearTimeout(timer);
-      try {
-        const response = await fetch('/api/tower/current', { cache: 'no-store', signal: requestController.signal });
-        if (response.status === 401) {
-          if (!disposed) {
-            setAuthRequired(true);
-            setError('');
-          }
-          return;
-        }
-        if (!response.ok) throw new Error('Unable to refresh daily token.');
-        const data = await response.json();
-        if (!data.review) throw new Error('Unable to refresh daily token.');
-        if (disposed || submitting.current) return;
-        setAuthRequired(false);
-        setReview(data.review);
-        setEnabled(data.enabled);
-        schedule(data.review);
-      } catch {
-        if (!disposed && !requestController.signal.aborted) timer = setTimeout(refresh, 30_000);
-      }
-    };
-    const schedule = (current?: TowerReviewState) => {
-      const delay = current
-        ? Date.parse(current.nextResetAt) - Date.parse(current.serverNow)
-        : 0;
-      timer = setTimeout(refresh, Math.max(1000, delay));
-    };
-    void refresh();
-    const onFocus = () => { void refresh(); };
-    const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('pageshow', onFocus);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      disposed = true;
-      controller?.abort();
-      clearTimeout(timer);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('pageshow', onFocus);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [busy, statusSource]);
-
   async function claim() {
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
+    onClaimingChange?.(true);
     setError('');
     try {
       const response = await fetch('/api/tower/review-token', { method: 'POST' });
@@ -92,13 +40,13 @@ export function TowerReviewButton({
       }
       if (!response.ok) throw new Error(data.error ?? 'Unable to claim your token. Please try again.');
       setAuthRequired(false);
-      setReview((current) => current ? { ...current, claimed: true } : current);
       onTokenGranted?.({ created: data.created === true, expiresAt: String(data.expiresAt) });
     } catch (claimError) {
       setError(claimError instanceof Error ? claimError.message : 'Unable to claim your token. Please try again.');
     } finally {
       submitting.current = false;
       setBusy(false);
+      onClaimingChange?.(false);
     }
   }
 
@@ -113,7 +61,7 @@ export function TowerReviewButton({
         href={GOOGLE_REVIEW_URL}
         target="_blank"
         rel="noopener noreferrer"
-        onClick={!review?.claimed && !authRequired && enabled ? () => { void claim(); } : undefined}
+        onClick={!review?.claimed && !authRequired ? () => { void claim(); } : undefined}
         aria-busy={busy || undefined}
       >
         {busy ? 'Claiming token…' : statusSource === 'vault' ? review?.claimed ? 'Review EmiGuild' : 'Leave a review' : '⭐ Leave Your Guild Mark'}

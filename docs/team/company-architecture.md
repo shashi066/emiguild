@@ -181,8 +181,13 @@ Rule: any post that promises rewards, prizes or prices is checked against the li
 
 These live in `.claude/agents/` and are called from Claude Code. Each one starts with a fresh context, which is what makes it useful as an independent check.
 
+The Prompt Engineer reviews intake first and hands a short brief to the full-stack lead. The lead coordinates the first review and defines the evidence QA needs to verify the outcome.
+
 | Agent | Covers | Can edit code? |
 |---|---|---|
+| `prompt-engineer` | First review of intent, scope, existing product patterns, and acceptance checks | No |
+| `design-editor` | First-pass review of generic copy, templated UI, and visual clutter | No |
+| `color-design` | First-pass palette, contrast, and visual hierarchy alongside psychology | No |
 | `architect` | Architecture, DB, performance, payments design review | No |
 | `qa-functional` | Tester 1 | No (runs tests) |
 | `qa-adversarial` | Tester 2, anti-cheat, security | No (runs tests) |

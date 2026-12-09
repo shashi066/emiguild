@@ -61,12 +61,11 @@ function hoursLabel(minutes: number) {
 }
 
 async function getStats() {
-  const [totalBookings, totalUsers, totalStations] = await Promise.all([
-    prisma.booking.count(),
+  const [totalUsers, totalStations] = await Promise.all([
     prisma.user.count({ where: { role: 'USER' } }),
     prisma.station.count({ where: { isActive: true } }),
   ]);
-  return { totalBookings, totalUsers, totalStations };
+  return { totalUsers, totalStations };
 }
 
 const STATION_ICONS: Record<number, string> = {
@@ -233,10 +232,6 @@ export default async function HomePage() {
                 <div className="hero-stat-value">{stats.totalUsers}+</div>
                 <div className="hero-stat-label">Active Gamers</div>
               </div>
-              {/* <div>
-                <div className="hero-stat-value">{stats.totalBookings}+</div>
-                <div className="hero-stat-label">Sessions Booked</div>
-              </div> */}
             </div>
           </div>
         </div>

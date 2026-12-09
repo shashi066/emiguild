@@ -231,7 +231,9 @@ test('Tower red cards pay nothing and historical rewarded losses remain recovera
   assert.equal(recovered.rewardTickets[0]?.id, ticket.id);
   const replay = await pickTowerCard(historical.owner.id, historical.attempt.attemptId, historicalCard.cardId, historicalCard.row.runExpiresAt);
   assert.equal(replay.attempt.rewardAddedToVault, true);
-  assert.equal((await claimTowerReward(historical.owner.id, historical.attempt.attemptId, now)).ticket.id, ticket.id);
+  const historicalClaim = await claimTowerReward(historical.owner.id, historical.attempt.attemptId, now);
+  assert.equal(historicalClaim.ticket?.id, ticket.id);
+  assert.equal(historicalClaim.playTimeCredit, null);
   assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: historical.attempt.attemptId } }), 1);
 });
 

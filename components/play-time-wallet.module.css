@@ -1,0 +1,209 @@
+.wallet {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  gap: .7rem;
+  min-width: 0;
+  padding: .85rem 1.15rem;
+  color: #c6d9dc;
+  background: radial-gradient(ellipse at 0 0, #1b3938, transparent 60%), linear-gradient(110deg, #13262a, #111c2b 80%);
+  border: 1px solid #304f53;
+  border-radius: 16px;
+  box-shadow: inset 0 1px rgb(183 234 217 / .06);
+}
+
+.wallet::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: min(45%, 290px);
+  background: repeating-linear-gradient(128deg, transparent 0 16px, rgb(148 230 201 / .06) 16px 17px);
+  mask-image: linear-gradient(90deg, transparent, #000);
+  pointer-events: none;
+}
+
+.wallet h2 {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: .65rem;
+  color: #f0f8f6;
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.walletIcon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  color: #a8e8d5;
+  border: 1px solid #3e6460;
+  border-radius: 11px;
+  background: linear-gradient(145deg, #254841, #1b3335);
+}
+
+.walletHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem clamp(.75rem, 3vw, 1.75rem);
+}
+
+.wallet :is(h2, p, ul) { margin: 0; }
+
+.balance {
+  display: flex;
+  align-items: baseline;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: .4rem;
+  padding: .3rem .75rem;
+  border: 1px solid #30484f;
+  border-radius: 10px;
+  background: #101d26;
+  font-size: .8rem;
+}
+
+.balance strong {
+  min-width: 0;
+  color: #e9f2f2;
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.balance span { white-space: nowrap; }
+
+.wallet[data-funded] .balance {
+  border-color: #437e6c;
+  background: #112c29;
+}
+
+.wallet[data-funded] .balance strong { color: #a4efce; }
+
+.walletDetails {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  padding-block-start: .65rem;
+  border-block-start: 1px solid #30494b;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+
+.walletDetails ul { padding-inline-start: 1rem; }
+.walletDetails li::marker { color: #7bccad; }
+.walletDetails li strong { color: #d8eee7; }
+.walletStatus { font-size: .82rem; line-height: 1.5; }
+.walletStatus button { color: inherit; text-decoration: underline; }
+
+@media (max-width: 430px) {
+  .wallet { padding: .65rem .7rem; }
+  .walletHeader { justify-content: space-between; }
+  .wallet h2 { gap: .5rem; font-size: .9rem; }
+  .walletIcon { width: 34px; height: 34px; border-radius: 9px; }
+  .walletIcon svg { width: 18px; height: 18px; }
+  .balance { gap: .32rem; padding-inline: .5rem; font-size: .75rem; }
+  .balance strong { font-size: 1.35rem; }
+}
+
+.receipt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 .65rem;
+  min-width: 0;
+  padding: .25rem .65rem;
+  border: 1px solid #356354;
+  border-radius: 8px;
+  background: #10251f;
+  color: #d0e3dc;
+  text-align: left;
+  font-size: .8rem;
+  line-height: 1.4;
+}
+
+.receiptCopy { display: flex; flex-wrap: wrap; gap: .15rem .5rem; }
+.receiptCopy strong { color: #9ae9c0; }
+.receiptLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #b7f2d7;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+  font-weight: 700;
+}
+.receiptLink:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 3px; }
+
+.claimReceipt {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 8px 6px;
+  border-block-start: 1px solid #365d49;
+  background: radial-gradient(ellipse at top left, #203d30, transparent 75%);
+  text-align: left;
+}
+
+.claimDetails {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+
+.claimIcon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid #517c65;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 3px #203d30;
+  background: #294d3b;
+  color: #beeed1;
+}
+
+.claimCopy { display: grid; gap: 3px; min-width: 0; }
+.claimAmount {
+  color: #a7f0c7;
+  font-size: 2rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+.claimAmount span { font-size: .95rem; font-weight: 650; }
+.claimLabel { color: #ebf6ee; font-size: .85rem; font-weight: 700; }
+.claimExpiry { color: #acbeb2; font-size: .75rem; line-height: 1.4; }
+
+.claimActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.claimReceipt .receiptLink {
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid #4e7962;
+  border-radius: 6px;
+  background: #244537;
+  color: #e0f7e8;
+  font-size: .79rem;
+  text-decoration: none;
+}
+.claimReceipt .receiptLink:hover { border-color: #89c5a0; background: #305641; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .claimReceipt { animation: confirmClaim 200ms ease-out both; }
+}
+
+@keyframes confirmClaim {
+  from { opacity: .65; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}

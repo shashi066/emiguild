@@ -220,6 +220,68 @@ test('an owned membership still discounts bookings while its plan is hidden', as
   }
 });
 
+test('a café check-in grants both game tokens once and replays safely', async (t) => {
+  const [bookings, tower] = await Promise.all([
+    route('app/api/bookings/[id]/route.ts'),
+    route('app/api/tower/grant-token/route.ts'),
+  ]);
+  const suffix = randomUUID();
+  const createUser = (role) => prisma.user.create({ data: { name: `${role} check-in`, email: `${role}-${suffix}@example.test`, password: 'test-only', role } });
+  try {
+    const [admin, player, station] = await Promise.all([
+      createUser('ADMIN'), createUser('USER'),
+      prisma.station.create({ data: { name: 'Check-in fixture', description: 'test', specs: 'test', hourlyRate: 150 } }),
+    ]);
+    const createBooking = (userId, status = 'CONFIRMED') => prisma.booking.create({ data: {
+      userId, status, stationId: station.id, date: '2026-12-08', startTime: '17:00', endTime: '18:00', duration: 1, totalPrice: 150,
+    } });
+    const [linked, another, unlinked, legacy] = await Promise.all([
+      createBooking(player.id), createBooking(player.id), createBooking(null), createBooking(player.id, 'CHECKED_IN'),
+    ]);
+    const originalCheckIn = new Date('2026-12-08T16:00:00Z');
+    await prisma.booking.update({ where: { id: legacy.id }, data: { checkedInAt: originalCheckIn } });
+    const checkIn = async (id) => {
+      const response = await bookings.PATCH(req('PATCH', { status: 'CHECKED_IN' }), { params: Promise.resolve({ id }) });
+      assert.equal(response.status, 200, await response.clone().text());
+      return (await response.json()).booking;
+    };
+    globalThis.__bookingFixtureSession = { user: { id: admin.id, role: 'ADMIN' } };
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-08T17:00:00Z') });
+
+    const attempts = await Promise.all([checkIn(linked.id), checkIn(linked.id)]);
+    assert.deepEqual(attempts.map(row => row.guess36TokenGranted).sort(), [false, true]);
+    assert.deepEqual(attempts.map(row => row.towerTokenGranted), attempts.map(row => row.guess36TokenGranted));
+    assert.ok(attempts.every(row => row.status === 'CHECKED_IN' && row.totalPrice === 150));
+    const token = await prisma.guess36Token.findUniqueOrThrow({ where: { sourceRefId: `CHECK_IN:${linked.id}` } });
+    assert.equal(token.userId, player.id);
+    assert.equal(token.grantedById, admin.id);
+    assert.equal(token.expiresAt.toISOString(), '2026-12-09T18:30:00.000Z');
+    assert.equal((await checkIn(another.id)).guess36TokenGranted, true);
+    const guest = await checkIn(unlinked.id);
+    assert.equal(guest.guess36TokenGranted, false);
+    assert.equal(guest.towerTokenGranted, false);
+    const recovered = await checkIn(legacy.id);
+    assert.equal(recovered.guess36TokenGranted, false);
+    assert.equal(recovered.towerTokenGranted, true);
+    assert.equal((await checkIn(legacy.id)).towerTokenGranted, false);
+    const recoveredTower = await prisma.towerToken.findUniqueOrThrow({ where: { checkInId: legacy.id } });
+    assert.equal(recoveredTower.earnedAt.toISOString(), originalCheckIn.toISOString());
+    assert.equal(await prisma.guess36Token.count({ where: { userId: player.id } }), 2);
+
+    const towerGrant = await tower.POST(req('POST', { checkInId: linked.id }));
+    assert.equal(towerGrant.status, 200, await towerGrant.clone().text());
+    assert.equal((await towerGrant.json()).created, false);
+    const towerToken = await prisma.towerToken.findUniqueOrThrow({ where: { checkInId: linked.id } });
+    assert.equal(towerToken.userId, player.id);
+    assert.equal(towerToken.grantedById, admin.id);
+    assert.equal(towerToken.expiresAt.toISOString(), token.expiresAt.toISOString());
+  } finally {
+    delete globalThis.__bookingFixtureSession;
+    await prisma.$disconnect();
+    if (globalThis.prisma) await globalThis.prisma.$disconnect();
+  }
+});
+
 test('Happy Ticket booking handlers atomically price, replay, revalidate, restore and protect history',async()=>{
   try{
     const create=await route('app/api/bookings/route.ts');const update=await route('app/api/bookings/[id]/route.ts');const lookup=await route('app/api/admin/happy-tickets/customer/route.ts');const receipts=await route('app/api/rewards/receipts/[operation]/[requestId]/route.ts');

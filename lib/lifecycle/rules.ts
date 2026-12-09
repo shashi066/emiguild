@@ -155,7 +155,7 @@ export function evaluateLifecycle(input: EvaluationInput): LifecyclePreview {
     ...withDeadlines(opportunities.map((game) => ({
       title: game.id === 'spin' ? 'Daily Spin' : game.id === 'artifacts' ? 'Daily Forge' : 'Guess 36',
       description: game.id === 'spin' ? 'Give the wheel a spin and see what lands.'
-        : game.id === 'artifacts' ? 'Discover an artifact for your collection.' : 'Pick your number. See how it plays out.',
+        : game.id === 'artifacts' ? 'Discover an artifact for your collection.' : 'Use a Guess 36 Token for a 90-second expedition.',
       at: game.deadline!.at,
     })), 'Today’s opportunities'),
   };

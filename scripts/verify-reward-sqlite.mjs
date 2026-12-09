@@ -65,5 +65,5 @@ if (drift.includes('CREATE TABLE') || drift.includes('ALTER TABLE') || drift.inc
 console.log('SQLite: no Prisma schema drift. Test database: ' + database);
 
 const run = (file,args) => execFileSync(process.execPath,[file,...args],{env:{...env,NOVEMBER_TEST_DATABASE_URL:env.DATABASE_URL},stdio:'inherit',windowsHide:true});
-run('node_modules/tsx/dist/cli.mjs',['--test','--test-concurrency=1','test/november/rules.test.ts','test/november/integration.test.ts','test/november/admin-booking-edit.test.ts','test/november/request-client.test.ts','test/november/admin-page-render.test.cjs','test/november/happy-read.test.cjs']);
+run('node_modules/tsx/dist/cli.mjs',['--test','--test-concurrency=1','test/november/rules.test.ts','test/november/integration.test.ts','test/november/play-time.test.ts','test/november/admin-booking-edit.test.ts','test/november/request-client.test.ts','test/november/admin-page-render.test.cjs','test/november/happy-read.test.cjs']);
 run('test/november/booking-http.test.cjs',[]);

@@ -27,22 +27,22 @@ export function ExpeditionReviewButton({ review, recoveryKey, disabled, onGrante
       const response = await fetch('/api/guess-36/review-token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date }), signal: abort.signal });
       const result = await response.json();
       if (!mounted.current || abort.signal.aborted) return;
-      if (!response.ok) { if (response.status === 409) localStorage.removeItem(key); throw new Error(result.error || 'Could not confirm your bonus.'); }
+      if (!response.ok) { if (response.status === 409) localStorage.removeItem(key); throw new Error(result.error || 'Could not confirm your review token.'); }
       localStorage.removeItem(key); setClaimed(date); onGranted();
     } catch (cause) {
-      if (mounted.current) setError(abort.signal.aborted ? 'Connection slow. Check your bonus before trying again.' : cause instanceof Error ? cause.message : 'Could not confirm your bonus.');
+      if (mounted.current) setError(abort.signal.aborted ? 'Connection slow. Check your review token before trying again.' : cause instanceof Error ? cause.message : 'Could not confirm your review token.');
     } finally {
       clearTimeout(timeout); controller.current = null; flight.current = false;
       if (mounted.current) setBusy(false);
     }
   };
   const received = review.claimed || claimed === review.date;
-  return <section className={styles.row} aria-label="Daily Expedition review bonus">
-    <span>{received ? 'Today’s review bonus claimed' : '1 daily Expedition bonus'}</span>
+  return <section className={styles.row} aria-label="Daily Guess 36 review token">
+    <span>{received ? 'Today’s review token claimed' : '1 token from today’s review'}</span>
     <a className={styles.action} href={GOOGLE_REVIEW_URL} target="_blank" rel="noopener noreferrer" aria-busy={busy} aria-disabled={disabled || busy || undefined}
       onClick={event => { if (disabled || busy) event.preventDefault(); else if (!received) void claim(); }}>
       {busy && <span className={`spinner ${styles.spinner}`} aria-hidden="true" />}{busy ? 'Claiming…' : received ? 'Review EmiGuild' : 'Leave a review'}
     </a>
-    {error && <p role="alert">{error} <button type="button" className="btn btn-ghost btn-sm" disabled={busy || disabled} onClick={() => void claim()}>Check bonus</button></p>}
+    {error && <p role="alert">{error} <button type="button" className="btn btn-ghost btn-sm" disabled={busy || disabled} onClick={() => void claim()}>Check review token</button></p>}
   </section>;
 }

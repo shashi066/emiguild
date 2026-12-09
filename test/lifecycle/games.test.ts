@@ -43,17 +43,25 @@ test('game progress uses owned, published, current account state without writes'
     assert.equal(empty.games.find((row) => row.id === 'guild-drop')?.status, 'empty');
     assert.equal(await prisma.guess36Round.count({ where: { roundDate: '2026-10-01' } }), 0, 'read-only Vault must not create today’s round');
 
-    await t.test('Guild Expedition uses daily availability and preserves legacy ticket links', async () => {
-      const ready = (await guess36Progress(user.id, now)).game;
-      assert.equal(ready.status, 'available');
-      assert.equal(ready.facts?.dailyAvailable, true);
-      assert.equal(ready.action, 'Play Expedition');
+    await t.test('Guild Expedition uses owned live tokens and preserves legacy ticket links', async () => {
+      const state = (await guess36Progress(user.id, now)).game;
+      assert.equal(state.status, 'empty');
+      assert.equal(state.facts?.expedition?.tokenCount, 0);
+      assert.equal(state.action, 'Open Guess 36');
       const today = await prisma.guess36Round.create({ data: { id: `${prefix}-today`, roundDate: '2026-10-01' } });
       await prisma.guess36Entry.create({ data: { userId: user.id, roundId: today.id, selectionType: 'RANGE', selectionValue: 2 } });
-      const used = (await guess36Progress(user.id, now)).game;
-      assert.equal(used.status, 'completed');
-      assert.equal(used.facts?.usedToday, true);
-      assert.equal(used.facts?.guessPicks, undefined);
+      assert.equal((await guess36Progress(user.id, now)).game.facts?.expedition?.tokenCount, 0);
+      await prisma.guess36Token.create({ data: {
+        userId: user.id, source: 'ADMIN', sourceRefId: `${prefix}-token`, earnedAt: now, expiresAt: later,
+      } });
+      const ready = (await guess36Progress(user.id, now)).game;
+      assert.equal(ready.status, 'available');
+      assert.equal(ready.facts?.expedition?.tokenCount, 1);
+      assert.deepEqual(ready.details, ['1 play left.']);
+      assert.deepEqual(ready.deadline, { at: later.toISOString(), label: 'Next expiry' });
+      assert.equal(ready.action, 'Play Expedition');
+      assert.equal((await guess36Progress(user.id, later)).game.facts?.expedition?.tokenCount, 0);
+      assert.equal((await guess36Progress(other.id, now)).game.facts?.expedition?.tokenCount, 0);
       await setting('guess_36_mines_enabled', 'false');
       const paused = (await guess36Progress(other.id, now)).game;
       assert.equal(paused.status, 'disabled');
@@ -113,12 +121,16 @@ test('game progress uses owned, published, current account state without writes'
       assert.equal(state.items.length, 1);
       assert.equal(state.game.facts?.tokenCount, 1);
       assert.deepEqual(state.game.facts?.tokenExpiries, [later.toISOString()]);
+      assert.equal(state.game.details[0], '1 play left.');
+      assert.deepEqual(state.game.deadline, { at: later.toISOString(), label: 'Run ends' });
       assert.equal(state.game.facts?.rewardName, '30 minutes gaming');
       const snapshot = await getTowerProgressSnapshot(user.id, now);
       assert.ok(!JSON.stringify(snapshot.attempt).includes('redCards'));
       assert.ok(!JSON.stringify(snapshot.attempt).includes('cards'));
       await prisma.towerAttempt.update({ where: { id: attempt.id }, data: { runExpiresAt: now } });
-      assert.equal((await towerProgress(user.id, now)).game.summary, 'Ready to climb');
+      const ready = (await towerProgress(user.id, now)).game;
+      assert.equal(ready.summary, 'Ready to climb');
+      assert.deepEqual(ready.deadline, { at: later.toISOString(), label: 'Next expiry' });
       await setting('tower_enabled', 'false'); assert.equal((await towerProgress(user.id, now)).game.status, 'disabled'); await setting('tower_enabled', 'true');
     });
     await t.test('Guild Drop shows owned entries and latest published outcome, excluding drafts', async () => {

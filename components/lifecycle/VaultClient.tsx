@@ -47,13 +47,17 @@ export function VaultClient() {
     if (!state) return;
     const deadlines = [
       ...state.items.map((item) => Date.parse(item.validUntil)),
-      ...state.games.flatMap((game) => [
-        ...(game.facts?.review ? [Date.parse(game.facts.review.nextResetAt)] : []),
-        ...(game.facts?.expedition ? [Date.parse(game.facts.expedition.review.nextResetAt), ...game.facts.expedition.bonuses.map(bonus => Date.parse(bonus.expiresAt))] : []),
-        ...(game.deadline ? [Date.parse(game.deadline.at)] : []),
-        ...(game.facts?.tokenExpiries ?? []).map(Date.parse),
-        ...(game.facts?.events ?? []).flatMap((event) => event.at ? [Date.parse(event.at)] : []),
-      ]),
+      ...state.games.flatMap((game) => {
+        const expedition = game.facts?.expedition;
+        const review = expedition?.review ?? game.facts?.review;
+        return [
+          ...(review ? [Date.parse(review.nextResetAt)] : []),
+          ...(expedition?.nextTokenExpiresAt ? [Date.parse(expedition.nextTokenExpiresAt)] : []),
+          ...(game.deadline ? [Date.parse(game.deadline.at)] : []),
+          ...(game.facts?.tokenExpiries ?? []).map(Date.parse),
+          ...(game.facts?.events ?? []).flatMap((event) => event.at ? [Date.parse(event.at)] : []),
+        ];
+      }),
     ];
     const future = deadlines.filter((value) => value > Date.now());
     if (!future.length) return;

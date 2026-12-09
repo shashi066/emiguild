@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
+import { loadBookingAvailability } from '@/lib/booking-availability-server';
 import {
   getVenueCapacityBlockedIntervals,
   normalizeVenueCapacity,
@@ -23,29 +24,18 @@ export async function GET(req: NextRequest) {
     if (session?.user.role === 'ADMIN') excludeBookingId = requestedExclusion;
   }
 
-  // ── Venue capacity ──────────────────────────────────────────────────────
-  // How many simultaneous sessions the venue can host (limited by TVs/screens)
-  const [capacitySetting, station] = await Promise.all([
-    prisma.setting.findUnique({ where: { key: 'venue_capacity' } }),
-    prisma.station.findUnique({ where: { id: stationId }, select: { bookingProfile: true } }),
-  ]);
-  const venueCapacity = normalizeVenueCapacity(capacitySetting?.value);
-
-  // ── All active bookings for this date across every station ─────────────
-  const allBookingsToday = await prisma.booking.findMany({
-    where: {
-      date,
-      status: { not: 'CANCELLED' },
-      ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
-    },
-    select: { stationId: true, startTime: true, endTime: true, status: true, station: { select: { bookingProfile: true } } },
+  const station = await prisma.station.findUnique({ where: { id: stationId }, select: { bookingProfile: true } });
+  const psvr2 = isPsvr2Station(station);
+  const { capacitySetting, bookings: allBookingsToday } = await loadBookingAvailability(prisma, {
+    date, stationId, stationOnly: psvr2, excludeBookingId,
   });
+  const venueCapacity = psvr2 ? 1 : normalizeVenueCapacity(capacitySetting?.value);
 
   // ── Bookings specific to this station (always blocked for this station) ─
   const stationBookings = allBookingsToday.filter(b => b.stationId === stationId)
     .map(({ stationId, startTime, endTime, status }) => ({ stationId, startTime, endTime, status }));
 
-  const capacityBlockedIntervals = isPsvr2Station(station) ? [] : getVenueCapacityBlockedIntervals(
+  const capacityBlockedIntervals = psvr2 ? [] : getVenueCapacityBlockedIntervals(
     sharedScreenBookings(allBookingsToday),
     venueCapacity,
   ).map((interval) => ({ ...interval, status: 'CAPACITY_BLOCKED' }));
