@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CHAT_MESSAGE_LIMIT } from './chat-limits';
 import type { AssistantAnswer } from '@/types/assistant';
 import type { AssistantChatMode } from './chat-mode';
+import { isCustomerFeatureHrefVisible, type CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 
 // This is the complete navigation surface AI may recommend. Labels and URLs are
 // application-owned, never supplied by the model. Keep it customer-facing.
@@ -45,10 +46,12 @@ export const PUBLIC_HELP_TOPICS = [
   { source: 'app/games/page.tsx; lib/assistant/tools.ts', links: ['games', 'book'], topic: 'Games and prices', facts: 'Games lists the active public catalogue. A catalogue entry does not guarantee availability on a particular station. Use the booking game-request field or ask the counter about a specific setup. Station rates and minimum durations come from current public facts; extra controllers may cost extra. Exact totals and eligibility must be checked in the booking flow.' },
   { source: 'app/passes/page.tsx; lib/guild-membership.ts', links: ['passes', 'bookings', 'book'], topic: 'Passes', facts: 'Hour passes provide prepaid gaming hours across visits. The Passes page lists Bronze, Silver, Gold, Black and Apex offers and their conditions. Refer to that page for hour-pass prices and coverage. For new memberships, list only plans present in current public facts. Use My Passes to review an owned benefit and Book a Slot to check whether it applies. Chat cannot check an owned pass, balance or personal eligibility.' },
   { source: 'app/ps5-rental/page.tsx; lib/ps5-rental.ts', links: ['rental', 'bookings'], topic: 'PS5 home rental', facts: 'The PS5 Rental page shows whether home rental is available, coming soon or unavailable. If available, sign in and use the page to choose games, rental days and extra controllers and enter delivery information. Rental prices in public facts are per day. Use My Bookings for your rental status. Chat cannot place a rental or check orders.' },
-  { source: 'app/daily-spin/page.tsx; app/vault/page.tsx; app/rewards/page.tsx', links: ['spin', 'vault', 'rewards'], topic: 'Spin, Vault and rewards', facts: 'Daily Spin is an existing customer feature; open its page or use the Daily Spin button for current rules and personal eligibility. Your Vault is the customer hub. EMIC Rewards lets customers redeem EMIC for available rewards. Chat cannot read balances, promise prizes, determine eligibility or perform a redemption.' },
+  { source: 'app/daily-spin/page.tsx; app/vault/page.tsx', links: ['spin', 'vault'], topic: 'Spin and Vault', facts: 'Daily Spin is an existing customer feature; open its page or use the Daily Spin button for current rules and personal eligibility. Your Vault is the customer hub. Chat cannot read balances, promise prizes, determine eligibility or perform a redemption.' },
+  { source: 'app/rewards/page.tsx', links: ['rewards'], topic: 'EMIC Rewards', facts: 'EMIC Rewards lets customers redeem EMIC for available rewards. Chat cannot read balances or perform a redemption.' },
   { source: 'app/armory/page.tsx; app/armory/marketplace/page.tsx', links: ['armory', 'marketplace'], topic: 'Artifacts', facts: 'Artifacts lets customers forge artifacts, complete equipment sets and unlock reward tickets. The artifact marketplace is accessed from its page. Read those pages for current rules and available controls; chat cannot forge, buy, sell or inspect an inventory.' },
  { source: 'app/tower/page.tsx; app/guess-36/page.tsx; app/draws/page.tsx', links: ['tower', 'guess', 'draws'], topic: 'Customer games', facts: 'Tower of Rewards, Guess 36 Guild Expedition and Guild Drop are customer features. The first tile in a 90-second Guild Expedition spends one Guess 36 Token. A linked booking check-in or the daily Google review link can earn a token. Guess 36 Tokens expire at the end of the following IST day and are separate from Tower Tokens. The board has 5 green, 5 red and 26 yellow tiles. Collect rewards before hitting red; five greens award a Bronze Pass. Open the game pages for current instructions, rewards, timing and participation requirements. Chat does not know current rounds, personal progress, tickets or results and cannot play or enter on your behalf.' },
-  { source: 'app/tournaments/page.tsx; app/watch-party/page.tsx', links: ['tournaments', 'watch'], topic: 'Events', facts: 'The Tournaments and Watch Parties pages provide current event listings and participation details. Watch Parties includes live events and Fan Picks. Chat cannot confirm event schedules, seats, entries or personal picks without those facts; refer to the relevant page.' },
+  { source: 'app/tournaments/page.tsx', links: ['tournaments'], topic: 'Tournaments', facts: 'The Tournaments page provides current event listings and participation details. Chat cannot confirm event schedules, seats or entries; refer to that page.' },
+  { source: 'app/watch-party/page.tsx', links: ['watch'], topic: 'Watch Party', facts: 'Watch Party lists live events and Fan Picks. Chat cannot confirm event schedules, seats, entries or personal picks; refer to that page.' },
 ] as const;
 
 const IDENTITY_AND_MEMORY = `You are Emiily, EmiGuild's AI assistant, powered by OpenAI. Identify yourself as Emiily, not ChatGPT. Questions about your identity, configured model and chat memory are allowed in every mode; answer them with scope public.
@@ -95,9 +98,9 @@ export const PUBLIC_ANSWER_FORMAT = {
   },
 };
 
-export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUILD_ONLY'): AssistantAnswer {
+export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUILD_ONLY', visibility?: CustomerFeatureVisibility): AssistantAnswer {
   const parsed = publicAnswerSchema.parse(JSON.parse(raw));
-  if (parsed.scope === 'general' && mode === 'EMIGUILD_ONLY') return parsePublicAnswer(JSON.stringify({ ...parsed, scope: 'unsupported' }));
+  if (parsed.scope === 'general' && mode === 'EMIGUILD_ONLY') return parsePublicAnswer(JSON.stringify({ ...parsed, scope: 'unsupported' }), mode, visibility);
   if (parsed.scope === 'unsupported' && mode !== 'EMIGUILD_ONLY') return {
     content: mode === 'GAMING_COMPANION'
       ? 'I can help with EmiGuild, gaming questions and casual chat in Gaming companion mode. Private records and account actions are handled through the website.'
@@ -105,9 +108,13 @@ export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUI
     links: [],
   };
   if (parsed.scope === 'unsupported') return { content: 'I can answer questions related to EmiGuild and help you use the website. Try asking about bookings, games, prices, passes, rentals or account settings.', links: [PUBLIC_HELP_LINKS.home] };
+  const visibleIds = [...new Set(parsed.linkIds)].filter(id => !visibility || isCustomerFeatureHrefVisible(PUBLIC_HELP_LINKS[id].href, visibility));
   if (parsed.scope === 'personal') {
-    const personalIds = [...new Set(parsed.linkIds)].filter((id) => ['profile', 'bookings', 'vault', 'spin', 'rewards', 'armory', 'tower', 'guess', 'draws', 'watch'].includes(id));
-    return { content: personalIds.includes('bookings') ? 'Use My Bookings below to check your bookings. I can explain the steps, but I can’t read or change your personal records in AI chat.' : 'I can explain how EmiGuild works, but I can’t read or change your personal records in AI chat. Open the relevant customer page below to check your account.', links: (personalIds.length ? personalIds : ['profile'] as const).map((id) => PUBLIC_HELP_LINKS[id]) };
+    const personalIds = visibleIds.filter((id) => ['profile', 'bookings', 'vault', 'spin', 'rewards', 'armory', 'tower', 'guess', 'draws', 'watch'].includes(id));
+    if (personalIds.length === 0) {
+      return { content: 'Open Profile to check your account. I can explain how EmiGuild works, but I can’t read or change your personal records in AI chat.', links: [PUBLIC_HELP_LINKS.profile] };
+    }
+    return { content: personalIds.includes('bookings') ? 'Use My Bookings below to check your bookings. I can explain the steps, but I can’t read or change your personal records in AI chat.' : 'I can explain how EmiGuild works, but I can’t read or change your personal records in AI chat. Open the relevant customer page below to check your account.', links: personalIds.map((id) => PUBLIC_HELP_LINKS[id]) };
   }
   // Broader modes can explain code and commands safely: React renders content
   // as text, never as HTML. Navigation still uses application-owned links.
@@ -115,5 +122,5 @@ export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUI
     ? /<\/?[a-z][^>]*>|https?:\/\/|www\.|\]\(|(?:^|\s)\/[a-z]/i
     : /https?:\/\/|www\.|\]\(/i;
   if (invalidFormatting.test(parsed.answer)) throw new Error('Invalid answer formatting');
-  return { content: parsed.answer, links: [...new Set(parsed.linkIds)].map((id) => PUBLIC_HELP_LINKS[id]) };
+  return { content: parsed.answer, links: visibleIds.map((id) => PUBLIC_HELP_LINKS[id]) };
 }

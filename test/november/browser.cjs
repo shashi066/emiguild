@@ -31,7 +31,7 @@ async function post(context, route, data, origin = baseURL) { return context.req
   // Configuration is read from the existing internal Settings entry.
   await prisma.lootItem.updateMany({ data: { enabled: false } });
   await prisma.lootItem.createMany({ data: [{ name: 'Browser Common', rarity: 'COMMON', weight: 100 }, { name: 'Browser Epic', rarity: 'EPIC', weight: 5 }, { name: 'Browser Legendary', rarity: 'LEGENDARY', weight: 1 }] });
-  for (const [key, value] of Object.entries({ venue_capacity: '100', controller_price: '25', daily_spin_enabled: 'true', legendary_pity_30_enabled: 'true', happy_tickets_enabled: 'true' })) await prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+  for (const [key, value] of Object.entries({ venue_capacity: '100', controller_price: '25', daily_spin_enabled: 'true', legendary_pity_30_enabled: 'true', happy_tickets_enabled: 'true', show_happy_tickets: 'true' })) await prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
   const browser = await chromium.launch({ headless: true, ...(process.env.NOVEMBER_BROWSER_EXECUTABLE ? { executablePath: process.env.NOVEMBER_BROWSER_EXECUTABLE } : {}) });
   try {
     const anonymous = await browser.newContext({ baseURL });

@@ -9,6 +9,7 @@ import { getSpinState } from '../../lib/daily-spin';
 import { claimHappyTicket, configureHappyPool, applyHappyTicket, restoreHappyTicket } from '../../lib/happy-tickets';
 import { activateBankedReset, changeGuildReset } from '../../lib/guild-resets';
 import { rewardTransaction, requireCurrentUser } from '../../lib/november';
+import { CUSTOMER_FEATURE_SETTING_KEYS } from '../../lib/customer-feature-visibility';
 import { continueTowerAttempt, getTowerConfig, getTowerCurrent, pickTowerCard, startTowerAttempt, claimTowerReward } from '../../lib/tower';
 
 const url = process.env.DATABASE_URL ?? '';
@@ -69,6 +70,7 @@ test('Happy claims, last-ticket contention, cooldown, refill idempotency, banked
   const admin = await user(true); const owner = await user();
   const station = await prisma.station.create({ data: { name: 'Happy PS5', specs: 'test', description: 'test', hourlyRate: 150 } });
   const pool = await readHappySettings();
+  await setting(CUSTOMER_FEATURE_SETTING_KEYS.happyTickets, 'true');
   await setting('happy_tickets_enabled', 'true'); await setting('guild_resets_enabled', 'true');
   await configureHappyPool(admin.id, { stationIds: [station.id], days: [1,2,3,4,5], startTime: '16:00', endTime: '23:00' }, pool.version);
   const rid = randomUUID(); const claimed = await claimHappyTicket(owner.id, rid, now);

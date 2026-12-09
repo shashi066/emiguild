@@ -17,6 +17,7 @@ import { readHappySettings } from '../../lib/happy-config';
 import { getAdminHappyTicketsReport } from '../../lib/admin-happy-tickets';
 import { getPlayTimeBalance } from '../../lib/play-time';
 import { rewardTransaction } from '../../lib/november';
+import { CUSTOMER_FEATURE_SETTING_KEYS } from '../../lib/customer-feature-visibility';
 
 const url = process.env.DATABASE_URL ?? '';
 if (url !== process.env.MINES_TEST_DATABASE_URL || !/mines[-_]test|emiguild_mines_/.test(url)) throw Error('Use an explicit disposable reward-updates database.');
@@ -217,6 +218,7 @@ test('selection activation races item disabling without producing an invalid act
 async function happySetup() {
   const admin = await owner(true), u = await owner();
   const station = await prisma.station.create({ data: { name: 'Reward fixture PS5', description: 'fixture', specs: 'fixture', hourlyRate: 150 } });
+  await setting(CUSTOMER_FEATURE_SETTING_KEYS.happyTickets, 'true');
   await setting('happy_tickets_enabled', 'true'); await setting('guild_resets_enabled', 'true');
   await configureHappyPool(admin.id, { stationIds: [station.id], days: [0, 1, 2, 3, 4, 5, 6], startTime: '16:00', endTime: '23:00' }, (await readHappySettings()).version);
   return { admin, u, station };

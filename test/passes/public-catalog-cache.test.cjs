@@ -11,17 +11,23 @@ async function loadFixture(t) {
     settings: new Map([['guild_membership_plans', JSON.stringify({ GUILD_HERO: { price: 599 } })]]),
     cached: new Map(), invalidations: [], planReads: 0, gameReads: 0,
     failPlanReads: 0, failGameReads: 0, failGameWrites: false,
+    failSettingWrite: null,
     games: [{ id: 'game-1', name: 'Test game', category: 'Single-Player Adventures', isActive: true }],
   };
   globalThis.__catalogFixture = state;
   t.after(() => { delete globalThis.__catalogFixture; });
   const mocks = {
     '@/auth': 'export const auth=async()=>globalThis.__catalogFixture.session;',
-    '@/lib/prisma': `export const prisma={setting:{
+    '@/lib/prisma': `export const prisma={
+      $transaction:async(work)=>{const state=globalThis.__catalogFixture, before=new Map(state.settings);
+        try{return await work(prisma);}catch(error){state.settings=before;throw error;}},
+      setting:{
       findUnique:async()=>{const s=globalThis.__catalogFixture;s.planReads++;
         if(s.failPlanReads>0){s.failPlanReads--;throw Error('Plan read failed');}
         return {value:s.settings.get('guild_membership_plans')};},
+      findMany:async({where})=>[...globalThis.__catalogFixture.settings].filter(([key])=>where.key.in.includes(key)).map(([key,value])=>({key,value})),
       upsert:async a=>{const s=globalThis.__catalogFixture;
+        if(a.where.key===s.failSettingWrite)throw Error('Setting write failed');
         const row=s.settings.has(a.where.key)?a.update:a.create;
         s.settings.set(a.where.key,row.value);return {key:a.where.key,...row};}
     },game:{findMany:async()=>{const s=globalThis.__catalogFixture;s.gameReads++;
@@ -38,7 +44,7 @@ async function loadFixture(t) {
       const value=await read();s.cached.set(key,{value,tags:options.tags});return value;};
       export const revalidateTag=(tag,profile)=>{const s=globalThis.__catalogFixture;
         s.invalidations.push({tag,profile});for(const [key,entry] of s.cached){if(entry.tags.includes(tag))s.cached.delete(key);}};`,
-    '@/lib/november': 'export const requireCurrentUser=async()=>{};export const requireOrigin=()=>{};export const rewardFailure=e=>{throw e};export const NOVEMBER_FLAGS=[];',
+    '@/lib/november': 'export const requireCurrentUser=async()=>{};export const requireOrigin=()=>{};export const rewardFailure=()=>new Response(null,{status:503});export const NOVEMBER_FLAGS=[];',
     '@/lib/spin-selection': 'export const SPIN_SELECTION_KEY="spin_selection";',
     '@/lib/happy-config': 'export const HAPPY_CONFIG_KEY="happy_config";',
     '@/lib/lifecycle/settings-keys': 'export const MESSAGING_SETTING_KEYS=[];export const RETIRED_SPIN_SETTING_KEYS=[];',
@@ -50,6 +56,7 @@ async function loadFixture(t) {
       export { PATCH } from './app/api/admin/passes/route';
       export * as games from './app/api/games/route';
       export { loadCachedGuildMembershipPlans, loadCachedActiveGames } from './lib/public-catalog-cache';
+      export { getCustomerFeatureVisibility } from './lib/customer-feature-visibility-server';
       export { DEFAULT_HOME_POPUP } from './lib/home-popup';
       export { readGuildMembershipPlans } from './lib/guild-membership-server';`,
     resolveDir: process.cwd(), sourcefile: 'catalog-fixture.ts', loader: 'ts' },
@@ -109,6 +116,43 @@ test('the pass finder can be turned on or off without accepting other setting va
   assert.equal(state.settings.get('pass_finder_enabled'), 'true');
   assert.equal((await save('false')).status, 200);
   assert.equal(state.settings.get('pass_finder_enabled'), 'false');
+});
+
+test('customer feature switches start hidden and invalidate only the visibility cache', async t => {
+  const { state, api } = await loadFixture(t);
+  const allHidden = { emicRewards: false, happyTickets: false, watchParty: false };
+  const save = (key, value) => api.PUT(request('PUT', [{ key, value }]));
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), allHidden);
+  assert.equal((await save('show_emic_rewards', 'yes')).status, 400);
+  assert.deepEqual(state.invalidations, []);
+
+  assert.equal((await save('show_happy_tickets', 'true')).status, 200);
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), { ...allHidden, happyTickets: true });
+  assert.equal((await save('show_watch_party', 'true')).status, 200);
+  assert.equal((await save('show_happy_tickets', 'false')).status, 200);
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), { ...allHidden, watchParty: true });
+  assert.deepEqual(state.invalidations.map(entry => entry.tag), Array(3).fill('customer-feature-visibility'));
+
+  state.session.user.role = 'USER';
+  assert.equal((await save('show_emic_rewards', 'true')).status, 403);
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), { ...allHidden, watchParty: true });
+});
+
+test('saving several customer feature switches rolls back all changes if one fails', async t => {
+  const { state, api } = await loadFixture(t);
+  const changes = [
+    { key: 'show_emic_rewards', value: 'true' },
+    { key: 'show_watch_party', value: 'true' },
+  ];
+  state.failSettingWrite = 'show_watch_party';
+  const response = await api.PUT(request('PUT', changes));
+  assert.equal(response.status, 503);
+  assert.equal(state.settings.has('show_emic_rewards'), false);
+  assert.equal(state.settings.has('show_watch_party'), false);
+  assert.deepEqual(state.invalidations, []);
+  state.failSettingWrite = null;
+  assert.equal((await api.PUT(request('PUT', changes))).status, 200);
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), { emicRewards: true, happyTickets: false, watchParty: true });
 });
 
 test('saving the popup and deal rotation never changes catalog prices', async t => {

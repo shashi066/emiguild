@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { customerFeatureForHref, type CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 import {
   ArrowRight,
   Castle,
@@ -87,16 +88,21 @@ const SIDE_QUESTS = [
 
 type SideQuestsMenuProps = {
   pathname: string;
+  visibility: CustomerFeatureVisibility;
 };
 
-export function SideQuestsMenu({ pathname }: SideQuestsMenuProps) {
+export function SideQuestsMenu({ pathname, visibility }: SideQuestsMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLLIElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openedByClickRef = useRef(false);
 
-  const isActive = SIDE_QUESTS.some(({ href }) => (
+  const visibleQuests = SIDE_QUESTS.filter(({ href }) => {
+    const feature = customerFeatureForHref(href);
+    return !feature || visibility[feature];
+  });
+  const isActive = visibleQuests.some(({ href }) => (
     pathname === href || pathname.startsWith(`${href}/`)
   ));
 
@@ -210,7 +216,7 @@ export function SideQuestsMenu({ pathname }: SideQuestsMenuProps) {
       >
         <nav className="container side-quests-panel-inner" aria-label="Side Quests">
           <ul className="side-quests-grid">
-            {SIDE_QUESTS.map((quest) => {
+            {visibleQuests.map((quest) => {
               const Icon = quest.icon;
               const questActive = pathname === quest.href || pathname.startsWith(`${quest.href}/`);
 

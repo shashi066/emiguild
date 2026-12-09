@@ -291,7 +291,7 @@ test('Happy Ticket booking handlers atomically price, replay, revalidate, restor
     const today=new Date();const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(today.getTime()+86400000));
     const expiresAt=new Date(`${date}T23:59:59.999+05:30`);
     const ticket=await prisma.happyTicket.create({data:{userId:owner.id,expiresAt,rulesSnapshot:JSON.stringify({stationIds:[station.id],days:[0,1,2,3,4,5,6],startTime:'16:00',endTime:'23:00'})}});
-    for(const [key,value] of Object.entries({venue_capacity:'100',controller_price:'25'}))await prisma.setting.upsert({where:{key},create:{key,value},update:{value}});
+    for(const [key,value] of Object.entries({venue_capacity:'100',controller_price:'25',show_happy_tickets:'false'}))await prisma.setting.upsert({where:{key},create:{key,value},update:{value}});
     const payload={stationId:station.id,date,startTime:'16:00',duration:2,extraControllers:1,notes:'',benefitMode:'HAPPY_TICKET',happyTicketId:ticket.id,requestId:randomUUID()};
     globalThis.__bookingFixtureSession=null;assert.equal((await create.POST(req('POST',payload))).status,401);
     globalThis.__bookingFixtureSession={user:{id:owner.id,role:'USER'}};
@@ -339,6 +339,7 @@ test('Happy claim/reset handlers preserve recovery and expose compact admin refi
     const claim=await route('app/api/happy-tickets/claim/route.ts');
     const reset=await route('app/api/happy-tickets/reset/route.ts');
     const state=await route('app/api/happy-tickets/route.ts');
+    const publicPool=await route('app/api/happy-tickets/pool/route.ts');
     const manage=await route('app/api/admin/happy-tickets/route.ts');
     const receipts=await route('app/api/rewards/receipts/[operation]/[requestId]/route.ts');
     // Service tests use an injected future November clock; handlers use real time.
@@ -351,9 +352,24 @@ test('Happy claim/reset handlers preserve recovery and expose compact admin refi
     const config=JSON.stringify({stationIds:[station.id],days:[0,1,2,3,4,5,6],startTime:'00:00',endTime:'23:30'});
     await prisma.setting.upsert({where:{key:'happy_ticket_config'},create:{key:'happy_ticket_config',value:JSON.stringify({version:0,config:JSON.parse(config)})},update:{value:JSON.stringify({version:0,config:JSON.parse(config)})}});
     for(const key of ['happy_tickets_enabled','guild_resets_enabled'])await prisma.setting.upsert({where:{key},create:{key,value:'true'},update:{value:'true'}});
+    const visibilityKey = 'show_happy_tickets';
+    await prisma.setting.deleteMany({where:{key:visibilityKey}});
     globalThis.__bookingFixtureSession=null;
     assert.equal((await claim.POST(req('POST',{requestId:randomUUID()}))).status,401);
+    const hiddenState=await state.GET();
+    assert.equal(hiddenState.status,404);
+    assert.deepEqual(await hiddenState.json(),{error:'Happy Tickets are temporarily unavailable.',code:'HAPPY_TICKETS_HIDDEN'});
+    assert.equal((await publicPool.GET()).status,404);
+    globalThis.__bookingFixtureSession={user:{id:owner.id,role:'USER'}};
+    const hiddenClaim=await claim.POST(req('POST',{requestId:randomUUID()}));
+    assert.equal(hiddenClaim.status,403);
+    assert.equal((await hiddenClaim.json()).code,'CLAIMS_PAUSED');
+    assert.equal((await prisma.user.findUniqueOrThrow({where:{id:owner.id}})).happyRateCount,0);
+    await prisma.setting.create({data:{key:visibilityKey,value:'true'}});
+    assert.equal((await publicPool.GET()).status,200);
+    globalThis.__bookingFixtureSession=null;
     const publicData=await (await state.GET()).json();assert.equal(publicData.wallet,null);assert.equal(publicData.pool.available,0);assert.equal(publicData.pool.banked.count,0);
+    assert.equal(publicData.pool.enabled,true);
     globalThis.__bookingFixtureSession={user:{id:owner.id,role:'USER'}};
     assert.equal((await claim.POST(req('POST',{requestId:randomUUID()},'https://evil.example'))).status,403);
     const claimId=randomUUID();const claimed=await claim.POST(req('POST',{requestId:claimId}));
@@ -362,14 +378,26 @@ test('Happy claim/reset handlers preserve recovery and expose compact admin refi
     assert.equal(await prisma.rewardAudit.count({where:{actorId:owner.id}}),0);
     const wallet=await (await state.GET()).json();assert.equal(wallet.wallet.tickets.length,1);assert.ok(wallet.wallet.nextClaimAt);assert.equal(wallet.pool.available,4);assert.equal((await prisma.user.findUniqueOrThrow({where:{id:admin.id}})).happyAvailable,5);
     assert.equal((await manage.GET(new Request('http://localhost/api/admin/happy-tickets'))).status,403);
+    await prisma.setting.update({where:{key:visibilityKey},data:{value:'false'}});
     globalThis.__bookingFixtureSession={user:{id:admin.id,role:'ADMIN'}};
     const bankResponse=await manage.POST(req('POST',{kind:'RESET',input:{requestId:randomUUID(),action:'BANK',reason:'Handler bank fixture',expectedAccounts:await prisma.user.count()}}));
     assert.equal(bankResponse.status,200,await bankResponse.clone().text());const grant=(await bankResponse.json()).result;const bank=await prisma.guildReset.findFirstOrThrow({where:{grantId:grant.grantId,userId:owner.id}});
     const before=await prisma.user.findUniqueOrThrow({where:{id:owner.id}});
     globalThis.__bookingFixtureSession={user:{id:owner.id,role:'USER'}};
     const resetId=randomUUID();const input={requestId:resetId,resetId:bank.id,version:before.happyVersion};
+    const hiddenWallet=await (await state.GET()).json();
+    assert.equal(hiddenWallet.wallet.tickets[0].id,claimedData.ticket.id);
+    assert.equal(hiddenWallet.pool.enabled,false);
+    assert.equal(hiddenWallet.pool.banked.enabled,false);
+    assert.equal((await (await claim.POST(req('POST',{requestId:claimId}))).json()).ticket.id,claimedData.ticket.id);
+    const hiddenReset=await reset.POST(req('POST',input));
+    assert.equal(hiddenReset.status,403);
+    assert.equal((await hiddenReset.json()).code,'RESETS_PAUSED');
+    assert.equal((await prisma.guildReset.findUniqueOrThrow({where:{id:bank.id}})).status,'PENDING');
+    await prisma.setting.update({where:{key:visibilityKey},data:{value:'true'}});
     assert.equal((await reset.POST(req('POST',input,'https://evil.example'))).status,403);
     const activated=await reset.POST(req('POST',input));assert.equal(activated.status,200,await activated.clone().text());
+    await prisma.setting.update({where:{key:visibilityKey},data:{value:'false'}});
     assert.equal((await (await reset.POST(req('POST',input))).json()).resetId,bank.id);
     assert.equal((await reset.POST(req('POST',{...input,version:before.happyVersion+1}))).status,409);
     const audit=await prisma.rewardAudit.findUniqueOrThrow({where:{resetId:bank.id}});
@@ -385,6 +413,7 @@ test('Happy claim/reset handlers preserve recovery and expose compact admin refi
     const event=adminData.events.find(e=>e.id===audit.id);assert.equal(event.action,'POOL_ACTIVATE');assert.equal(event.referenceId,bank.id);
     await prisma.user.update({where:{id:admin.id},data:{role:'USER'}});
     assert.equal((await manage.GET(new Request('http://localhost/api/admin/happy-tickets'))).status,403);
+    await prisma.setting.update({where:{key:visibilityKey},data:{value:'true'}});
   }finally{delete globalThis.__bookingFixtureSession;await prisma.$disconnect();if(globalThis.prisma)await globalThis.prisma.$disconnect();}
 });
 

@@ -36,10 +36,10 @@ test('provides dedicated player and admin EMIC Rewards routes', () => {
   assert.match(adminRewards, /@media\(max-width:520px\)[\s\S]*?\.emic-admin-order \{ grid-template-columns:1fr;/);
   const heroActions = read('components/HeroActions.tsx');
   assert.equal((heroActions.match(/href="\/rewards"/g) ?? []).length, 1);
-  assert.match(heroActions, /label="EMIC Rewards".*href="\/rewards".*variant="gold".*emic-rewards-btn/);
+  assert.match(heroActions, /visibility\.emicRewards\s*\?\s*<HeroButton label="EMIC Rewards".*href="\/rewards".*emic-rewards-btn/);
   assert.match(read('components/admin/AdminSidebar.tsx'), /href: '\/admin\/rewards'.*label: 'EMIC Rewards'/);
   assert.match(read('app/api/admin/emic-rewards/config/route.ts'), /session\?\.user\?\.role === 'ADMIN'/);
-  assert.match(read('app/api/settings/route.ts'), /emic_rewards_catalog/);
+  assert.doesNotMatch(read('app/api/settings/route.ts'), /emic_rewards_catalog/);
   assert.match(read('app/api/admin/settings/route.ts'), /emic_rewards_catalog/);
 });
 

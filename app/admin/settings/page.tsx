@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Settings, Save, CheckCircle, AlertCircle,
-  Gamepad2, RefreshCw, Clock, Edit2, X, Monitor, Package, Bot, Search, Megaphone, Plus, Trash2,
+  Gamepad2, RefreshCw, Clock, Edit2, X, Monitor, Package, Bot, Search, Megaphone, Plus, Trash2, Eye,
 } from 'lucide-react';
 import {
   SPECIAL_OPENING_DATE_KEY,
@@ -32,9 +33,11 @@ import {
 } from '@/lib/pass-deal';
 import type { PassOfferId } from '@/lib/pass-offers';
 import { PSVR2_PROMOTION_SETTING_KEY, psvr2PromotionSchema, readPsvr2Promotion } from '@/lib/station-booking';
+import { CUSTOMER_FEATURE_LABELS, CUSTOMER_FEATURE_SETTING_KEYS, readCustomerFeatureVisibility, type CustomerFeature } from '@/lib/customer-feature-visibility';
 
 const SETTINGS_SEARCH = {
   home_popup: ['venue', 'home popup daily pass deal gta announcement whatsapp'],
+  customer_features: ['venue', 'customer features visibility show hide emic rewards happy ticket watch party'],
   psvr2_promotion: ['venue', 'psvr2 playstation vr2 promotion discount offer percentage'],
   ai_config: ['assistant', 'emiily ai api key model daily request limit'],
   controller_price: ['venue', 'extra controller price booking charge'],
@@ -49,12 +52,13 @@ const SETTINGS_SEARCH = {
 } as const;
 
 type Setting = { id: string; key: string; value: string; label: string | null };
-type ModalId  = 'home_popup' | 'psvr2_promotion' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
+type ModalId  = 'home_popup' | 'customer_features' | 'psvr2_promotion' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
 type SettingsCategory = 'all' | 'venue' | 'rentals' | 'assistant';
 const SETTINGS_TABS: Array<{ id: SettingsCategory; label: string }> = [
   { id: 'all', label: 'All settings' }, { id: 'venue', label: 'Venue & Booking' },
   { id: 'rentals', label: 'PS5 Rentals' }, { id: 'assistant', label: 'Emiily AI' },
 ];
+const CUSTOMER_FEATURES = Object.keys(CUSTOMER_FEATURE_SETTING_KEYS) as CustomerFeature[];
 
 function parseJson(value: string | undefined): unknown {
   try { return value ? JSON.parse(value) : null; } catch { return null; }
@@ -62,6 +66,7 @@ function parseJson(value: string | undefined): unknown {
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
 export default function AdminSettingsPage() {
+  const router = useRouter();
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [loading,  setLoading]  = useState(true);
   const [toast,    setToast]    = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
@@ -125,7 +130,7 @@ export default function AdminSettingsPage() {
 
   const closeModal = () => { setModalId(null); setDraft({}); setPopupDraft(null); setDealDraft(null); setPsvr2PromoDraft(null); };
 
-  const persist = async (payload: { key: string; value: string; label: string }[]) => {
+  const persist = async (payload: { key: string; value: string; label: string }[], onSaved?: () => void) => {
     setSaving(true);
     try {
       const res = await fetch('/api/admin/settings', {
@@ -145,6 +150,7 @@ export default function AdminSettingsPage() {
       });
       closeModal();
       showToast('success', 'Settings saved!');
+      onSaved?.();
     } catch {
       showToast('error', 'Something went wrong.');
     } finally {
@@ -179,6 +185,9 @@ export default function AdminSettingsPage() {
     return (category === 'all' || category === group) && (!normalizedSearch || terms.includes(normalizedSearch));
   };
   const visibleCount = (Object.keys(SETTINGS_SEARCH) as Array<keyof typeof SETTINGS_SEARCH>).filter(visible).length;
+  const visibility = readCustomerFeatureVisibility(settings);
+  const draftVisibility = readCustomerFeatureVisibility(draft);
+  const visibleFeatureLabels = CUSTOMER_FEATURES.filter(feature => visibility[feature]).map(feature => CUSTOMER_FEATURE_LABELS[feature]);
 
   // Draft variants (inside modal)
   const draftSpecialDate    = draft[SPECIAL_OPENING_DATE_KEY];
@@ -210,6 +219,16 @@ export default function AdminSettingsPage() {
 
   const saveStationsAvailability = () =>
     persist([{ key: 'show_stations_availability', value: draft['show_stations_availability'] ?? 'true', label: 'User Live Station Availability' }]);
+
+  const saveCustomerFeatures = () => {
+    const changes = CUSTOMER_FEATURES.filter(feature => visibility[feature] !== draftVisibility[feature]).map(feature => ({
+      key: CUSTOMER_FEATURE_SETTING_KEYS[feature],
+      value: String(draftVisibility[feature]),
+      label: `Show ${CUSTOMER_FEATURE_LABELS[feature]}`,
+    }));
+    if (changes.length === 0) return closeModal();
+    return persist(changes, () => router.refresh());
+  };
 
   const savePs5RentalStatus = () =>
     persist([{ key: 'ps5_rental_status', value: draft['ps5_rental_status'] ?? ps5RentalStatus, label: 'PS5 Rental Service Status' }]);
@@ -337,6 +356,13 @@ export default function AdminSettingsPage() {
             value={popupStatus}
             badge={dailyDeal ? 'active' : undefined}
             onEdit={() => openModal('home_popup')}
+          />}
+          {visible('customer_features') && <SettingCard
+            icon={<Eye size={20} />}
+            title="Customer Features"
+            description="Choose which features customers can open from the site."
+            value={visibleFeatureLabels.length ? `Visible · ${visibleFeatureLabels.join(', ')}` : 'All hidden'}
+            onEdit={() => openModal('customer_features')}
           />}
           {visible('psvr2_promotion') && <SettingCard
             icon={<AnnouncementIcon kind="psvr2" />}
@@ -611,6 +637,20 @@ export default function AdminSettingsPage() {
         </Modal>
       )}
 
+      {modalId === 'customer_features' && (
+        <Modal title="Customer Features" icon={<Eye size={18} />} onClose={closeModal} onSave={saveCustomerFeatures} saving={saving}>
+          <div style={{ display: 'grid', gap: 'var(--space-sm)' }}>
+            {CUSTOMER_FEATURES.map(feature => (
+              <PopupSwitch key={feature} label={CUSTOMER_FEATURE_LABELS[feature]} on={draftVisibility[feature]} disabled={saving}
+                onToggle={() => setDraft(previous => ({
+                  ...previous,
+                  [CUSTOMER_FEATURE_SETTING_KEYS[feature]]: String(!readCustomerFeatureVisibility(previous)[feature]),
+                }))} />
+            ))}
+          </div>
+        </Modal>
+      )}
+
       {modalId === 'psvr2_promotion' && psvr2PromoDraft && (
         <Modal title="PSVR2 Promotion" icon={<AnnouncementIcon kind="psvr2" />} onClose={closeModal} onSave={savePsvr2Promotion} saving={saving}>
           <div style={{ display: 'grid', gap: 'var(--space-md)' }}>
@@ -809,7 +849,7 @@ export default function AdminSettingsPage() {
 }
 
 // ── PopupSwitch / PopupField ───────────────────────────────────────────────────
-function PopupSwitch({ label, hint, on, onToggle }: { label: string; hint: string; on: boolean; onToggle: () => void }) {
+function PopupSwitch({ label, hint, on, onToggle, disabled }: { label: string; hint?: string; on: boolean; onToggle: () => void; disabled?: boolean }) {
   return (
     <div style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
@@ -819,9 +859,9 @@ function PopupSwitch({ label, hint, on, onToggle }: { label: string; hint: strin
     }}>
       <div>
         <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{label}: {on ? 'on' : 'off'}</div>
-        <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 2 }}>{hint}</div>
+        {hint && <div style={{ fontSize: '0.73rem', color: 'var(--color-text-muted)', marginTop: 2 }}>{hint}</div>}
       </div>
-      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onToggle} style={{
+      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onToggle} disabled={disabled} style={{
         width: 48, height: 26, borderRadius: 13, flexShrink: 0, border: 'none', cursor: 'pointer', position: 'relative',
         background: on ? '#10b981' : 'rgba(255,255,255,0.15)', transition: 'background 0.2s',
       }}>

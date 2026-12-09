@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { headers } from 'next/headers';
 import { HomePageReady } from '@/components/HomeLoadingBoundary';
 import HeroActions from '@/components/HeroActions';
 import SideQuestShowcase from '@/components/SideQuestShowcase';
@@ -7,7 +8,9 @@ import vaultButtonStyles from '@/components/home-vault-button.module.css';
 import HomepageVisitTracker from '@/components/HomepageVisitTracker';
 import HomePopup from '@/components/HomePopup';
 import { passSalesAvailable } from '@/lib/pass-payments/checkout';
-import { HOME_POPUP_SETTING_KEY, parseHomePopup, resolveHomePopup } from '@/lib/home-popup';
+import { HOME_POPUP_SETTING_KEY, parseHomePopup, popupActionHref, resolveHomePopup } from '@/lib/home-popup';
+import { customerFeatureForHref } from '@/lib/customer-feature-visibility';
+import { getCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { walkInRateFor } from '@/lib/pass-offers';
 import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
@@ -134,7 +137,7 @@ export default async function HomePage() {
       console.error('Home pass deal failed:', error);
       return null;
     });
-  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettings, towerPrompt, pricing, salesAvailable] = await Promise.all([
+  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettings, towerPrompt, pricing, salesAvailable, visibility] = await Promise.all([
     getStations(),
     getStats(),
     sessionPromise,
@@ -143,6 +146,7 @@ export default async function HomePage() {
     towerPromptPromise,
     pricingPromise,
     passSalesAvailable(),
+    getCustomerFeatureVisibility(),
   ]);
   const homeSettingsMap = Object.fromEntries(homeSettings.map((setting) => [setting.key, setting.value]));
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
@@ -150,7 +154,10 @@ export default async function HomePage() {
   const dailyDeal = pricing?.deal ?? null;
   const psvr2DiscountPercent = effectivePsvr2DiscountPercent(homeSettingsMap[PSVR2_PROMOTION_SETTING_KEY]);
   const pricedVrStations = vrStations.map(station => ({ ...station, psvr2DiscountPercent }));
-  const popup = resolveHomePopup(parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY]), pricedVrStations);
+  const popupConfig = parseHomePopup(homeSettingsMap[HOME_POPUP_SETTING_KEY]);
+  const popupLink = popupConfig.enabled && popupConfig.actionType === 'link' ? popupActionHref(popupConfig) : null;
+  const popupFeature = popupLink ? customerFeatureForHref(popupLink, (await headers()).get('host')) : undefined;
+  const popup = resolveHomePopup(popupFeature && !visibility[popupFeature] ? { ...popupConfig, enabled: false } : popupConfig, pricedVrStations);
   const availableVrStations = pricedVrStations.filter(station => station.isActive && getPsvr2Packages(station).length);
   const stations = [...availableVrStations, ...regularStations];
   const hasVrStations = availableVrStations.length > 0;
@@ -217,7 +224,7 @@ export default async function HomePage() {
               <span className="hero-title-gradient">Gaming Sessions</span>
             </h1>
 
-            <HeroActions ps5RentalStatus={ps5RentalStatus} passAction={<HomePopup {...popup} deal={dailyDeal} serverNow={now.getTime()}
+            <HeroActions ps5RentalStatus={ps5RentalStatus} visibility={visibility} passAction={<HomePopup {...popup} deal={dailyDeal} serverNow={now.getTime()}
               walkInRate={dailyDeal && pricing ? walkInRateFor(dailyDeal.offer, pricing.rates) : null}
               purchaseMode={salesAvailable ? (session?.user?.id ? 'signed-in' : 'guest') : undefined} />} />
 

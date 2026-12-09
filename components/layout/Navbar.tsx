@@ -7,13 +7,14 @@ import { usePathname } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
 import { SideQuestsMenu } from './SideQuestsMenu';
 import HomeVaultButton from '@/components/HomeVaultButton';
+import type { CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 import {
   Calendar, BookOpen, User, LogOut,
   LayoutDashboard, LogIn, UserPlus, Menu, X, Award, RotateCw,
   Gamepad2, Trophy, Shield, Castle, Target, Tv, ShoppingBag, Ticket,
 } from 'lucide-react';
 
-export function Navbar() {
+export function Navbar({ visibility }: { visibility: CustomerFeatureVisibility }) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const isAdmin = session?.user?.role === 'ADMIN';
@@ -56,9 +57,9 @@ export function Navbar() {
     ...(session ? [vaultLink] : []),
     { href: '/games',       label: 'Games',       icon: <Gamepad2 size={15} /> },
     { href: '/passes',      label: 'Passes',      icon: <Award size={15} /> },
-    { href: '/watch-party', label: 'Watch Party', icon: <Tv size={15} /> },
-    { href: '/rewards',     label: 'EMIC Rewards', icon: <ShoppingBag size={15} /> },
-    { href: '/happy-tickets', label: 'Happy Tickets', icon: <Ticket size={15} /> },
+    ...(visibility.watchParty ? [{ href: '/watch-party', label: 'Watch Party', icon: <Tv size={15} /> }] : []),
+    ...(visibility.emicRewards ? [{ href: '/rewards', label: 'EMIC Rewards', icon: <ShoppingBag size={15} /> }] : []),
+    ...(visibility.happyTickets ? [{ href: '/happy-tickets', label: 'Happy Tickets', icon: <Ticket size={15} /> }] : []),
     { href: '/armory',      label: 'Artifacts',   icon: <Shield size={15} /> },
     { href: '/tower',       label: 'Tower',        icon: <Castle size={15} /> },
     { href: '/guess-36',  label: 'Guess 36',   icon: <Target size={15} /> },
@@ -92,7 +93,7 @@ export function Navbar() {
                 </Link>
               </li>
             ))}
-            <SideQuestsMenu pathname={pathname} />
+            <SideQuestsMenu pathname={pathname} visibility={visibility} />
             {desktopAccountLinks.map((link) => (
               <li key={link.href}>
                 <Link

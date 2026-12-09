@@ -4,6 +4,7 @@ import { HAPPY_CONFIG_KEY } from '@/lib/happy-config';
 import { NOVEMBER_FLAGS } from '@/lib/november';
 import { MESSAGING_SETTING_KEYS, RETIRED_SPIN_SETTING_KEYS } from '@/lib/lifecycle/settings-keys';
 import { NextRequest, NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { z } from 'zod';
@@ -19,6 +20,10 @@ import { loadPassPricing } from '@/lib/pass-pricing';
 import { PASS_DEAL_DAY_PREFIX, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY } from '@/lib/pass-deal';
 import { PASS_OFFER_IDS } from '@/lib/pass-offers';
 import { isPsvr2Station, PSVR2_PROFILE, PSVR2_PROMOTION_SETTING_KEY, psvr2PromotionSchema } from '@/lib/station-booking';
+import { CUSTOMER_FEATURE_SETTING_KEYS } from '@/lib/customer-feature-visibility';
+import { invalidateCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
+
+const visibilityKeys = new Set<string>(Object.values(CUSTOMER_FEATURE_SETTING_KEYS));
 
 const INTERNAL_SETTING_KEYS = new Set([
   HAPPY_CONFIG_KEY, SPIN_SELECTION_KEY,
@@ -111,7 +116,14 @@ export async function PUT(req: NextRequest) {
   if (result.data.some((setting) => isInternalKey(setting.key))) {
     return NextResponse.json({ error: 'Internal settings cannot be edited.' }, { status: 400 });
   }
+  const updatesVisibility = result.data.some(setting => visibilityKeys.has(setting.key));
+  if (updatesVisibility && new Set(result.data.map(setting => setting.key)).size !== result.data.length) {
+    return NextResponse.json({ error: 'Send one value per setting.' }, { status: 400 });
+  }
   for (const setting of result.data) {
+    if (visibilityKeys.has(setting.key) && setting.value !== 'true' && setting.value !== 'false') {
+      return NextResponse.json({ error: 'Customer feature visibility must be on or off.' }, { status: 400 });
+    }
     if (setting.key.startsWith(HOUR_PASS_PRICE_PREFIX)) {
       const type = setting.key.slice(HOUR_PASS_PRICE_PREFIX.length);
       const price = Number(setting.value);
@@ -161,17 +173,26 @@ export async function PUT(req: NextRequest) {
     }
   }
 
-  const updated = await Promise.all(
-    result.data.map((s) =>
-      prisma.setting.upsert({
+  const saveSettings = (db: Pick<Prisma.TransactionClient, 'setting'>) => Promise.all(
+    result.data.map(s =>
+      db.setting.upsert({
         where: { key: s.key },
         update: { value: s.value, ...(s.label ? { label: s.label } : {}) },
         create: { key: s.key, value: s.value, label: s.label },
       })
     )
   );
+  let updated;
+  try {
+    updated = updatesVisibility && result.data.length > 1
+      ? await prisma.$transaction(saveSettings)
+      : await saveSettings(prisma);
+  } catch (error) {
+    return rewardFailure(error);
+  }
 
   invalidateAssistantKnowledge();
+  if (updatesVisibility) invalidateCustomerFeatureVisibility();
   if (result.data.some((setting) => setting.key === 'guild_membership_plans')) invalidateGuildMembershipPlans();
   return NextResponse.json({ settings: updated });
 }

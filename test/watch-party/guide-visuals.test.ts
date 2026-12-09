@@ -52,7 +52,7 @@ test('gives every Fan Pick guide step a lightweight accessible visual', () => {
 });
 
 test('keeps guide visuals optional for shared fallback rows', () => {
-  const source = readFileSync(new URL('../../components/InfoGuideModal.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../components/InfoGuideModal.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(source.includes('visual?: InfoGuideStepVisual'), true);
   assert.equal(source.includes("className={step.visual ? 'has-visual' : undefined}"), true);
   assert.equal(source.includes('{step.visual && ('), true);
@@ -74,7 +74,7 @@ test('shares one compact Info control and keeps the Rewards shortcut on the Watc
   assert.equal(trigger.includes('min-height: 36px'), true);
   assert.equal(trigger.includes('border-radius: 6px'), true);
   for (const source of [list, detail, tower, guess, armory]) assert.equal(source.includes('<InfoGuideButton'), true);
-  assert.equal(list.includes('<EmicRewardsButton />'), true);
+  assert.equal(list.includes('{showEmicRewards && <EmicRewardsButton />}'), true);
   assert.equal(rewards.includes('href="/rewards"'), true);
   assert.equal(rewards.includes('Open EMIC Rewards shop'), true);
   assert.equal(rewards.includes('background: #33260b'), true);

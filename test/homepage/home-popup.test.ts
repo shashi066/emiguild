@@ -13,6 +13,7 @@ import {
 import { applyPassDeal, applyRenewalPrices, buildPassOffers, lowestPayAsYouGoRates, passCheckoutPath, walkInRateFor, type PassOffer } from '../../lib/pass-offers';
 import { inRenewalWindow, renewalPrice, renewalPrices } from '../../lib/pass-renewal';
 import { loadPassPricing } from '../../lib/pass-pricing';
+import { customerFeatureForHref } from '../../lib/customer-feature-visibility';
 
 const plans = [DEFAULT_GUILD_MEMBERSHIP_PLANS.GUILD_HERO, DEFAULT_GUILD_MEMBERSHIP_PLANS.GUILD_MASTER];
 const rates = { ps5: 150, racing: 300 };
@@ -64,6 +65,18 @@ test('relative station booking links remain portable while external links still 
   for (const invalid of ['/book', '/book?station=', '/passes?station=psvr2', '//example.org/book?station=psvr2', '/\\example.org/book?station=psvr2', 'javascript:alert(1)']) {
     assert.equal(normalizePopupLink(invalid), '', invalid);
   }
+});
+
+test('popup destinations recognize feature URLs on the current preview host', () => {
+  const host = 'emiguild-preview.vercel.app';
+  const config = { ...DEFAULT_HOME_POPUP, actionType: 'link' as const, linkUrl: `https://${host}/watch-party/fixture?source=popup` };
+  assert.equal(customerFeatureForHref(popupActionHref(config), host), 'watchParty');
+  assert.equal(customerFeatureForHref(`https://${host}/rewards`, host.toUpperCase()), 'emicRewards');
+  assert.equal(customerFeatureForHref(`https://${host}/happy-tickets`, 'different-preview.vercel.app'), undefined);
+  assert.equal(customerFeatureForHref(`https://${host}.example.org/rewards`, host), undefined);
+  assert.equal(customerFeatureForHref('https://external.example.org/rewards', host), undefined);
+  assert.equal(customerFeatureForHref('https://emiguild.in/rewards', host), 'emicRewards');
+  assert.equal(customerFeatureForHref('/book?station=psvr2&package=trial', host), undefined);
 });
 
 test('the PSVR2 preset uses the cheapest configured session and keeps prices live', () => {

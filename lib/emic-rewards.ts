@@ -5,6 +5,7 @@ import { displayEmicFromUnits, EMIC_UNIT_FACTOR } from '@/lib/emic';
 import { isGuildMembershipType } from '@/lib/guild-membership';
 import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
+import { isCustomerFeatureVisible } from '@/lib/customer-feature-visibility-server';
 
 export const EMIC_REWARD_ORDER_PENDING = 'PENDING';
 export const EMIC_REWARD_ORDER_GIVEN = 'GIVEN';
@@ -232,6 +233,9 @@ export async function purchaseEmicReward(userId: string, itemKey: unknown) {
   const normalizedKey = typeof itemKey === 'string' ? itemKey.trim().toUpperCase() : '';
 
   return runSerializableTransaction(async (tx) => {
+    if (!await isCustomerFeatureVisible('emicRewards', tx)) {
+      throw new EmicRewardsError('FEATURE_HIDDEN', 'EMIC Rewards is unavailable right now.', 404);
+    }
     const catalog = await loadAvailableCatalog(tx);
     const config = catalog.find((item) => item.itemKey === normalizedKey);
     if (!config) throw new EmicRewardsError('INVALID_REWARD_ITEM', 'Choose a valid EMIC reward.');
