@@ -133,6 +133,13 @@ const FEATURES = [
 export default async function HomePage() {
   const now = new Date();
   const sessionPromise = auth();
+  const homeSettingsPromise = prisma.setting.findMany({
+    where: { key: { in: [
+      'show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled',
+      'tower_enabled', 'guess_36_mines_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
+    ] } },
+    select: { key: true, value: true },
+  }).then(rows => Object.fromEntries(rows.map(({ key, value }) => [key, value])));
   const towerPromptPromise = sessionPromise.then((currentSession) => (
     currentSession?.user?.id ? getTowerHomePrompt(currentSession.user.id, now) : null
   )).catch((error) => {
@@ -140,7 +147,9 @@ export default async function HomePage() {
     return null;
   });
   const extraPromptsPromise = sessionPromise.then((currentSession) => (
-    currentSession?.user?.id ? getExtraGamePrompts(currentSession.user.id, now) : null
+    currentSession?.user?.id ? getExtraGamePrompts(
+      currentSession.user.id, now, homeSettingsPromise.then(settings => settings.guess_36_mines_enabled === 'true'),
+    ) : null
   )).catch((error) => {
     console.error('Game homepage prompts failed:', error);
     return null;
@@ -152,19 +161,18 @@ export default async function HomePage() {
       console.error('Home pass deal failed:', error);
       return null;
     });
-  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettings, availableTowerPrompt, extraPrompts, pricing, salesAvailable, visibility] = await Promise.all([
+  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettingsMap, availableTowerPrompt, extraPrompts, pricing, salesAvailable, visibility] = await Promise.all([
     getStations(),
     getStats(),
     sessionPromise,
     loadActiveSpecialOpening(now),
-    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', 'tower_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY] } } }),
+    homeSettingsPromise,
     towerPromptPromise,
     extraPromptsPromise,
     pricingPromise,
     passSalesAvailable(),
     getCustomerFeatureVisibility(),
   ]);
-  const homeSettingsMap = Object.fromEntries(homeSettings.map((setting) => [setting.key, setting.value]));
   const towerPrompt = homeSettingsMap.tower_enabled === 'false' ? null : availableTowerPrompt;
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);

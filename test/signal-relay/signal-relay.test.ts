@@ -179,6 +179,11 @@ test('a first pump pop consumes the token once and creates no reward', async () 
   assert.equal(played.run.ticket, null);
   assert.equal(played.tokenCount, 0);
   assert.deepEqual(replay.run, played.run);
+  assert.deepEqual(played.review, replay.review);
+  assert.equal(replay.tokenCount, 0);
+  await assert.rejects(playSignalRelay(player.id, {
+    ...step(played.run, 'collect'), requestId: action.requestId,
+  }, clock), { code: 'REQUEST_CONFLICT' });
   assert.ok(played.run.proof && await verifySignalRelayProof(played.run.proof));
   assert.equal((await unlock(player.id)).tokenCount, 0);
   await assert.rejects(playSignalRelay(player.id, await firstAction(player.id, [true]), clock), { code: 'NO_TOKEN' });
@@ -205,6 +210,7 @@ test('competing starts consume one token and twelve holds collect one 78-minute 
   assert.equal(collected.run?.ticket?.expiresAt, expiresAt);
   assert.equal(collected.run?.ticket?.status, 'UNUSED');
   assert.equal(collected.run?.ticket?.id, replay.run?.ticket?.id);
+  assert.deepEqual(collected.run?.ticket, replay.run?.ticket);
   assert.ok(collected.run?.proof && await verifySignalRelayProof(collected.run.proof));
   assert.equal(await prisma.armoryTicket.count({ where: { source: SIGNAL_RELAY_TICKET_SOURCE, sourceRefId: state.run.id } }), 1);
 });

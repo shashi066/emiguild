@@ -18,10 +18,10 @@ export async function getBalloonPrompt(userId: string, now: Date) {
   return { balloon: !!round || !!balance?.count, balloonActive: !!round };
 }
 
-export async function getExtraGamePrompts(userId: string, now: Date) {
+export async function getExtraGamePrompts(userId: string, now: Date, guessEnabled: Promise<boolean>) {
   const [guess36, balloon, expedition] = await Promise.all([
-    prisma.setting.findUnique({ where: { key: 'guess_36_mines_enabled' }, select: { value: true } })
-      .then(async setting => setting?.value === 'true' && (await getMineEligibility(userId, now)).tokenCount > 0)
+    guessEnabled
+      .then(async enabled => enabled && (await getMineEligibility(userId, now)).tokenCount > 0)
       .catch(error => {
         console.error('Guess 36 token lookup failed', error);
         return false;

@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { Prisma, SignalRelayRun } from '@prisma/client';
 import { z } from 'zod';
 import { getIstDateKey, getNextIstMidnight } from './armory-clock';
-import { receipt, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
+import { receiptResult, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
 import { prisma } from './prisma';
 import { getSignalRelaySecret, isSignalRelayEnabled, isSignalRelayLocalAdminUnlimitedEnabled, isSignalRelaySettlementEnabled } from './signal-relay-pilot';
 import {
@@ -12,6 +12,7 @@ import {
 } from './signal-relay-rules';
 
 export const SIGNAL_RELAY_TICKET_SOURCE = 'SIGNAL_RELAY';
+const PLAY_OPERATION = 'SIGNAL_RELAY';
 const ATTEMPT_OPERATION = 'SIGNAL_RELAY_ATTEMPT';
 const REVIEW_OPERATION = 'SIGNAL_RELAY_REVIEW';
 const CHECK_IN_OPERATION = 'SIGNAL_RELAY_CHECK_IN';
@@ -67,9 +68,12 @@ function termsForRound(userId: string, now: Date, secret: string, previous: Sign
 }
 
 type RelayDb = Pick<Prisma.TransactionClient, 'signalRelayRun'>;
-type ActionResult = { run: SignalRelayRun | null };
+const ticketFields = { id: true, code: true, expiresAt: true, status: true, rewardSnapshot: true } as const;
+type Round = SignalRelayRun & { createdTicket?: Prisma.ArmoryTicketGetPayload<{ select: typeof ticketFields }> };
+type Eligibility = Awaited<ReturnType<typeof readTokens>>;
+type ActionResult = { run: Round | null; eligibility?: Eligibility };
 
-async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, userId: string, now: Date) {
+async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, userId: string, now: Date, action?: SignalRelayAction) {
   const day = getIstDateKey(now);
   const previousDay = getIstDateKey(new Date(now.getTime() - 86_400_000));
   const grantKeys = [reviewKey(previousDay), reviewKey(day)];
@@ -79,10 +83,14 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
       ...[previousDay, day].map(date => ({
         operation: { in: [CHECK_IN_OPERATION, TOKEN_OPERATION] }, requestId: { startsWith: checkInPrefix(date) },
       })),
+      // The action receipt and token ledger share the same actor and transaction snapshot.
+      ...(action ? [{ operation: PLAY_OPERATION, requestId: requestIdSchema.parse(action.requestId) }] : []),
       { operation: ATTEMPT_OPERATION, requestId: { in: [dailyAttemptKey(day), `balloon_daily_${day}`] } },
     ] },
-    select: { operation: true, requestId: true, response: true, createdAt: true },
+    select: { operation: true, requestId: true, response: true, createdAt: true, fingerprint: !!action },
   });
+  const replay = action ? receiptResult<{ runId: string | null }>(rows.find(row => row.operation === PLAY_OPERATION), action) : null;
+  const hasDailyAttempt = rows.some(row => row.operation === ATTEMPT_OPERATION && row.requestId === dailyAttemptKey(day));
   const used = new Set(rows.filter(row => row.operation === TOKEN_OPERATION).map(row => row.requestId));
   const tokens = rows.filter(row => (row.operation === REVIEW_OPERATION || row.operation === CHECK_IN_OPERATION) && !used.has(row.requestId))
     .map(row => ({ key: row.requestId, earnedAt: row.createdAt.getTime(), expiresAt: (JSON.parse(row.response) as { expiresAt: string }).expiresAt }))
@@ -90,7 +98,7 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
     .sort((left, right) => left.expiresAt.localeCompare(right.expiresAt) || left.earnedAt - right.earnedAt || left.key.localeCompare(right.key));
   const claimed = rows.some(row => row.operation === ATTEMPT_OPERATION && !(JSON.parse(row.response) as { tokenGrant?: string }).tokenGrant
     || row.operation === REVIEW_OPERATION && row.requestId === reviewKey(day));
-  return { tokens, startedToday: rows.some(row => row.operation === ATTEMPT_OPERATION || row.operation === TOKEN_OPERATION && (JSON.parse(row.response) as {day?: string}).day === day),
+  return { tokens, replay, hasDailyAttempt, startedToday: rows.some(row => row.operation === ATTEMPT_OPERATION || row.operation === TOKEN_OPERATION && (JSON.parse(row.response) as {day?: string}).day === day),
     review: { claimed, date: day, nextResetAt: getNextIstMidnight(now).toISOString(), serverNow: now.toISOString() } };
 }
 
@@ -136,7 +144,7 @@ function runView(run: SignalRelayRun, rules: SignalRelayRules, ticket: SignalRel
   };
 }
 
-async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'armoryTicket'>, userId: string, secret: string, now: Date, unlimitedAttempts: boolean, { run }: ActionResult, includeTickets = false): Promise<SignalRelayState> {
+async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'armoryTicket'>, userId: string, secret: string, now: Date, unlimitedAttempts: boolean, { run, eligibility: knownEligibility }: ActionResult, includeTickets = false): Promise<SignalRelayState> {
   const activeRun = run?.status === 'ACTIVE' ? run : null;
   const savedRules = run ? runRules(run) : null;
   const displayRules = activeRun && savedRules ? savedRules : SIGNAL_RELAY_RULES;
@@ -146,15 +154,15 @@ async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'ar
     return signalRelayCommitment(pendingRound, pendingRound.serverSeed);
   };
   const [eligibility, commitment, savedTicket, rewardTickets] = await Promise.all([
-    readTokens(db, userId, now),
+    knownEligibility ?? readTokens(db, userId, now),
     activeRun?.commitment ?? commitmentForNextRound(),
-    run?.status === 'KEPT' ? db.armoryTicket.findUnique({
+    run?.status === 'KEPT' ? run.createdTicket ?? db.armoryTicket.findUnique({
       where: { source_sourceRefId: { source: SIGNAL_RELAY_TICKET_SOURCE, sourceRefId: run.id } },
-      select: { id: true, code: true, expiresAt: true, status: true, rewardSnapshot: true },
+      select: ticketFields,
     }) : null,
     includeTickets ? db.armoryTicket.findMany({
       where: { userId, source: SIGNAL_RELAY_TICKET_SOURCE, status: 'UNUSED', expiresAt: { gt: now } },
-      select: { id: true, code: true, expiresAt: true, status: true, rewardSnapshot: true },
+      select: ticketFields,
       orderBy: [{ claimedAt: 'desc' }, { id: 'asc' }],
     }) : null,
   ]);
@@ -182,12 +190,13 @@ async function updateRun(tx: Prisma.TransactionClient, run: SignalRelayRun, stag
   if (updated.count !== 1) throw new RewardError('STALE_RUN', 'The round changed. Refresh to check your result.', 409);
   if (status === 'KEPT') {
     const minutes = heldMinutes(runRules(run), stage);
-    await tx.armoryTicket.create({ data: {
+    const createdTicket = await tx.armoryTicket.create({ select: ticketFields, data: {
       userId: run.userId, source: SIGNAL_RELAY_TICKET_SOURCE, sourceRefId: run.id,
       code: `PUMP-${randomUUID().replaceAll('-', '').toUpperCase()}`, claimDate: getIstDateKey(at), claimedAt: at,
       expiresAt: run.expiresAt, rewardSnapshot: JSON.stringify({ source: 'Balloon Pump', rewardType: 'GAMING_MINUTES', gamingMinutes: minutes,
         description: `${minutes} Minutes Gaming`, rulesVersion: runRules(run).version }),
     } });
+    return { ...run, ...data, createdTicket };
   }
   return { ...run, ...data };
 }
@@ -224,13 +233,13 @@ export async function getSignalRelayState(userId: string, now = new Date()) {
   return stateFor(prisma, userId, secret, now, user?.role === 'ADMIN', { run }, true);
 }
 
-async function startRun(tx: Prisma.TransactionClient, userId: string, secret: string, now: Date, unlimitedAttempts: boolean, action: Extract<SignalRelayAction, { action: 'start' }>): Promise<ActionResult> {
+async function startRun(tx: Prisma.TransactionClient, userId: string, secret: string, now: Date, unlimitedAttempts: boolean, eligibility: Eligibility, action: Extract<SignalRelayAction, { action: 'start' }>): Promise<ActionResult> {
   const day = getIstDateKey(now);
-  const [previous, eligibility] = await Promise.all([latestRun(tx, userId), unlimitedAttempts ? null : readTokens(tx, userId, now)]);
+  const previous = await latestRun(tx, userId);
   if (previous?.status === 'ACTIVE' && previous.settlesAt > now) {
     throw new RewardError('ROUND_ACTIVE', 'Finish your current round before starting another.', 409);
   }
-  const token = eligibility?.tokens[0];
+  const token = unlimitedAttempts ? undefined : eligibility.tokens[0];
   if (!unlimitedAttempts && !token) throw new RewardError('NO_TOKEN', 'You need a Balloon Token to play.', 409);
 
   // Each displayed commitment authorizes at most one start, even if that round immediately pops.
@@ -247,18 +256,16 @@ async function startRun(tx: Prisma.TransactionClient, userId: string, secret: st
   // Keep same-day ordering stable when two sequential starts share a millisecond.
   const startedAt = previous?.day === day && previous.startedAt >= now ? new Date(previous.startedAt.getTime() + 1) : now;
   if (token) await saveReceipt(tx, userId, TOKEN_OPERATION, token.key, { grant: token.key }, { runId: terms.runId, day });
-  if (!unlimitedAttempts) {
-    // A single account can use yesterday's carried token and today's token on the same day.
-    const activityKey = dailyAttemptKey(day);
-    const activity = await tx.rewardReceipt.findUnique({ where: { actorId_operation_requestId: { actorId: userId, operation: ATTEMPT_OPERATION, requestId: activityKey } } });
-    if (!activity) await saveReceipt(tx, userId, ATTEMPT_OPERATION, activityKey, { day }, { runId: terms.runId, tokenGrant: token?.key });
+  if (token && !eligibility.hasDailyAttempt) {
+    await saveReceipt(tx, userId, ATTEMPT_OPERATION, dailyAttemptKey(day), { day }, { runId: terms.runId, tokenGrant: token.key });
   }
   const run = await tx.signalRelayRun.create({ data: {
     id: terms.runId, userId, day, status: held ? 'ACTIVE' : 'LOST', version: 1, stage: held ? 1 : 0,
     commitment, serverSeed: terms.serverSeed, clientSeed, rulesSnapshot: JSON.stringify(terms.rules),
     expiresAt: new Date(terms.expiresAt), settlesAt: new Date(terms.settlesAt), startedAt, settledAt: held ? null : now,
   } });
-  return { run };
+  // A start spends only the earliest-expiring token. A failed write rolls back the whole action.
+  return { run, eligibility: token ? { ...eligibility, tokens: eligibility.tokens.slice(1) } : eligibility };
 }
 
 export async function grantSignalRelayReviewToken(userId: string, date: string, clock = () => new Date()) {
@@ -297,20 +304,20 @@ export async function playSignalRelay(userId: string, action: SignalRelayAction 
   // Older tabs may still retry a pending feedback form. Return current play state without recording feedback.
   if (action.action === 'feedback') return getSignalRelayState(userId, clock());
   const secret = requireSignalRelaySecret();
-  const operation = 'SIGNAL_RELAY';
   return rewardTransaction(async tx => {
     const user = await requireCurrentUser(userId, tx);
     const unlimitedAttempts = isSignalRelayLocalAdminUnlimitedEnabled() && user.role === 'ADMIN';
     const now = clock();
-    const replay = await receipt<{ runId: string | null }>(tx, userId, operation, action.requestId, action);
+    const eligibility = await readTokens(tx, userId, now, action);
+    const { replay } = eligibility;
     if (replay) {
       const current = await latestRun(tx, userId) ?? (replay.runId ? await ownedRun(tx, userId, replay.runId) : null);
-      return stateFor(tx, userId, secret, now, unlimitedAttempts, { run: current ? await expireRun(tx, current, now) : null });
+      return stateFor(tx, userId, secret, now, unlimitedAttempts, { eligibility, run: current ? await expireRun(tx, current, now) : null });
     }
     const result = action.action === 'start'
-      ? await startRun(tx, userId, secret, now, unlimitedAttempts, action)
-      : { run: await actOnRun(tx, userId, now, action) };
-    await saveReceipt(tx, userId, operation, action.requestId, action, { runId: result.run?.id ?? null });
+      ? await startRun(tx, userId, secret, now, unlimitedAttempts, eligibility, action)
+      : { eligibility, run: await actOnRun(tx, userId, now, action) };
+    await saveReceipt(tx, userId, PLAY_OPERATION, action.requestId, action, { runId: result.run?.id ?? null });
     return stateFor(tx, userId, secret, now, unlimitedAttempts, result);
   });
 }

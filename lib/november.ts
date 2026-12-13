@@ -27,6 +27,10 @@ export function fingerprint(value: unknown) { return createHash('sha256').update
 export async function receipt<T>(tx: RewardTx, actorId: string, operation: string, requestId: string, input: unknown): Promise<T | null> {
   requestIdSchema.parse(requestId);
   const row = await tx.rewardReceipt.findUnique({ where: { actorId_operation_requestId: { actorId, operation, requestId } } });
+  return receiptResult<T>(row, input);
+}
+
+export function receiptResult<T>(row: { fingerprint: string; response: string } | null | undefined, input: unknown): T | null {
   if (!row) return null;
   if (row.fingerprint !== fingerprint(input)) throw new RewardError('REQUEST_CONFLICT', 'This request ID belongs to a different action.', 409);
   return JSON.parse(row.response) as T;
