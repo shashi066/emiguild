@@ -198,7 +198,11 @@ export default function BookPageInner({
     setSelectedTime('');
     setResumeTime('');
     setSlotRefresh(current => current + 1);
-  }, [bookingClock.date, selectedDate]);
+    if (step === 4) {
+      setStep(3);
+      setError('The booking date has passed. Choose a new time for today.');
+    }
+  }, [bookingClock.date, selectedDate, step]);
 
   // Load stations
   useEffect(() => {
@@ -301,7 +305,7 @@ export default function BookPageInner({
   }, [slotParams, slotKey]);
 
   useEffect(() => {
-    if (!resumeTime || !bookedSlots || !isVrBooking) return;
+    if (step !== 3 || selectedDate < today || !resumeTime || !bookedSlots || !isVrBooking) return;
     setResumeTime('');
     if (!validatePublicBookingTime(selectedDate, resumeTime, selectedDuration, specialOpening, 15).valid
       || isBookingStartPastInIndia(selectedDate, resumeTime, bookingNow, 0)
@@ -312,7 +316,7 @@ export default function BookPageInner({
 
     setSelectedTime(resumeTime);
     setStep(4);
-  }, [resumeTime, bookedSlots, isVrBooking, selectedDate, selectedDuration, specialOpening, bookingNow]);
+  }, [step, today, resumeTime, bookedSlots, isVrBooking, selectedDate, selectedDuration, specialOpening, bookingNow]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1274,6 +1278,7 @@ export default function BookPageInner({
               className="btn btn-ghost"
               onClick={() => {
                 setStep(step - 1);
+                setResumeTime('');
                 setError('');
               }}
               id="book-prev-btn"

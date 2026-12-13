@@ -120,10 +120,11 @@ test('the pass finder can be turned on or off without accepting other setting va
 
 test('customer feature switches start hidden and invalidate only the visibility cache', async t => {
   const { state, api } = await loadFixture(t);
-  const allHidden = { emicRewards: false, happyTickets: false, watchParty: false };
+  const allHidden = { emicRewards: false, happyTickets: false, watchParty: false, tournaments: false };
   const save = (key, value) => api.PUT(request('PUT', [{ key, value }]));
   assert.deepEqual(await api.getCustomerFeatureVisibility(), allHidden);
   assert.equal((await save('show_emic_rewards', 'yes')).status, 400);
+  assert.equal((await save('show_tournaments', 'yes')).status, 400);
   assert.deepEqual(state.invalidations, []);
 
   assert.equal((await save('show_happy_tickets', 'true')).status, 200);
@@ -132,6 +133,9 @@ test('customer feature switches start hidden and invalidate only the visibility 
   assert.equal((await save('show_happy_tickets', 'false')).status, 200);
   assert.deepEqual(await api.getCustomerFeatureVisibility(), { ...allHidden, watchParty: true });
   assert.deepEqual(state.invalidations.map(entry => entry.tag), Array(3).fill('customer-feature-visibility'));
+  assert.equal((await save('show_tournaments', 'true')).status, 200);
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), { ...allHidden, watchParty: true, tournaments: true });
+  assert.equal((await save('show_tournaments', 'false')).status, 200);
 
   state.session.user.role = 'USER';
   assert.equal((await save('show_emic_rewards', 'true')).status, 403);
@@ -152,7 +156,7 @@ test('saving several customer feature switches rolls back all changes if one fai
   assert.deepEqual(state.invalidations, []);
   state.failSettingWrite = null;
   assert.equal((await api.PUT(request('PUT', changes))).status, 200);
-  assert.deepEqual(await api.getCustomerFeatureVisibility(), { emicRewards: true, happyTickets: false, watchParty: true });
+  assert.deepEqual(await api.getCustomerFeatureVisibility(), { emicRewards: true, happyTickets: false, watchParty: true, tournaments: false });
 });
 
 test('saving the popup and deal rotation never changes catalog prices', async t => {

@@ -129,12 +129,9 @@ export async function GET(req: NextRequest) {
       : Promise.resolve(null),
   ]);
 
-  const bookingIds = bookings.map(booking => booking.id);
-  const [fnbSubtotals, soloRedemptions] = isAdmin && bookingIds.length ? await Promise.all([
-    getActiveFnbSubtotals(bookingIds),
-    prisma.playTimeRedemption.findMany({ where: { bookingId: { in: bookingIds } }, select: { bookingId: true, minutes: true, soloDiscount: true } }),
-  ]) : [null, []];
-  const soloByBooking = new Map(soloRedemptions.map(redemption => [redemption.bookingId, redemption]));
+  const fnbSubtotals = isAdmin
+    ? await getActiveFnbSubtotals(bookings.map((booking) => booking.id))
+    : null;
 
   const encryptedBookings = bookings.map((booking) => ({
     ...booking,
@@ -142,10 +139,6 @@ export async function GET(req: NextRequest) {
     ...(fnbSubtotals
       ? { fnbSubtotal: fnbSubtotals.get(booking.id) ?? 0 }
       : {}),
-    ...(isAdmin ? {
-      soloMinutesApplied: soloByBooking.get(booking.id)?.minutes ?? 0,
-      soloDiscount: soloByBooking.get(booking.id)?.soloDiscount ?? null,
-    } : {}),
   }));
 
   return NextResponse.json({

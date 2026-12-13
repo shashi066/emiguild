@@ -3,7 +3,7 @@
 import { HappyTicketHeroButton } from './HappyTicketHeroButton';
 import HeroButton from './HeroButton';
 import { useHomeHeroReady } from './HomeLoadingBoundary';
-import { Award, Calendar, Gamepad2, Monitor, Package, ShoppingBag, Tv } from 'lucide-react';
+import { Award, Calendar, Gamepad2, Monitor, Package, ShoppingBag, Trophy, Tv } from 'lucide-react';
 import type { Ps5RentalAvailability } from '@/lib/ps5-rental';
 import type { ReactNode } from 'react';
 import type { CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
@@ -31,6 +31,7 @@ export default function HeroActions({ ps5RentalStatus, passAction, visibility }:
       <HeroButton label="View Stations" icon={Monitor} targetId="stations" variant="station" />
       {passAction ?? <HeroButton label="Monthly Passes" icon={Award} href="/passes" variant="pass" />}
       <HeroButton label="Available Games" icon={Gamepad2} href="/games" variant="games" />
+      {visibility.tournaments && <HeroButton label="Tournaments" icon={Trophy} href="/tournaments" />}
       {visibility.watchParty && <HeroButton label="Watch Party" icon={Tv} href="/watch-party" variant="watch" className="watch-party-btn" />}
       {emicRewards && happyTickets ? (
         <div className="hero-reward-actions" role="group" aria-label="Reward shortcuts">{emicRewards}{happyTickets}</div>

@@ -52,7 +52,7 @@ model User {
   armoryLoadout                 ArmoryLoadout?
   armoryDailyClaims             ArmoryDailyClaim[]
   armoryTickets                 ArmoryTicket[]
-  playTimeCredits               PlayTimeCredit[]
+  signalRelayRuns               SignalRelayRun[]
   guess36Tokens                 Guess36Token[]         @relation("Guess36TokenOwner")
   guess36TokensGranted          Guess36Token[]         @relation("Guess36TokenGrantor")
   towerTokens                   TowerToken[]           @relation("TowerTokenOwner")
@@ -588,35 +588,26 @@ model ArmoryTicket {
   @@map("armory_tickets")
 }
 
-model PlayTimeCredit {
-  id          String   @id @default(cuid())
-  userId      String
-  source      String
-  sourceRefId String
-  minutes     Int
-  remaining   Int
-  earnedAt    DateTime
-  expiresAt   DateTime
+model SignalRelayRun {
+  id               String    @id
+  userId           String
+  day              String
+  status           String
+  version          Int
+  stage            Int
+  commitment       String
+  serverSeed       String
+  clientSeed       String
+  rulesSnapshot    String
+  expiresAt        DateTime
+  settlesAt        DateTime
+  startedAt        DateTime
+  settledAt        DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([source, sourceRefId])
-  @@index([userId, expiresAt])
-  @@map("play_time_credits")
-}
-
-model PlayTimeRedemption {
-  bookingId            String   @id
-  userId               String
-  actorId              String
-  minutes              Int
-  allocations          String
-  originalGamingCharge Float?
-  soloDiscount         Float?
-  createdAt            DateTime @default(now())
-
-  @@index([userId])
-  @@map("play_time_redemptions")
+  @@index([userId, day, startedAt])
+  @@map("signal_relay_runs")
 }
 
 model Guess36Token {

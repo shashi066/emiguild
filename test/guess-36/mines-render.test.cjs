@@ -5,23 +5,23 @@ const rules={version:'mine-run-v1',tiles:36,greens:5,reds:5,durationSeconds:90,r
 const base={mode:'MINES',enabled:true,authenticated:true,serverNow:'2026-11-06T06:30:00Z',date:'2026-11-06',nextDayAt:'2026-11-06T18:30:00Z',rules,run:null,rewardTickets:[]};
 base.eligibility={tokenCount:0,nextTokenExpiresAt:null,review:{claimed:false,date:base.date,nextResetAt:base.nextDayAt,serverNow:base.serverNow}};
 
-test('confirmed play time shows a receipt beside result actions and links to the Vault wallet', async () => {
+test('collected gaming time creates an individual counter ticket beside the result', async () => {
  const Client = await client();
  const run = {
   id: 'solo-result', date: base.date, status: 'COLLECTED', version: 2, startedAt: base.serverNow,
   expiresAt: '2026-11-06T06:31:30Z', settledAt: base.serverNow, tiles: [{ index: 0, color: 'GREEN' }],
-  greens: 1, reward: { type: 'GAMING_TIME', name: '15 minutes gaming', value: 15 }, nextReward: null, ticketId: null,
-  playTimeCredit: { id: 'confirmed-credit', minutes: 15, expiresAt: '2026-11-07T18:30:00Z' },
+  greens: 1, reward: { type: 'GAMING_TIME', name: '15 minutes gaming', value: 15 }, nextReward: null, ticketId: 'confirmed-ticket',
+  ticket: { id: 'confirmed-ticket', status: 'UNUSED', expiresAt: '2026-11-07T18:30:00Z' },
  };
  const render = current => renderToStaticMarkup(React.createElement(Client, { initialState: { ...base, run: current } }));
  const html = render(run);
  assert.match(html, /class="resultValue font-orbitron"><span aria-hidden="true">15<\/span><span class="srOnly">15<\/span><small>MIN<\/small>/);
- assert.match(html, /class="receiptCopy"><strong>Added to Extra Play Time<\/strong>/);
- assert.match(html, /Use by tomorrow night \(IST\)/);
- assert.match(html, /href="\/vault#solo-play-time">View balance/);
- assert.ok(html.indexOf('View balance') < html.indexOf('View board'));
- assert.doesNotMatch(html, /Loading balance|class="rewardBox"|FINAL REWARD/);
- const practice = render({ ...run, practice: true, playTimeCredit: undefined });
+ assert.match(html, /Added to your Reward Tickets\. Show it to staff to redeem\./);
+ assert.match(html, /Ticket printed/);
+ assert.match(html, /aria-label="Gaming Time: 15 min"/);
+ assert.match(html, /View ticket/);
+ assert.doesNotMatch(html, /Extra Play Time|View balance|solo-play-time|Loading balance|class="rewardBox"|FINAL REWARD/);
+ const practice = render({ ...run, practice: true, ticketId: null, ticket: undefined });
  assert.match(practice, /Practice rewards appear on this screen only/);
  assert.doesNotMatch(practice, /View balance|class="rewardBox"|FINAL REWARD/);
 });

@@ -13,8 +13,8 @@ import {
   Ticket,
   Target,
   RotateCw,
+  PartyPopper,
   Shield,
-  Trophy,
   Tv,
 } from 'lucide-react';
 
@@ -22,11 +22,11 @@ const CLOSE_DELAY_MS = 125;
 
 const SIDE_QUESTS = [
   {
-    href: '/tournaments',
-    title: 'Tournaments',
-    subtitle: 'Join competitions and track brackets',
-    icon: Trophy,
-    accent: 'side-quest-accent-violet',
+    href: '/balloon-pump',
+    title: 'Balloon Pump',
+    subtitle: 'Pump to win gaming minutes',
+    icon: PartyPopper,
+    accent: 'side-quest-accent-cyan',
   },
   {
     href: '/guess-36',
@@ -89,9 +89,10 @@ const SIDE_QUESTS = [
 type SideQuestsMenuProps = {
   pathname: string;
   visibility: CustomerFeatureVisibility;
+  signalRelayPilot?: boolean;
 };
 
-export function SideQuestsMenu({ pathname, visibility }: SideQuestsMenuProps) {
+export function SideQuestsMenu({ pathname, visibility, signalRelayPilot = false }: SideQuestsMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLLIElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -99,6 +100,7 @@ export function SideQuestsMenu({ pathname, visibility }: SideQuestsMenuProps) {
   const openedByClickRef = useRef(false);
 
   const visibleQuests = SIDE_QUESTS.filter(({ href }) => {
+    if (href === '/balloon-pump') return signalRelayPilot;
     const feature = customerFeatureForHref(href);
     return !feature || visibility[feature];
   });

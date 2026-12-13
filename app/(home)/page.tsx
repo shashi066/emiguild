@@ -11,6 +11,7 @@ import { passSalesAvailable } from '@/lib/pass-payments/checkout';
 import { HOME_POPUP_SETTING_KEY, parseHomePopup, popupActionHref, resolveHomePopup } from '@/lib/home-popup';
 import { customerFeatureForHref } from '@/lib/customer-feature-visibility';
 import { getCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
+import { isSignalRelayEnabled } from '@/lib/signal-relay-pilot';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { walkInRateFor } from '@/lib/pass-offers';
 import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
@@ -25,6 +26,7 @@ import {
 import { effectivePsvr2DiscountPercent, getPsvr2Packages, PSVR2_PROFILE, PSVR2_PROMOTION_SETTING_KEY, psvr2BookingHref } from '@/lib/station-booking';
 import { loadActiveSpecialOpening } from '@/lib/special-opening-server';
 import { getTowerHomePrompt } from '@/lib/tower';
+import { getExtraGamePrompts } from '@/lib/game-prompts';
 import { resolvePs5RentalAvailability } from '@/lib/ps5-rental';
 import {
   Gamepad2,
@@ -40,8 +42,15 @@ import {
   MapPin,
   Instagram,
   Castle,
+  Target,
 } from 'lucide-react';
 
+function BalloonIcon({ size }: { size: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M19 8c0 4-3.8 8-7 8s-7-4-7-8a7 7 0 1 1 14 0Z" fill="currentColor" fillOpacity=".22" />
+    <path d="M8.5 7a4 4 0 0 1 2-2.4M12 16l-1.4 2h2.8L12 16Zm0 2c-3 2 3 3 0 5" />
+  </svg>;
+}
 
 async function getStations() {
   const [regularStations, vrStations] = await Promise.all([
@@ -130,6 +139,12 @@ export default async function HomePage() {
     console.error('Tower homepage prompt failed:', error);
     return null;
   });
+  const extraPromptsPromise = sessionPromise.then((currentSession) => (
+    currentSession?.user?.id ? getExtraGamePrompts(currentSession.user.id, now) : null
+  )).catch((error) => {
+    console.error('Game homepage prompts failed:', error);
+    return null;
+  });
   // The pass deal must never take the home page down: any failure just means no deal today.
   const pricingPromise = Promise.all([loadCachedGuildMembershipPlans(), loadCachedPayAsYouGoRates()])
     .then(([plans, rates]) => loadPassPricing({ db: prisma, plans, rates, now }))
@@ -137,18 +152,20 @@ export default async function HomePage() {
       console.error('Home pass deal failed:', error);
       return null;
     });
-  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettings, towerPrompt, pricing, salesAvailable, visibility] = await Promise.all([
+  const [{ regularStations, vrStations }, stats, session, specialOpening, homeSettings, availableTowerPrompt, extraPrompts, pricing, salesAvailable, visibility] = await Promise.all([
     getStations(),
     getStats(),
     sessionPromise,
     loadActiveSpecialOpening(now),
-    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY] } } }),
+    prisma.setting.findMany({ where: { key: { in: ['show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled', 'tower_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY] } } }),
     towerPromptPromise,
+    extraPromptsPromise,
     pricingPromise,
     passSalesAvailable(),
     getCustomerFeatureVisibility(),
   ]);
   const homeSettingsMap = Object.fromEntries(homeSettings.map((setting) => [setting.key, setting.value]));
+  const towerPrompt = homeSettingsMap.tower_enabled === 'false' ? null : availableTowerPrompt;
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);
   const dailyDeal = pricing?.deal ?? null;
@@ -166,7 +183,13 @@ export default async function HomePage() {
     specialOpening,
     indiaClock.minutes,
   );
-  const towerPromptTitle = towerPrompt?.kind === 'ATTEMPT' ? 'Continue Your Tower' : 'Tower Token Ready';
+  const towerActive = towerPrompt?.kind === 'ATTEMPT';
+  const prompts = [
+    { show: towerPrompt, active: towerActive, href: '/tower', Icon: Castle, name: 'Tower', hint: 'How high can you climb?', action: 'Climb Now' },
+    { show: extraPrompts?.guess36, active: !!extraPrompts?.guess36Active, href: '/guess-36', Icon: Target, name: 'Guess 36', hint: 'Find the hidden loot.', action: 'Play Now' },
+    { show: extraPrompts?.balloon, active: !!extraPrompts?.balloonActive, href: '/balloon-pump', Icon: BalloonIcon, name: 'Balloon', hint: 'Collect before it pops.', action: 'Play Now' },
+  ].filter(prompt => prompt.show).sort((a, b) => Number(b.active) - Number(a.active));
+  const single = prompts.length === 1 ? prompts[0] : null;
 
   return (
     <>
@@ -182,7 +205,7 @@ export default async function HomePage() {
 
         <div className="container">
           <div className="hero-content animate-fade-in-up" style={{ maxWidth: 680 }}>
-            <div className={`hero-eyebrow-row ${vaultButtonStyles.header}${towerPrompt ? ' has-tower-banner' : ''}`}>
+            <div className={`hero-eyebrow-row ${vaultButtonStyles.header}${prompts.length ? ' has-tower-banner' : ''}`}>
               <div className="hero-eyebrow">
                 <Zap size={14} />
                 Premium Gaming Experience
@@ -203,19 +226,29 @@ export default async function HomePage() {
               )}
             </div>
 
-            {towerPrompt && (
-              <Link href="/tower" className="tower-home-banner">
-                <span className="tower-home-banner-visual" aria-hidden="true">
-                  <Castle size={22} />
-                </span>
+            {single && (
+              <Link href={single.href} className="tower-home-banner">
+                <span className="tower-home-banner-visual" aria-hidden="true"><single.Icon size={22} /></span>
                 <span className="tower-home-banner-copy">
-                  <strong>{towerPromptTitle}</strong>
-                  <span>How high can you climb?</span>
+                  <strong>{single.active ? towerActive ? 'Continue Your Tower' : `Continue ${single.name}` : `${single.name} Token Ready`}</strong>
+                  <span>{single.hint}</span>
                 </span>
                 <span className="tower-home-banner-action">
-                  Climb Now <ChevronRight size={17} />
+                  {single.active ? 'Resume' : single.action} <ChevronRight size={17} aria-hidden="true" />
                 </span>
               </Link>
+            )}
+            {prompts.length > 1 && (
+              <nav className="home-game-prompts" aria-labelledby="ready-games-heading">
+                <strong id="ready-games-heading">Ready to play</strong>
+                {prompts.map(({ href, Icon, name, active }) => (
+                  <Link key={href} href={href} data-resume={active || undefined}>
+                    <Icon size={22} aria-hidden="true" />
+                    {name}
+                    {active && <small>Resume</small>}
+                  </Link>
+                ))}
+              </nav>
             )}
 
             <h1 className="hero-title">
@@ -228,7 +261,7 @@ export default async function HomePage() {
               walkInRate={dailyDeal && pricing ? walkInRateFor(dailyDeal.offer, pricing.rates) : null}
               purchaseMode={salesAvailable ? (session?.user?.id ? 'signed-in' : 'guest') : undefined} />} />
 
-            <SideQuestShowcase />
+            <SideQuestShowcase signalRelayPilot={isSignalRelayEnabled()} />
 
             <div className="hero-stats">
               <div>
@@ -444,7 +477,7 @@ export default async function HomePage() {
                   ['/book', 'Book a Slot'],
                   ['/games', 'Games'],
                   ['/passes', 'Passes'],
-                  ['/tournaments', 'Tournaments'],
+                  ...(visibility.tournaments ? [['/tournaments', 'Tournaments']] : []),
                   ['/daily-spin', 'Guild Spin'],
                   ...(session ? [['/my-bookings', 'My Bookings']] : []),
                 ].map(([href, label]) => (

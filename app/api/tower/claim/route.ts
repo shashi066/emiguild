@@ -15,8 +15,7 @@ export async function POST(req: NextRequest) {
     const attemptId = typeof body?.attemptId === 'string' ? body.attemptId.trim() : '';
     const result = await claimTowerReward(session.user.id, attemptId);
     return NextResponse.json({
-      ticket: result.ticket ? serializeTowerRewardTicket(result.ticket) : null,
-      playTimeCredit: result.playTimeCredit,
+      ticket: serializeTowerRewardTicket(result.ticket),
       attempt: result.attempt,
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {

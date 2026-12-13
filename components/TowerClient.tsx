@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowUp,
@@ -26,8 +26,6 @@ import { TowerRouteLoader, useTowerLoadingComplete } from '@/components/TowerLoa
 import { TowerReviewButton } from '@/components/TowerReviewButton';
 import type { TowerReviewState } from '@/lib/tower-review';
 import { RewardTicketCard } from '@/components/RewardTicketCard';
-import { PlayTimeReceipt } from '@/components/PlayTimeWallet';
-import { PLAY_TIME_NAME, type PlayTimeCreditReceipt } from '@/lib/play-time-types';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { getTowerRewardTicketDisplay } from '@/lib/reward-ticket';
 import {
@@ -132,7 +130,7 @@ function getTowerGuideSteps(runDurationSeconds: number) {
   },
   {
     title: 'Green Card',
-    description: 'Take the reward or risk it to climb. Earned minutes go to Extra Play Time in Vault. Other rewards create a counter Reward Ticket. Use your reward before expiry.',
+    description: 'A Green Card unlocks the reward for that floor. Take it to create a counter Reward Ticket and redeem it before expiry, or risk it and climb to the next floor.',
     visual: { kind: 'cards', state: 'safe', label: 'Green safe card' },
   },
   {
@@ -216,11 +214,6 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   const [error, setError] = useState(initialError);
   const [guideOpen, setGuideOpen] = useState(false);
   const [claimedTicket, setClaimedTicket] = useState<TowerRewardTicket | null>(null);
-  const [playTimeClaim, setPlayTimeClaim] = useState<{
-    attemptId: string;
-    credit: PlayTimeCreditReceipt;
-    focusLink: boolean;
-  } | null>(null);
   const [redCardReveal, setRedCardReveal] = useState<TowerRedCardReveal | null>(null);
   const [clockAnchor, setClockAnchor] = useState<TowerClockAnchor | null>(null);
   const [remainingMs, setRemainingMs] = useState<number | null>(() => initialRemaining(initialState?.attempt));
@@ -246,8 +239,6 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   const isClaiming = pendingAction === 'claim';
   const activeAttemptId = attempt?.attemptId;
   const activeAttemptStatus = attempt?.status;
-  const confirmedPlayTimeClaim = activeAttemptStatus === 'CLAIMED' && playTimeClaim?.attemptId === activeAttemptId
-    ? playTimeClaim : null;
   const timedStatus = shouldShowTowerAttemptExpiry(attempt?.status);
   const redCardRevealActive = redCardReveal !== null;
   const runIsOpen = remainingMs === null || remainingMs > 0;
@@ -263,9 +254,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   });
   const timerWarning = Boolean(timedStatus && remainingMs !== null && remainingMs > 0 && remainingMs <= TOWER_WARNING_THRESHOLD_MS);
   const timerEnded = Boolean(timedStatus && remainingMs === 0);
-  const announcement = confirmedPlayTimeClaim
-    ? `${confirmedPlayTimeClaim.credit.minutes} minutes added to ${PLAY_TIME_NAME}.`
-    : !state.enabled && canClaim
+  const announcement = !state.enabled && canClaim
       ? 'Climbing is paused. Take your reward before time ends.'
       : attemptMessage(attempt, result);
   const guideSteps = useMemo(
@@ -277,7 +266,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
     : isClimbing
       ? 'Climbing to the next floor.'
       : isClaiming
-        ? attempt?.securedReward?.type === 'GAMING_TIME' ? 'Adding your play time.' : 'Securing your Reward Ticket.'
+        ? 'Securing your Reward Ticket.'
         : '';
   const floors = useMemo(() => orderTowerFloors(attempt?.floors ?? []), [attempt?.floors]);
   const historyByLevel = useMemo(() => new Map((attempt?.history ?? []).map((item) => [item.level, item])), [attempt?.history]);
@@ -567,7 +556,6 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
           : Math.max(0, current.availableTokens - 1),
         attempt: data,
       }));
-      setPlayTimeClaim(null);
       setResult(null);
       setSelectedCard('');
     } catch (startError) {
@@ -645,10 +633,8 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
     }
   };
 
-  const claim = async (event: MouseEvent<HTMLButtonElement>) => {
+  const claim = async () => {
     if (!attempt?.attemptId || !canClaim || !beginMutation()) return;
-    const claimButton = event.currentTarget;
-    const claimHadFocus = document.activeElement === claimButton;
     setPendingAction('claim');
     setError('');
     try {
@@ -667,11 +653,6 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
           : current.rewardTickets,
       }));
       if (data.ticket) setClaimedTicket(data.ticket);
-      if (data.playTimeCredit) setPlayTimeClaim({
-        attemptId: data.attempt.attemptId,
-        credit: data.playTimeCredit,
-        focusLink: claimHadFocus && (document.activeElement === claimButton || document.activeElement === document.body),
-      });
     } catch (claimError) {
       setError(claimError instanceof Error ? claimError.message : 'Unable to take reward.');
     } finally {
@@ -768,8 +749,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
                 const isFocused = presentation === 'current' || presentation === 'pending-safe';
                 const isLocked = presentation === 'locked';
                 const showHistoryCards = !isFocused && !isLocked;
-                const floorClaim = floor.level === (lastResolvedFloor?.level ?? focusedLevel) ? confirmedPlayTimeClaim : null;
-                const floorLabel = floorClaim ? 'Claimed' : rewardLabel(floor.reward);
+                const floorLabel = rewardLabel(floor.reward);
                 return (
                   <article
                     key={floor.level}
@@ -819,22 +799,12 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
                         )}
                       </div>
                     )}
-                    {floorClaim && (
-                      <PlayTimeReceipt
-                        variant="claim"
-                        credit={floorClaim.credit}
-                        focusLink={floorClaim.focusLink}
-                        action={canUseNextToken && (
-                          <button className="tower-secondary-button tower-claim-next" type="button" onClick={start} disabled={loading}><Coins size={15} aria-hidden="true" /> Use Next Token</button>
-                        )}
-                      />
-                    )}
                   </article>
                 );
               })}
             </div>
-            {!showInlineFeedback && !confirmedPlayTimeClaim && attempt.status !== 'LOST' && <div className="tower-message"><span>{announcement}</span></div>}
-            {!confirmedPlayTimeClaim && canUseNextToken && (
+            {!showInlineFeedback && attempt.status !== 'LOST' && <div className="tower-message"><span>{announcement}</span></div>}
+            {canUseNextToken && (
               <div className="tower-actions">
                 <button className="tower-main-button" type="button" onClick={start} disabled={loading}><Coins size={16} /> Use Next Token</button>
               </div>

@@ -13,6 +13,8 @@ export type RewardTicketDisplay = {
 type ArtifactTicket = {
   id: string;
   rewardSnapshot: string;
+  source?: string;
+  expiresAt?: Date | string;
   set?: { name?: string | null } | null;
 };
 
@@ -56,8 +58,9 @@ export function getArtifactRewardTicketDisplay(ticket: ArtifactTicket): RewardTi
   const base = {
     id: ticket.id,
     description: typeof reward.description === 'string' ? reward.description : 'Artifact reward ticket',
-    origin: ticket.set?.name ?? (typeof reward.setName === 'string' ? reward.setName : 'Artifact Set'),
-    expiry: 'Expires end of today',
+    origin: ticket.source === 'SIGNAL_RELAY' ? 'Balloon Pump' : ticket.set?.name ?? (typeof reward.setName === 'string' ? reward.setName : 'Artifact Set'),
+    expiry: ticket.source === 'SIGNAL_RELAY' && ticket.expiresAt
+      ? `Valid until ${formatRewardTicketExpiry(new Date(ticket.expiresAt).toISOString())}` : 'Expires end of today',
   };
 
   if (type === 'PERCENT_DISCOUNT') return { ...base, kind: 'discount', label: 'Booking Discount', value: `${numberValue(reward.discountPercentage)}%` };
@@ -92,6 +95,14 @@ function getNormalizedRewardTicketDisplay(ticket: NormalizedRewardTicket, origin
 
 export function getTowerRewardTicketDisplay(ticket: NormalizedRewardTicket): RewardTicketDisplay {
   return getNormalizedRewardTicketDisplay(ticket, 'Tower of Rewards');
+}
+
+export function getBalloonRewardTicketDisplay(ticket: { id: string; minutes: number; expiresAt: string }): RewardTicketDisplay {
+  return getNormalizedRewardTicketDisplay({
+    id: ticket.id,
+    expiresAt: ticket.expiresAt,
+    reward: { name: `${ticket.minutes} minutes gaming`, type: 'GAMING_TIME', value: ticket.minutes },
+  }, 'Balloon Pump');
 }
 
 export function getGuess36RewardTicketDisplay(ticket: NormalizedRewardTicket): RewardTicketDisplay {

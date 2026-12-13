@@ -6,7 +6,6 @@ import { requireCurrentUser, rewardTransaction as runSerializableTransaction } f
 import { getArmoryToday } from '@/lib/armory';
 import { getNextIstMidnight } from '@/lib/armory-clock';
 import { towerCheckInTokenData } from '@/lib/tower-check-in-token';
-import { awardPlayTime, findPlayTimeCredit } from '@/lib/play-time-credits';
 import {
   DEFAULT_TOWER_RUN_DURATION_SECONDS,
   TOWER_RUN_DURATION_OPTIONS_SECONDS,
@@ -831,8 +830,8 @@ export async function getTowerAdminHistory(input: { cursor?: string; take?: numb
         : effectiveStatus === 'EXPIRED' ? 'EXPIRED'
         : ['IN_PROGRESS', 'COMPLETED'].includes(effectiveStatus) ? 'IN_CLIMB'
         : effectiveStatus;
-      const claimedReward = adminStatus === 'REWARD_CLAIMED' && !ticket
-        ? parseJson<TowerPublicReward | null>(row.attempt?.securedRewardSnapshot, null)
+      const claimedReward = adminStatus === 'REWARD_CLAIMED'
+        ? ticket ? serializeTowerRewardTicket(ticket).reward : parseJson<TowerPublicReward | null>(row.attempt?.securedRewardSnapshot, null)
         : null;
       return {
         id: row.id,
@@ -894,7 +893,8 @@ export async function getTowerHomePrompt(userId: string, now: Date = new Date())
       ],
     },
     select: { status: true, expiresAt: true, attempt: { select: { status: true, runExpiresAt: true } } },
-    orderBy: [{ expiresAt: 'asc' }, { earnedAt: 'asc' }],
+    // A resumable USED token comes before any spare AVAILABLE tokens.
+    orderBy: [{ status: 'desc' }, { expiresAt: 'asc' }, { earnedAt: 'asc' }],
   });
   if (!token) return null;
   return {
@@ -1146,17 +1146,6 @@ export async function claimTowerReward(userId: string, attemptId: string, now: D
           success: true,
           reward,
           ticket: existingTicket,
-          playTimeCredit: null,
-          attempt: serializeAttempt(attempt, config.rewards, now),
-        };
-        const existingCredit = attempt.status === 'CLAIMED' && reward?.type === 'GAMING_TIME'
-          ? await findPlayTimeCredit(tx, 'TOWER', attempt.id)
-          : null;
-        if (existingCredit) return {
-          success: true,
-          reward,
-          ticket: null,
-          playTimeCredit: existingCredit,
           attempt: serializeAttempt(attempt, config.rewards, now),
         };
         if (isTowerTokenExpired(attempt.token.expiresAt, now)) throw new TowerError('TOWER_EXPIRED', undefined, 410);
@@ -1173,20 +1162,14 @@ export async function claimTowerReward(userId: string, attemptId: string, now: D
         });
         if (claimedAttempt.count !== 1) throw new TowerError('ATTEMPT_ENDED', undefined, 409);
 
-        const claimed = await tx.towerAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { token: true } });
-        if (reward.type === 'GAMING_TIME') {
-          const playTimeCredit = await awardPlayTime(tx, {
-            userId, source: 'TOWER', sourceRefId: attempt.id, minutes: reward.value!, earnedAt: now,
-          });
-          return { success: true, reward, ticket: null, playTimeCredit, attempt: serializeAttempt(claimed, config.rewards, now) };
-        }
         const ticket = await tx.armoryTicket.create({
           data: {
             userId, setId: null, code, status: 'UNUSED', source: 'TOWER', sourceRefId: attempt.id,
             claimDate: getArmoryToday(now), rewardSnapshot, expiresAt: attempt.token.expiresAt,
           },
         });
-        return { success: true, reward, ticket, playTimeCredit: null, attempt: serializeAttempt(claimed, config.rewards, now) };
+        const claimed = await tx.towerAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { token: true } });
+        return { success: true, reward, ticket, attempt: serializeAttempt(claimed, config.rewards, now) };
       });
     } catch (error) {
       if (!isUniqueConstraintError(error)) throw error;

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useSession } from 'next-auth/react';
 import { applyMineAction, hasMineAttempt, mineClock, mineNow, minePhase, mineSeconds, nextMineBoundary, olderMineResult, skipMineEntry, readMineStart, mineStartKey, type PendingMineStart } from '@/lib/guess-36-client';
 import type { MineActionResponse, MineRun, MineState } from '@/lib/guess-36-mines-rules';
-import { PLAY_TIME_NAME } from '@/lib/play-time-types';
 import { useCompleteGuess36Entry } from './Guess36LoadingBoundary';
 
 type Refresh = { view?: 'board' | 'recover' | 'current'; id?: string; reason?: 'entry' | 'manual' | 'resume' | 'deadline' | 'boundary' };
@@ -263,9 +262,7 @@ export function useGuess36Run(initialState?: MineState, initialError?: string) {
         ? run.reward
           ? run.practice && !run.ticketId
             ? `Test run complete. ${run.reward.name} earned in practice.`
-            : run.playTimeCredit
-              ? `${run.playTimeCredit.minutes} minutes added to ${PLAY_TIME_NAME}.`
-              : `${run.reward.name} secured. Added to Reward Tickets.`
+            : `${run.reward.name} secured. Added to Reward Tickets.`
           : 'Run finished. No reward.'
         : tile?.color === 'GREEN' ? `Uncollected reward: ${run.reward?.name}. Collect to keep it.` : tile ? 'Clear. Choose another tile.' : 'Your active expedition was restored. Continue on this board.');
       return run;

@@ -74,6 +74,16 @@ test('game progress uses owned, published, current account state without writes'
       finally { await prisma.armoryTicket.delete({ where: { id: ticket.id } }); }
       await setting('guess_36_mines_enabled', 'true');
     });
+    await t.test('Vault drops the Guess 36 badge at exact expiry even before settlement', async () => {
+      const { pendingCount } = await getVaultSummary(other.id, now);
+      const entry = await prisma.guess36Entry.create({ data: {
+        userId: other.id, roundId: `${prefix}-today`, gameMode: 'MINES', mineStatus: 'ACTIVE', mineExpiresAt: later,
+      } });
+      assert.equal((await getVaultSummary(other.id, now)).pendingCount, pendingCount + 1);
+      await prisma.guess36Entry.update({ where: { id: entry.id }, data: { mineExpiresAt: now } });
+      assert.equal((await getVaultSummary(other.id, now)).pendingCount, pendingCount);
+    });
+
     await t.test('Spin displays one opportunity then used, daily reward, and actual streak', async () => {
       const loot = await prisma.lootItem.create({ data: { id: `${prefix}-loot`, name: 'Progress reward', rarity: 'COMMON', weight: 1 } });
       await setting('daily_spin_retries_enabled', 'true'); await setting('daily_spin_max_retries', '100');

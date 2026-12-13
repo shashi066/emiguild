@@ -37,7 +37,7 @@ import { CUSTOMER_FEATURE_LABELS, CUSTOMER_FEATURE_SETTING_KEYS, readCustomerFea
 
 const SETTINGS_SEARCH = {
   home_popup: ['venue', 'home popup daily pass deal gta announcement whatsapp'],
-  customer_features: ['venue', 'customer features visibility show hide emic rewards happy ticket watch party'],
+  customer_features: ['venue', 'customer features visibility show hide emic rewards happy ticket watch party tournaments'],
   psvr2_promotion: ['venue', 'psvr2 playstation vr2 promotion discount offer percentage'],
   ai_config: ['assistant', 'emiily ai api key model daily request limit'],
   controller_price: ['venue', 'extra controller price booking charge'],

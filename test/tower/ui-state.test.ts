@@ -509,11 +509,11 @@ test('shows a one-time lightweight confirmation after a successful Tower claim',
   assert.equal(source.includes('onClick={() => closeClaimPopup(true)}'), true);
   assert.equal(source.includes('onClose={() => closeClaimPopup()}'), true);
   assert.equal(source.includes('setClaimedTicket(initialState'), false);
-  assert.equal(source.includes("const floorLabel = floorClaim ? 'Claimed' : rewardLabel(floor.reward);"), true);
+  assert.equal(source.includes('const floorLabel = rewardLabel(floor.reward);'), true);
   assert.equal(source.includes('<span className="floor-reward">{floorLabel}</span>'), true);
 });
 
-test('both next-token actions receive Tower’s scoped styles', () => {
+test('the next-token and ticket actions receive Tower’s scoped styles', () => {
   const require = createRequire(import.meta.url);
   const source = readFileSync(new URL('../../components/TowerClient.tsx', import.meta.url), 'utf8');
   const { code } = require('next/dist/compiled/babel/core').transformSync(source, {
@@ -524,10 +524,13 @@ test('both next-token actions receive Tower’s scoped styles', () => {
     plugins: [require('styled-jsx/babel')],
   }) as { code: string };
 
-  const buttons = code.split('\n').filter(line => line.includes('<button') && line.includes('Use Next Token'));
-  assert.equal(buttons.length, 2);
-  assert.match(buttons[0], /className=\{[^}]+\.dynamic\([^}]+"tower-secondary-button tower-claim-next"\}/);
-  assert.match(buttons[1], /className=\{[^}]+\.dynamic\([^}]+"tower-main-button"\}/);
+  const buttons = code.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
+  const next = buttons.filter(line => line.includes('Use Next Token'));
+  assert.equal(next.length, 1);
+  assert.match(next[0], /className=\{[^}]+\.dynamic\([^}]+"tower-main-button"\}/);
+  const tickets = buttons.filter(line => line.includes('Check Tickets'));
+  assert.equal(tickets.length, 1);
+  assert.match(tickets[0], /className=\{[^}]+\.dynamic\([^}]+"tower-main-button tower-check-tickets"\}/);
 
   const groups = code.split('\n').filter(line => line.includes('<div') && line.includes('"tower-actions"'));
   assert.equal(groups.length, 1);

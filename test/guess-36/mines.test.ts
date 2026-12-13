@@ -9,7 +9,6 @@ import { generateMineBoard, MINE_RULES, mineTicketExpiry, parseMineBoard, parseM
 import { drawGuess36Round, getGuess36Current, redeemGuess36Ticket, getGuess36AdminData } from '../../lib/guess-36';
 import { guess36Progress } from '../../lib/lifecycle/games';
 import { fingerprint } from '../../lib/november';
-import { getCounterPlayTime, getPlayTimeBalance, redeemCounterPlayTime } from '../../lib/play-time';
 const url = process.env.DATABASE_URL ?? '';
 if (url !== process.env.MINES_TEST_DATABASE_URL || !/mines[-_]test|emiguild_mines_/.test(url)) throw Error('Use an explicit disposable Mines database.');
 after(() => prisma.$disconnect());
@@ -68,7 +67,7 @@ test('an in-flight pre-token FREE run and its saved first-pick receipt still set
  const replay = await revealMine(u.id, { date, index: 0, requestId }, now, fixed);
  assert.equal(replay.id, existing.id);
  assert.equal((await getMineState(u.id, now, undefined, undefined, requestId)).run?.id, existing.id);
- assert.equal((await collectMine(u.id, { runId: replay.id, version: replay.version }, now)).playTimeCredit?.minutes, 15);
+ assert.ok((await collectMine(u.id, { runId: replay.id, version: replay.version }, now)).ticketId);
  assert.equal((await getMineState(u.id, now)).eligibility.tokenCount, 0);
  await assert.rejects(() => start(u.id, 0), { code: 'NO_TOKEN' });
 });
@@ -81,22 +80,15 @@ test('each reward replaces the previous reward; retries recover minutes or a Bro
   assert.equal(run.status,target===5?'COMPLETED':'COLLECTED');
   const again=await collectMine(u.id,{runId:run.id,version:0},later(1));
   const source={source:'GUESS_36',sourceRefId:run.id};
-  if(target===5){
-   assert.equal(run.playTimeCredit,undefined);assert.ok(run.ticketId);assert.equal(again.ticketId,run.ticketId);
-   assert.equal(await prisma.armoryTicket.count({where:source}),1);
-   assert.equal(await prisma.playTimeCredit.count({where:source}),0);
-   const ticket=await prisma.armoryTicket.findUniqueOrThrow({where:{id:run.ticketId}});
-   assert.equal(ticket.expiresAt.toISOString(),mineTicketExpiry(now).toISOString());
-   const snap=JSON.parse(ticket.rewardSnapshot);assert.equal(snap.reward.name,run.reward?.name);assert.equal(snap.passType,'BRONZE');
-   assert.equal((await redeemGuess36Ticket(ticket.id,now)).status,'REDEEMED');assert.equal((await redeemGuess36Ticket(ticket.id,now)).status,'REDEEMED');
-  } else {
-   assert.equal(run.ticketId,null);assert.equal(again.ticketId,null);
-   assert.ok(run.playTimeCredit);assert.equal(run.playTimeCredit.minutes,run.reward?.value);
-   assert.equal(run.playTimeCredit.expiresAt,mineTicketExpiry(now).toISOString());
-   assert.deepEqual(again.playTimeCredit,run.playTimeCredit);
-   assert.equal(await prisma.playTimeCredit.count({where:source}),1);
-   assert.equal(await prisma.armoryTicket.count({where:source}),0);
-  }
+  assert.ok(run.ticketId);assert.equal(again.ticketId,run.ticketId);
+  assert.equal(await prisma.armoryTicket.count({where:source}),1);
+  const ticket=await prisma.armoryTicket.findUniqueOrThrow({where:{id:run.ticketId}});
+  assert.equal(ticket.expiresAt.toISOString(),mineTicketExpiry(now).toISOString());
+  const snapshot=JSON.parse(ticket.rewardSnapshot);
+  assert.equal(snapshot.reward.name.toLowerCase(),run.reward?.name.toLowerCase());
+  assert.equal(snapshot.passType,target===5?'BRONZE':undefined);
+  assert.equal((await redeemGuess36Ticket(ticket.id,now)).status,'REDEEMED');
+  assert.equal((await redeemGuess36Ticket(ticket.id,now)).status,'REDEEMED');
   const inspect=await getMineState(u.id,now,run.id);assert.equal(inspect.run?.tiles.length,36);
  }
 });
@@ -147,14 +139,12 @@ test('practice starts stay closed and committed practice runs can finish without
   assert.equal(result.status, initialGreens === 1 ? 'COLLECTED' : 'COMPLETED');
   assert.ok(result.reward);
   assert.equal(result.ticketId, null);
-  assert.equal(result.playTimeCredit, undefined);
  }
  assert.equal(await prisma.armoryTicket.count({ where: { userId: user.id, source: 'GUESS_36' } }), 0);
- assert.equal(await prisma.playTimeCredit.count({ where: { userId: user.id, source: 'GUESS_36' } }), 0);
  assert.equal((await prisma.guess36Token.findUniqueOrThrow({ where: { id: paid.id } })).usedAt, null);
  const real = await start(user.id);
  assert.equal(real.practice, undefined);
- assert.ok((await collectMine(user.id, { runId: real.id, version: real.version }, now)).playTimeCredit);
+ assert.ok((await collectMine(user.id, { runId: real.id, version: real.version }, now)).ticketId);
  assert.equal((await getMineState(user.id, now)).eligibility.tokenCount, 0);
 });
 test('duplicate and conflicting reveals are serialized; collection races cannot duplicate awards',async()=>{
@@ -166,8 +156,7 @@ test('duplicate and conflicting reveals are serialized; collection races cannot 
  const final=(await getMineState(u.id,now,undefined,run.id)).run!;assert.ok(['COLLECTED','LOST'].includes(final.status));
  assert.equal((await getMineState(u.id,now)).run,null,'reload drops a finished run');
  const source={sourceRefId:run.id,source:'GUESS_36'};
- assert.equal(await prisma.playTimeCredit.count({where:source}),final.status==='COLLECTED'?1:0);
- assert.equal(await prisma.armoryTicket.count({where:source}),0);
+ assert.equal(await prisma.armoryTicket.count({where:source}),final.status==='COLLECTED'?1:0);
 });
 test('ownership, stale versions/dates, invalid positions and bounded persistent action limits',async()=>{
  const u=await player();const other=await owner();const run=await start(u.id);
@@ -183,44 +172,24 @@ test('ownership, stale versions/dates, invalid positions and bounded persistent 
 test('timeout rejects extra reveals and uses original deadline for expiry despite delayed recovery',async()=>{
  const u=await player();const run=await start(u.id);const late=new Date('2087-04-20T12:00:00+05:30');
  const result=await pick(u.id,run,1,late);assert.equal(result.status,'TIMED_OUT');assert.equal(result.greens,1);assert.equal(result.tiles.length,1);
- assert.equal(result.ticketId,null);assert.ok(result.playTimeCredit);
- const credit=await prisma.playTimeCredit.findUniqueOrThrow({where:{id:result.playTimeCredit.id}});
- assert.equal(credit.earnedAt.toISOString(),later(90).toISOString());
- assert.equal(credit.expiresAt.toISOString(),mineTicketExpiry(later(90)).toISOString());
+ assert.ok(result.ticketId);
+ const ticket=await prisma.armoryTicket.findUniqueOrThrow({where:{id:result.ticketId}});
+ assert.equal(ticket.claimedAt.toISOString(),later(90).toISOString());
+ assert.equal(ticket.expiresAt.toISOString(),mineTicketExpiry(later(90)).toISOString());
  const no=await player();const empty=await start(no.id,10);assert.equal((await collectMine(no.id,{runId:empty.id,version:empty.version},later(90))).reward,null);
 });
 
-test('wallet, counter quote, and direct counter redemption settle due runs without opening Guess 36', async () => {
- const walletOwner = await player();
- const walletRun = await start(walletOwner.id);
- assert.equal((await getPlayTimeBalance(walletOwner.id, later(89))).minutes, 0);
- const balances = await Promise.all([getPlayTimeBalance(walletOwner.id, later(91)), getPlayTimeBalance(walletOwner.id, later(91))]);
- assert.deepEqual(balances.map(balance => balance.minutes), [15, 15]);
- const walletCredit = await prisma.playTimeCredit.findUniqueOrThrow({ where: { source_sourceRefId: { source: 'GUESS_36', sourceRefId: walletRun.id } } });
- assert.equal(walletCredit.earnedAt.toISOString(), later(90).toISOString());
- assert.equal(walletCredit.expiresAt.toISOString(), mineTicketExpiry(later(90)).toISOString());
-
- const station = await prisma.station.create({ data: { name: 'Solo PS5', description: 'Fixture', specs: 'PS5', hourlyRate: 150 } });
- const admin = await prisma.user.create({ data: { name: 'Counter Staff', email: `${randomUUID()}@example.test`, password: 'fixture', role: 'ADMIN' } });
- const booking = (userId: string) => prisma.booking.create({ data: {
-   userId, stationId: station.id, date, startTime: '12:00', endTime: '13:00', duration: 1, totalPrice: 150, status: 'CHECKED_IN',
- } });
-
- const quotedOwner = await player();
- await start(quotedOwner.id);
- const quotedBooking = await booking(quotedOwner.id);
- assert.equal((await getCounterPlayTime(quotedBooking.id, later(91))).maxMinutes, 15);
-
- const redeemingOwner = await player();
- const redeemingRun = await start(redeemingOwner.id);
- const redeemingBooking = await booking(redeemingOwner.id);
- await assert.rejects(redeemCounterPlayTime(admin.id, redeemingBooking.id, 20, () => later(91)), { code: 'PLAY_TIME_BALANCE' });
- assert.equal(await prisma.playTimeCredit.count({ where: { source: 'GUESS_36', sourceRefId: redeemingRun.id } }), 0, 'a rejected redemption rolls back timeout settlement');
- const redeemed = await redeemCounterPlayTime(admin.id, redeemingBooking.id, 15, () => later(91));
- assert.equal(redeemed.usedMinutes, 15);
- assert.equal(redeemed.minutes, 0);
- assert.deepEqual(await redeemCounterPlayTime(admin.id, redeemingBooking.id, 15, () => later(91)), redeemed);
- assert.equal(await prisma.playTimeCredit.count({ where: { source: 'GUESS_36', sourceRefId: redeemingRun.id } }), 1);
+test('Vault settlement creates one ticket without opening Guess 36', async () => {
+ const user = await player();
+ const run = await start(user.id);
+ await guess36Progress(user.id, later(89));
+ assert.equal(await prisma.armoryTicket.count({ where: { source: 'GUESS_36', sourceRefId: run.id } }), 0);
+ await Promise.all([guess36Progress(user.id, later(91)), guess36Progress(user.id, later(91))]);
+ const tickets = await prisma.armoryTicket.findMany({ where: { source: 'GUESS_36', sourceRefId: run.id } });
+ assert.equal(tickets.length, 1);
+ assert.equal(tickets[0].claimedAt.toISOString(), later(90).toISOString());
+ assert.equal(tickets[0].expiresAt.toISOString(), mineTicketExpiry(later(90)).toISOString());
+ assert.equal(JSON.parse(tickets[0].rewardSnapshot).gamingMinutes, 15);
 });
 
 test('pause blocks new starts, preserves active rules, and state access recovers timeout',async()=>{
@@ -229,7 +198,7 @@ test('pause blocks new starts, preserves active rules, and state access recovers
  const state=await getMineState(u.id,later(91));assert.equal(state.run?.status,'TIMED_OUT');assert.equal(state.run?.reward?.value,30);
  assert.equal((await getMineState(u.id,later(92))).run,null,'timeout result is shown once, then a reload starts fresh');
  const replay=await getMineState(u.id,later(92),undefined,state.run!.id);
- assert.ok(state.run?.playTimeCredit);assert.deepEqual(replay.run?.playTimeCredit,state.run.playTimeCredit);
+ assert.ok(state.run?.ticket);assert.deepEqual(replay.run?.ticket,state.run.ticket);
 });
 test('cross-midnight runs keep deadline and resolve before the next day begins',async()=>{
  const u=await owner();const before=new Date('2087-04-16T23:59:40+05:30');
@@ -243,15 +212,15 @@ test('cross-midnight runs keep deadline and resolve before the next day begins',
  const next=await start(u.id,0,after);assert.notEqual(next.id,run.id);
 });
 
-test('owned recovery retains an older wallet credit without revealing the board',async()=>{
+test('owned recovery retains an older reward ticket without revealing the board',async()=>{
  const u=await owner();const other=await owner();const before=new Date('2087-06-01T23:59:40+05:30');
  await token(u.id,before);
  const run=await start(u.id,0,before);
  const after=new Date('2087-06-02T00:01:11+05:30');
  const resumed=await getMineState(u.id,after);assert.equal(resumed.run?.id,run.id);assert.equal(resumed.run?.status,'TIMED_OUT');assert.equal(resumed.run?.tiles.length,1);
  const recovered=await getMineState(u.id,after,undefined,run.id);
- assert.ok(resumed.run?.playTimeCredit);assert.deepEqual(recovered.run?.playTimeCredit,resumed.run.playTimeCredit);
- assert.equal(recovered.run?.ticketId,null);assert.equal(recovered.date,'2087-06-02');
+ assert.ok(resumed.run?.ticket);assert.deepEqual(recovered.run?.ticket,resumed.run.ticket);
+ assert.ok(recovered.run?.ticketId);assert.equal(recovered.date,'2087-06-02');
  await assert.rejects(()=>getMineState(other.id,after,undefined,run.id),/Run not found/);
  await assert.rejects(()=>getMineState(null,after,undefined,run.id),/Sign in/);
  await assert.rejects(()=>getMineState(u.id,after,run.id,run.id),/Choose recovery/);
@@ -273,11 +242,10 @@ test('already settled Mines time tickets keep their original redemption',async()
   rewardSnapshot:JSON.stringify({mode:'MINES',reward,rewardType:'GAMING_TIME',gamingMinutes:15,description:reward.name}),
  }});
  const recovered=await getMineState(u.id,now,undefined,run.id);
- assert.equal(recovered.run?.ticketId,ticket.id);assert.equal(recovered.run?.playTimeCredit,undefined);
+ assert.equal(recovered.run?.ticketId,ticket.id);
  assert.equal((await redeemGuess36Ticket(ticket.id,now)).status,'REDEEMED');
  const again=await collectMine(u.id,{runId:run.id,version:run.version},now);
  assert.equal(again.ticket?.status,'REDEEMED');
- assert.equal(await prisma.playTimeCredit.count({where:{source:'GUESS_36',sourceRefId:run.id}}),0);
 });
 test('legacy records stay readable and have no effect on token eligibility',async()=>{
  const u=await owner();const round=await prisma.guess36Round.upsert({where:{roundDate:date},create:{roundDate:date},update:{}});

@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Bomb, Check, Clock3, Flag, Gamepad2, Lock, Play, Sparkles, Ticket, Trophy } from 'lucide-react';
 import { GamePlayBalance, GamePlayExpiry } from './GamePlayBalance';
 import { RewardTicketCard } from './RewardTicketCard';
-import { PlayTimeReceipt } from './PlayTimeWallet';
 import { getExpeditionRewardTicketDisplay } from '@/lib/reward-ticket';
 import { InfoGuideButton } from './InfoGuideButton';
 import { InfoGuideModal } from './InfoGuideModal';
@@ -19,7 +18,7 @@ const guide = [
  { title: '1 token per play', description: 'Earn a token at a linked booking check-in or via the daily Google review link. Tokens expire at the end of the following day (IST). Your first tile uses the token that expires soonest and starts the 90-second timer.' },
  { title: 'Find loot. Choose when to collect.', description: '1 loot: 15 minutes. 2: 30 minutes. 3: 1 hour. 4: 2 hours. 5: Bronze Pass (10 hours), automatically collected. Each reward replaces the previous one.' },
  { title: 'Clear continues. K.O. ends the run.', description: 'Loot and clear tiles allow another pick on the same board. A K.O. loses your uncollected reward. Tile positions provide no clues.' },
- { title: 'Your time and reward', description: 'Time continues if you leave. At timeout, your current reward is secured. Extra Play Time expires at the end of the following IST day. Use it at the café counter for solo PS5 sessions. Bronze Pass activation follows existing pass rules.' },
+ { title: 'Your time and reward', description: 'Time continues if you leave. At timeout, your current reward is secured and confirmed when you reconnect. Redeem by the end of the following IST day; show the reward to staff. Bronze Pass activation follows existing pass rules.' },
 ];
 const RAIL = ['15m', '30m', '1h', '2h', 'Bronze'];
 const COUNT_COLORS = [
@@ -174,7 +173,6 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
  const ended = !!run && !active;
  const greens = run?.greens ?? 0;
  const lost = run?.status === 'LOST';
- const playTimeCredit = !lost && !run?.practice ? run?.playTimeCredit : undefined;
  const bronze = run?.status === 'COMPLETED';
  const timedOut = run?.status === 'TIMED_OUT';
  const outcome = !run ? 'idle' : active ? 'active' : lost ? 'lost' : run.reward ? 'secured' : 'empty';
@@ -338,15 +336,14 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
     {resultReward && !lost ? <div className={`${styles.resultValue} font-orbitron`}>
      <CountUp to={resultReward.num} animate={!!feedback?.secured} /><small>{resultReward.unit}</small>
     </div> : <h2 className={`${styles.resultTitle} font-orbitron`}>{lost ? 'Game Over' : 'No reward'}</h2>}
-    {!playTimeCredit && <p className={styles.resultCopy}>{lost
+    <p className={styles.resultCopy}>{lost
      ? lostStake ? <>You were holding <b>{shortReward(lostStake)}</b>. Collect earlier next time.</> : 'No loot found this time.'
      : run.practice && run.reward && !run.ticketId ? 'Practice rewards appear on this screen only.'
      : timedOut && run.reward ? 'Your reward was collected automatically when time ran out.'
      : run.reward ? run.ticket?.status === 'REDEEMED' ? 'Reward already redeemed.' : run.ticket && Date.parse(run.ticket.expiresAt) <= now ? 'Reward redemption deadline has passed.' : 'Added to your Reward Tickets. Show it to staff to redeem.'
-     : 'No reward found.'}</p>}
+     : 'No reward found.'}</p>
     {run.ticketId && !lost && <div className={styles.stub} data-fresh={feedback?.secured || undefined}><Ticket size={15} aria-hidden="true" /> Ticket printed{run.ticket?.expiresAt ? <> · redeem by {time(new Date(Date.parse(run.ticket.expiresAt) - 1).toISOString())} IST</> : null}</div>}
     <div className={styles.resultActions}>
-     {playTimeCredit && <PlayTimeReceipt credit={playTimeCredit} now={now} />}
      {available && state.enabled && <button type="button" className={`btn ${styles.cta}`} data-ready="true" disabled={busy || uncertain} onClick={start}>Play again with 1 token</button>}
      <div className={styles.resultLinks}>
       {run.ticketId && <button type="button" className="btn btn-secondary btn-sm" onClick={viewReward}>View ticket</button>}
@@ -366,7 +363,7 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
    </div>}
   </section>
 
-  {state.authenticated && (availableTickets.length > 0 || !!run?.ticketId) && <section id="mine-rewards" className={styles.ticketsPanel} aria-labelledby="mine-ticket-heading">
+  {state.authenticated && <section id="mine-rewards" className={styles.ticketsPanel} aria-labelledby="mine-ticket-heading">
    <header><span className={styles.eyebrow}>REWARDS</span><h2 id="mine-ticket-heading" ref={ticketHeading} tabIndex={-1} className="font-orbitron">Reward Tickets</h2></header>
    {availableTickets.length ? <div className={styles.ticketGrid}>
     {availableTickets.map(ticket => <div key={ticket.id} className={styles.ticketItem}><RewardTicketCard ticket={getExpeditionRewardTicketDisplay(ticket)} /></div>)}

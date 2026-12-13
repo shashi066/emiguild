@@ -15,7 +15,6 @@ import { happyPoolState, claimHappyTicket, configureHappyPool, applyHappyTicket,
 import { changeGuildReset, activateBankedReset } from '../../lib/guild-resets';
 import { readHappySettings } from '../../lib/happy-config';
 import { getAdminHappyTicketsReport } from '../../lib/admin-happy-tickets';
-import { getPlayTimeBalance } from '../../lib/play-time';
 import { rewardTransaction } from '../../lib/november';
 import { CUSTOMER_FEATURE_SETTING_KEYS } from '../../lib/customer-feature-visibility';
 
@@ -114,7 +113,7 @@ test('token expiry does not truncate a started run; historical draws can still u
   assert.match((await prisma.guess36Entry.findUniqueOrThrow({ where: { id: bonus.id } })).attemptKey, /^REVIEW:/);
 });
 
-test('Vault presents Guess 36 tokens and timeout minutes in the wallet', async () => {
+test('Vault presents Guess 36 tokens and individual timeout reward tickets', async () => {
   const u = await owner();
   await Promise.all(['daily_spin_enabled', 'tower_enabled', 'armory_enabled'].map(key => setting(key, 'false')));
   await grantGuessReviewBonus(u.id, '2087-04-15', now);
@@ -128,10 +127,10 @@ test('Vault presents Guess 36 tokens and timeout minutes in the wallet', async (
   assert.equal((await getVaultSummary(u.id, now)).pendingCount, 1);
   const afterTimeout = new Date(now.getTime() + 91_000);
   const finished = await getVaultState(u.id, afterTimeout);
-  assert.equal(await prisma.armoryTicket.count({ where: { source: 'GUESS_36', sourceRefId: run.id } }), 0);
-  assert.deepEqual(await getPlayTimeBalance(u.id, afterTimeout), {
-    minutes: 15, buckets: [{ minutes: 15, expiresAt: '2087-04-16T18:30:00.000Z' }],
-  });
+  const reward = await prisma.armoryTicket.findUniqueOrThrow({ where: { source_sourceRefId: { source: 'GUESS_36', sourceRefId: run.id } } });
+  assert.equal(JSON.parse(reward.rewardSnapshot).gamingMinutes, 15);
+  assert.equal(reward.expiresAt.toISOString(), '2087-04-16T18:30:00.000Z');
+  assert.ok(finished.items.some(item => item.sourceRef === 'ArmoryTicket:' + reward.id));
   assert.equal((await getVaultSummary(u.id, now)).pendingCount, 1, 'tokens and rewards share one actionable destination');
   assert.ok(!JSON.stringify(finished).includes('Happy Ticket'));
   await setting('armory_enabled', 'true');

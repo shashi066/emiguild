@@ -6,6 +6,7 @@ export function localAuthReturn(value: string | null): string | null {
   try {
     const url = new URL(value, RETURN_ORIGIN);
     if (url.origin !== RETURN_ORIGIN || url.pathname.startsWith('//')) return null;
+    if (url.pathname === '/signal-relay') url.pathname = '/balloon-pump';
     return url.pathname + url.search + url.hash;
   } catch {
     return null;

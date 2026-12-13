@@ -11,10 +11,10 @@ import type { CustomerFeatureVisibility } from '@/lib/customer-feature-visibilit
 import {
   Calendar, BookOpen, User, LogOut,
   LayoutDashboard, LogIn, UserPlus, Menu, X, Award, RotateCw,
-  Gamepad2, Trophy, Shield, Castle, Target, Tv, ShoppingBag, Ticket,
+  Gamepad2, Shield, Castle, Target, Tv, ShoppingBag, Ticket, PartyPopper,
 } from 'lucide-react';
 
-export function Navbar({ visibility }: { visibility: CustomerFeatureVisibility }) {
+export function Navbar({ visibility, signalRelayPilot = false }: { visibility: CustomerFeatureVisibility; signalRelayPilot?: boolean }) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const isAdmin = session?.user?.role === 'ADMIN';
@@ -26,12 +26,14 @@ export function Navbar({ visibility }: { visibility: CustomerFeatureVisibility }
       : pathname === path || pathname.startsWith(path + '/');
 
   const vaultLink = { href: '/vault', label: 'Vault', icon: <Shield size={15} /> };
+  const pilotLinks = signalRelayPilot ? [{ href: '/balloon-pump', label: 'Balloon Pump', icon: <PartyPopper size={15} /> }] : [];
   const existingNavLinks = [
     { href: '/',           label: 'Home',        icon: null },
     { href: '/book',       label: 'Book a Slot', icon: <Calendar size={15} /> },
     { href: '/passes',     label: 'Passes',      icon: <Award size={15} /> },
     { href: '/daily-spin', label: 'Guild Spin',   icon: <RotateCw size={15} /> },
     { href: '/guess-36', label: 'Guess 36',   icon: <Target size={15} /> },
+    ...pilotLinks,
     { href: '/draws',      label: '🎁 Guild Drop', icon: null },
     ...(session ? [vaultLink] : []),
     ...(session ? [{ href: '/my-bookings', label: 'My Bookings', icon: <BookOpen size={15} /> }] : []),
@@ -65,7 +67,7 @@ export function Navbar({ visibility }: { visibility: CustomerFeatureVisibility }
     { href: '/guess-36',  label: 'Guess 36',   icon: <Target size={15} /> },
     { href: '/daily-spin',  label: 'Guild Spin',  icon: <RotateCw size={15} /> },
     { href: '/draws',       label: '🎁 Guild Drop', icon: null },
-    { href: '/tournaments', label: 'Tournament',  icon: <Trophy size={15} /> },
+    ...pilotLinks,
     ...desktopAccountLinks.filter(link => link.href !== vaultLink.href),
   ];
 
@@ -93,7 +95,7 @@ export function Navbar({ visibility }: { visibility: CustomerFeatureVisibility }
                 </Link>
               </li>
             ))}
-            <SideQuestsMenu pathname={pathname} visibility={visibility} />
+            <SideQuestsMenu pathname={pathname} visibility={visibility} signalRelayPilot={signalRelayPilot} />
             {desktopAccountLinks.map((link) => (
               <li key={link.href}>
                 <Link

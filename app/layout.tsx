@@ -10,6 +10,7 @@ import { canUseAssistant } from '@/lib/assistant/access';
 import { EmiAssistant } from '@/components/assistant/EmiAssistant';
 import type { CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 import { getCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
+import { isSignalRelayEnabled } from '@/lib/signal-relay-pilot';
 
 export const metadata: Metadata = {
   title: {
@@ -63,7 +64,7 @@ export default async function RootLayout({
       <body>
         <SessionProvider session={session}>
           <HomeEntryProvider>
-            <div data-site-chrome="header"><Navbar visibility={visibility} /></div>
+            <div data-site-chrome="header"><Navbar visibility={visibility} signalRelayPilot={isSignalRelayEnabled()} /></div>
             <ActivityTracker />
             <main>{children}</main>
             <div data-site-chrome="assistant">

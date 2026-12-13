@@ -54,23 +54,27 @@ test('public help returns actual password guidance, an approved link and allowan
 });
 
 test('the assistant omits hidden customer features from its approved links and streamed answers', async () => {
-  const visibility = { emicRewards: false, happyTickets: false, watchParty: true };
+  const visibility = { emicRewards: false, happyTickets: false, watchParty: true, tournaments: false };
   const options = { visibility };
   const payload = publicHelpRequest('Where are the events?', [], options, 'test');
   assert.match(payload.instructions, /"href":"\/watch-party"/);
   assert.doesNotMatch(payload.instructions, /"href":"\/rewards"/);
+  assert.doesNotMatch(payload.instructions, /"href":"\/tournaments"/);
+  const shown = publicHelpRequest('Where are the events?', [], { visibility: { ...visibility, tournaments: true } }, 'test');
+  assert.match(shown.instructions, /"href":"\/tournaments"/);
 
   const f = fixture({
     knowledge: async () => options,
-    generate: async () => ({ content: 'See available events.', links: [PUBLIC_HELP_LINKS.rewards, PUBLIC_HELP_LINKS.watch, PUBLIC_HELP_LINKS.home] }),
+    generate: async () => ({ content: 'See available events.', links: [PUBLIC_HELP_LINKS.rewards, PUBLIC_HELP_LINKS.watch, PUBLIC_HELP_LINKS.tournaments, PUBLIC_HELP_LINKS.home] }),
   });
   const body = await (await f.handle(request({ message: 'Where are the events?' }))).text();
   assert.match(body, /"href":"\/watch-party"/);
   assert.doesNotMatch(body, /"href":"\/rewards"/);
+  assert.doesNotMatch(body, /"href":"\/tournaments"/);
 });
 
 test('personal help gives a visible Profile fallback when every suggested link is hidden', () => {
-  const visibility = { emicRewards: false, happyTickets: false, watchParty: false };
+  const visibility = { emicRewards: false, happyTickets: false, watchParty: false, tournaments: false };
   const answer = (linkIds: string[]) => parsePublicAnswer(JSON.stringify({
     scope: 'personal', answer: 'I read your account', linkIds,
   }), 'EMIGUILD_ONLY', visibility);

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
-  LayoutDashboard, BookOpen, Monitor, Users, CalendarDays,
+  LayoutDashboard, BookOpen, Monitor, Users, CalendarDays, Ticket,
   Gamepad2, ChevronRight, ChevronDown, UserPlus, Settings, Award, Gift, RotateCw, Trophy, Shield, Activity, Tv, Menu, X, Castle, CupSoda, Target, ShoppingBag, Search, Mail, CreditCard,
 } from 'lucide-react';
 
@@ -35,6 +35,7 @@ const NAV_GROUPS = [
     { href: '/admin/armory', label: 'Artifacts', icon: Shield },
     { href: '/admin/tower', label: 'Tower', icon: Castle },
     { href: '/admin/guess-36', label: 'Guess 36', icon: Target },
+    { href: '/admin/balloon-pump', label: 'Balloon Pump', icon: Ticket },
     { href: '/admin/draws', label: 'Guild Drop', icon: Gift },
     { href: '/admin/daily-spin', label: 'Guild Spin', icon: RotateCw },
     { href: '/admin/tournaments', label: 'Tournaments', icon: Trophy },

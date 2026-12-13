@@ -2,6 +2,7 @@ export const CUSTOMER_FEATURE_SETTING_KEYS = {
   emicRewards: 'show_emic_rewards',
   happyTickets: 'show_happy_tickets',
   watchParty: 'show_watch_party',
+  tournaments: 'show_tournaments',
 } as const;
 
 export type CustomerFeature = keyof typeof CUSTOMER_FEATURE_SETTING_KEYS;
@@ -11,6 +12,7 @@ export const CUSTOMER_FEATURE_LABELS: Record<CustomerFeature, string> = {
   emicRewards: 'EMIC Rewards',
   happyTickets: 'Happy Tickets',
   watchParty: 'Watch Party',
+  tournaments: 'Tournaments',
 };
 
 export function readCustomerFeatureVisibility(settings: Record<string, string | undefined>): CustomerFeatureVisibility {
@@ -18,6 +20,7 @@ export function readCustomerFeatureVisibility(settings: Record<string, string | 
     emicRewards: settings[CUSTOMER_FEATURE_SETTING_KEYS.emicRewards] === 'true',
     happyTickets: settings[CUSTOMER_FEATURE_SETTING_KEYS.happyTickets] === 'true',
     watchParty: settings[CUSTOMER_FEATURE_SETTING_KEYS.watchParty] === 'true',
+    tournaments: settings[CUSTOMER_FEATURE_SETTING_KEYS.tournaments] === 'true',
   };
 }
 
@@ -34,6 +37,7 @@ export function customerFeatureForHref(href: string | null | undefined, servingH
     if (path === '/rewards') return 'emicRewards';
     if (path === '/happy-tickets') return 'happyTickets';
     if (path === '/watch-party' || path.startsWith('/watch-party/')) return 'watchParty';
+    if (path === '/tournaments' || path.startsWith('/tournaments/')) return 'tournaments';
   } catch {
     return undefined;
   }

@@ -1,6 +1,5 @@
 import type { ExpeditionEligibility } from './guess-36-bonuses';
 import type { Guess36CounterReward } from './guess-36-types';
-import type { PlayTimeCreditReceipt } from './play-time-types';
 import { addIstDateDays, getIstDateKey, getIstMidnight } from './guess-36-clock';
 
 export type MineColor = 'GREEN' | 'RED' | 'YELLOW';
@@ -43,7 +42,6 @@ export function mineTicketExpiry(settledAt: Date) {
 
 export type MineRun = {
   id: string; date: string; status: MineStatus; version: number;
-  playTimeCredit?: PlayTimeCreditReceipt;
   practice?: true;
   startedAt: string; expiresAt: string; settledAt: string | null;
   tiles: { index: number; color: MineColor }[]; greens: number;

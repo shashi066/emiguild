@@ -8,6 +8,7 @@ export type MessagingSettings = {
 export type VaultItem = {
   id: string;
   kind: 'reward' | 'token' | 'forge' | 'spin' | 'progress';
+  ticketCode?: string;
   sourceRef: string;
   title: string;
   description: string;
@@ -46,7 +47,7 @@ export type GameProgress = {
   href: string;
   action: string;
 };
-export type AccountState = { userId: string; evaluatedAt: string; items: VaultItem[]; games: GameProgress[]; rewardsUnavailable?: boolean };
+export type AccountState = { userId: string; evaluatedAt: string; items: VaultItem[]; games: GameProgress[]; rewardsUnavailable?: boolean; balloonTokens?: { count: number; nextExpiry: string | null } };
 export type EmailCampaign = 'DIGEST' | 'COMEBACK';
 export type ActivityWindow = {
   start: string; end: string; spin: number; forge: number; guess36: number;

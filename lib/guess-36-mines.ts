@@ -6,7 +6,6 @@ import { receipt, saveReceipt, requestIdSchema, requireCurrentUser, RewardError 
 import { getMineEligibility, nextMineToken } from './guess-36-bonuses';
 import { getIstDateKey, getNextIstMidnight } from './guess-36-clock';
 import { serializeGuess36RewardTicket } from './guess-36';
-import { awardPlayTime, findPlayTimeCredit } from './play-time-credits';
 import { MINE_RULES, generateMineBoard, parseMineBoard, parseMineRevealed, mineReward, mineTicketExpiry, type MineRun, type MineState, type MineStatus, type MineReward } from './guess-36-mines-rules';
 
 export const MINES_ENABLED_KEY = 'guess_36_mines_enabled';
@@ -37,12 +36,8 @@ async function ticketFor(tx: Tx, id: string) {
   return tx.armoryTicket.findUnique({ where: { source_sourceRefId: { source: SOURCE, sourceRefId: id } }, select: { id: true, status: true, expiresAt: true } });
 }
 async function readMineRun(db: Tx, entry: Entry, showBoard = false): Promise<MineRun> {
-  if (entry.mineStatus === 'ACTIVE' || !entry.mineReward) return publicMineRun(entry, null, showBoard);
-  const [ticket, credit] = await Promise.all([
-    ticketFor(db, entry.id),
-    findPlayTimeCredit(db, SOURCE, entry.id),
-  ]);
-  return { ...publicMineRun(entry, ticket, showBoard), ...(credit && { playTimeCredit: credit }) };
+  const ticket = entry.mineStatus === 'ACTIVE' || !entry.mineReward ? null : await ticketFor(db, entry.id);
+  return publicMineRun(entry, ticket, showBoard);
 }
 async function settle(tx: Tx, entry: Entry, status: Exclude<MineStatus, 'ACTIVE'>, at: Date): Promise<Entry> {
   if (entry.mineStatus !== 'ACTIVE') return entry;
@@ -52,14 +47,12 @@ async function settle(tx: Tx, entry: Entry, status: Exclude<MineStatus, 'ACTIVE'
   const changed = await tx.guess36Entry.updateMany({ where: { id: entry.id, mineStatus: 'ACTIVE', mineVersion: entry.mineVersion },
     data: { mineStatus: status, mineSettledAt: at, mineReward: reward ? JSON.stringify(reward) : null, mineVersion: { increment: 1 } } });
   if (changed.count !== 1) throw new RewardError('STALE_RUN', 'Your run changed. Check result.', 409);
-  if (reward?.type === 'GAMING_TIME' && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) {
-    await awardPlayTime(tx, { userId: entry.userId, source: SOURCE, sourceRefId: entry.id, minutes: reward.value!, earnedAt: at });
-  }
-  if (reward?.type === 'PASS' && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) await tx.armoryTicket.create({ data: { userId: entry.userId, setId: null,
+  if (reward && !entry.attemptKey.startsWith(PRACTICE_ATTEMPT_PREFIX)) await tx.armoryTicket.create({ data: { userId: entry.userId, setId: null,
     code: `G36-${crypto.randomBytes(9).toString('hex').toUpperCase()}`, source: SOURCE, sourceRefId: entry.id,
     claimDate: getIstDateKey(at), claimedAt: at, expiresAt: mineTicketExpiry(at),
     rewardSnapshot: JSON.stringify({ source: 'Guess 36 Guild Expedition', mode: 'MINES', reward,
-      rewardType: reward.type, passType: 'BRONZE', description: reward.name,
+      rewardType: reward.type, gamingMinutes: reward.type === 'GAMING_TIME' ? reward.value : undefined,
+      passType: reward.type === 'PASS' ? 'BRONZE' : undefined, description: reward.name,
       roundDate: entry.round.roundDate, greens, rulesVersion: rulesFor(entry).version }) } });
   return tx.guess36Entry.findUniqueOrThrow({ where: { id: entry.id }, include: { round: { select: { roundDate: true } } } });
 }

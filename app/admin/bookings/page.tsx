@@ -5,7 +5,7 @@ import {
   BookOpen, Search, CheckCircle, XCircle,
   AlertCircle, RefreshCw, Trash2, Globe, UserPlus, Phone, LogIn,
   Pencil, X, Gamepad2, Plus, Minus, Award, CupSoda, Trash,
-  IndianRupee, Ticket, Clock,
+  IndianRupee, Ticket,
 } from 'lucide-react';
 import {
   formatCurrency, formatDate, formatTime,
@@ -38,7 +38,6 @@ import { PendingRewardError, RewardRequestError, submitRewardRequest } from '@/l
 import { happyBookingProblem, readHappyConfig, type HappyConfig } from '@/lib/happy-ticket-rules';
 import bookingStyles from '@/components/admin/BookingHappyTicket.module.css';
 import AdminBookingModalShell from '@/components/admin/AdminBookingModalShell';
-import BookingSoloPlayTimeModal from '@/components/admin/BookingSoloPlayTimeModal';
 
 type Station = StationBookingProfile & { id: string; name: string; hourlyRate: number; minDuration: number; hasControllers: boolean };
 
@@ -52,10 +51,6 @@ type Booking = {
   endTime: string;
   duration: number;
   totalPrice: number;
-  soloMinutesApplied?: number;
-  soloDiscount?: number | null;
-  razorpayOrderId?: string | null;
-  razorpayPaymentId?: string | null;
   happyDiscount: number;
   happyRedemptions?: BookingHappyRedemption[];
   updatedAt: string;
@@ -1072,7 +1067,6 @@ export default function AdminBookingsPage() {
   const [cancelComment, setCancelComment] = useState('');
   const [editModal, setEditModal]         = useState<Booking | null>(null);
   const [fnbModal, setFnbModal]           = useState<Booking | null>(null);
-  const [playTimeModal, setPlayTimeModal] = useState<Booking | null>(null);
 
   const handleFnbSubtotalChange = useCallback((bookingId: string, subtotal: number) => {
     const nextSubtotal = Number.isFinite(subtotal) ? Math.max(0, subtotal) : 0;
@@ -1171,8 +1165,9 @@ export default function AdminBookingsPage() {
           const games = [
             ...(data.booking?.towerTokenGranted ? ['Tower'] : []),
             ...(data.booking?.guess36TokenGranted ? ['Guess 36'] : []),
+            ...(data.booking?.balloonTokenGranted ? ['Balloon Pump'] : []),
           ];
-          setNotice({ text: games.length ? `Checked in. ${games.join(' and ')} ${games.length === 1 ? 'token' : 'tokens'} added.` : 'Checked in.', success: true });
+          setNotice({ text: games.length ? `Checked in. ${new Intl.ListFormat('en').format(games)} ${games.length === 1 ? 'token' : 'tokens'} added.` : 'Checked in.', success: true });
         }
         return true;
       }
@@ -1243,9 +1238,6 @@ export default function AdminBookingsPage() {
           onClose={() => setFnbModal(null)}
           onSubtotalChange={handleFnbSubtotalChange}
         />
-      )}
-      {playTimeModal?.user && (
-        <BookingSoloPlayTimeModal bookingId={playTimeModal.id} customerName={playTimeModal.user.name} onClose={() => setPlayTimeModal(null)} onApplied={() => void fetchBookings()} />
       )}
 
       <div className="page-header">
@@ -1380,16 +1372,9 @@ export default function AdminBookingsPage() {
                 const transitions = STATUS_TRANSITIONS[b.status] ?? [];
                 const isBusy      = updatingId === b.id;
                 const isOffline   = b.bookingType === 'OFFLINE';
-                const soloMinutesApplied = b.soloMinutesApplied ?? 0;
-                const canEdit     = !soloMinutesApplied && !['CHECKED_IN', 'CANCELLED'].includes(b.status);
+                const canEdit     = !['CHECKED_IN', 'CANCELLED'].includes(b.status);
                 const usedPass    = b.passHoursDeducted > 0;
                 const passLabel   = b.userPass?.passType ? `${b.userPass.passType} Pass` : 'Pass';
-                const station = stations.find(station => station.id === b.stationId);
-                const canUseSoloMinutes = b.status === 'CHECKED_IN' && b.paymentStatus === 'UNPAID'
-                  && !b.razorpayOrderId && !b.razorpayPaymentId && b.totalPrice > 0
-                  && b.user && station?.bookingProfile === 'STANDARD' && station.hasControllers
-                  && b.extraControllers === 0 && b.controllerCharge === 0
-                  && !usedPass && !b.userPass && !b.appliedBenefitType && !b.happyDiscount && !b.discount;
                 const fnbActionLabel = b.fnbSubtotal > 0
                   ? formatCurrency(b.fnbSubtotal)
                   : b.status === 'CANCELLED'
@@ -1465,10 +1450,9 @@ export default function AdminBookingsPage() {
                         </div>
                       ) : (
                         <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
-                          {b.paymentStatus === 'PAID' ? '✓ Paid' : soloMinutesApplied && b.soloDiscount === null ? 'Recorded charge' : soloMinutesApplied && b.totalPrice === 0 ? 'No gaming charge due' : 'At counter'}
+                          {b.paymentStatus === 'PAID' ? '✓ Paid' : 'At counter'}
                         </div>
                       )}
-                      {soloMinutesApplied > 0 && <div className={bookingStyles.badge}><Clock size={12} aria-hidden="true" /> Play time applied · {soloMinutesApplied} min {b.soloDiscount ? <span>−{formatCurrency(b.soloDiscount)}</span> : null}</div>}
                       {(b.happyRedemptions ? b.happyRedemptions.some(r => r.status === 'APPLIED') : b.happyDiscount > 0) ? <div className={bookingStyles.badge}><Ticket size={12} aria-hidden="true" /> Happy Ticket · 1 hour free <span>−{formatCurrency(b.happyDiscount)}</span></div> : !!b.happyRedemptions?.length && <small className={bookingStyles.removed}>Happy Ticket · Removed</small>}
                       {b.appliedBenefitType && (
                         <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', fontWeight: 700, color: '#4ade80' }}>
@@ -1522,11 +1506,6 @@ export default function AdminBookingsPage() {
                         >
                           <CupSoda size={13} aria-hidden="true" /> {fnbActionLabel}
                         </button>
-                        {(canUseSoloMinutes || (soloMinutesApplied > 0 && b.user)) && (
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPlayTimeModal(b)} disabled={isBusy}>
-                            <Clock size={13} aria-hidden="true" /> Extra Play Time
-                          </button>
-                        )}
                         {transitions.includes('CONFIRMED') && (
                           <button className="btn btn-success btn-sm" onClick={() => handleStatusChange(b.id, 'CONFIRMED')} disabled={isBusy} id={`confirm-${b.id}`}>
                             <CheckCircle size={13} /> Confirm
@@ -1542,9 +1521,9 @@ export default function AdminBookingsPage() {
                             <XCircle size={13} /> Cancel
                           </button>
                         )}
-                        {!soloMinutesApplied && <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(b.id)} disabled={isBusy} id={`delete-${b.id}`} style={{ color: 'var(--color-accent-danger)' }}>
+                        <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(b.id)} disabled={isBusy} id={`delete-${b.id}`} style={{ color: 'var(--color-accent-danger)' }}>
                           <Trash2 size={13} />
-                        </button>}
+                        </button>
                       </div>
                     </td>
                   </tr>

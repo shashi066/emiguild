@@ -564,16 +564,15 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
         claimTowerReward(owner.id, first.attemptId, claimNow),
         claimTowerReward(owner.id, first.attemptId, claimNow),
       ]);
-      assert.equal(claim.ticket, null);
-      assert.ok(claim.playTimeCredit);
-      assert.equal(claim.playTimeCredit.minutes, 10);
-      assert.equal(claim.playTimeCredit.expiresAt, '2030-08-21T18:30:00.000Z');
+      assert.ok(claim.ticket);
+      assert.equal(JSON.parse(claim.ticket.rewardSnapshot).gamingMinutes, 10);
+      assert.equal(claim.ticket.expiresAt.toISOString(), consumed.token.expiresAt.toISOString());
       const claimHistory = await getTowerAdminHistory({ query: owner.email, status: 'REWARD_CLAIMED', now: claimNow });
       assert.equal(claimHistory.items[0]?.claimedRewardName, '10 Minutes Gaming');
-      assert.equal(claimHistory.items[0]?.rewardTicket, null);
-      assert.deepEqual(retry.playTimeCredit, claim.playTimeCredit);
+      assert.equal(claimHistory.items[0]?.rewardTicket?.id, claim.ticket.id);
+      assert.equal(retry.ticket.id, claim.ticket.id);
       const lateRetry = await claimTowerReward(owner.id, first.attemptId, consumed.token.expiresAt);
-      assert.deepEqual(lateRetry.playTimeCredit, claim.playTimeCredit);
+      assert.equal(lateRetry.ticket.id, claim.ticket.id);
       assert.equal(claim.attempt.status, 'CLAIMED');
       assertTerminalReveal(claim.attempt);
       const recoveredClaim = await getTowerCurrent(owner.id, baseNow, { recoveryAttemptId: first.attemptId });
@@ -611,7 +610,7 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       assert.equal(refreshedClaim.attempt, null);
       assert.deepEqual(
         new Set(refreshedClaim.rewardTickets.map((ticket) => ticket.id)),
-        new Set([secondVisibleTicket.id]),
+        new Set([claim.ticket.id, secondVisibleTicket.id]),
       );
       assert.ok(refreshedClaim.rewardTickets.every((ticket) => {
         assert.deepEqual(Object.keys(ticket).sort(), ['expiresAt', 'id', 'reward']);
@@ -619,8 +618,7 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       }));
       assert.equal(refreshedClaim.rewardTickets.some((ticket) => ticket.id === expiredTowerTicket.id), false);
       const claimSource = { source: 'TOWER', sourceRefId: first.attemptId };
-      assert.equal(await prisma.playTimeCredit.count({ where: claimSource }), 1);
-      assert.equal(await prisma.armoryTicket.count({ where: claimSource }), 0);
+      assert.equal(await prisma.armoryTicket.count({ where: claimSource }), 1);
 
       const beforeExpiry = new Date(secondVisibleTicket.expiresAt.getTime() - 1);
       assert.equal((await redeemArmoryTicket(secondVisibleTicket.id, beforeExpiry)).status, 'REDEEMED');
@@ -712,7 +710,6 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       assert.equal((await getTowerCurrent(owner.id, baseNow, { recoveryAttemptId: attempt.attemptId })).attempt, null);
       await assert.rejects(() => claimTowerReward(lossUser.id, attempt.attemptId, baseNow), TowerError);
       assert.equal(await prisma.armoryTicket.count({ where: { source: 'TOWER', sourceRefId: attempt.attemptId } }), 0);
-      assert.equal(await prisma.playTimeCredit.count({ where: { source: 'TOWER', sourceRefId: attempt.attemptId } }), 0);
       assert.notEqual((await startTowerAttempt(lossUser.id, baseNow)).attemptId, attempt.attemptId);
     });
 
@@ -746,7 +743,6 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       assert.ok(completion.ticket);
       assert.equal(JSON.parse(completion.ticket.rewardSnapshot).rewardType, 'PASS');
       assert.equal(JSON.parse(completion.ticket.rewardSnapshot).description, 'Bronze Pass');
-      assert.equal(completion.playTimeCredit, null);
       const replay = await claimTowerReward(completeUser.id, attempt.attemptId, completeDeadline);
       assert.equal(replay.ticket?.id, completion.ticket.id);
       const historyQuery = { query: completeUser.email, status: 'REWARD_CLAIMED', now: completeDeadline };

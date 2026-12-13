@@ -2,10 +2,11 @@
 
 import { TournamentRouteLoader, TournamentLoadError, useTournamentLoading } from '@/components/TournamentLoadingBoundary';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Search } from 'lucide-react';
+import { useTournamentFetch } from '../../TournamentVisibilityBoundary';
 
 interface Player {
   id: string;
@@ -24,13 +25,12 @@ export default function PlayersPage() {
   useTournamentLoading(loading);
   const [search, setSearch] = useState('');
 
-  useEffect(() => { fetchPlayers(); }, [id]);
-
-  async function fetchPlayers() {
+  const tournamentFetch = useTournamentFetch();
+  const fetchPlayers = useCallback(async () => {
     setLoading(true);
     setLoadError(false);
     try {
-      const res = await fetch(`/api/tournaments/${id}/players`);
+      const res = await tournamentFetch(`/api/tournaments/${id}/players`);
       if (!res.ok) throw new Error('Tournament request failed');
       const data = await res.json();
       setPlayers(data.players || []);
@@ -39,7 +39,9 @@ export default function PlayersPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [id, tournamentFetch]);
+
+  useEffect(() => { void fetchPlayers(); }, [fetchPlayers]);
 
   const filtered = players.filter((p) =>
     p.name.toLowerCase().includes(search.toLowerCase())

@@ -73,9 +73,10 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
             tiles, greens, reward: color === 'RED' || !greens ? null : state.rules.rewards[greens - 1], nextReward: state.rules.rewards[greens] ?? null, ticketId: null, ticket: null,
           } };
         } else if (pathname.endsWith('/collect')) {
+          const ticket = { id: `ui-ticket-${runSequence}`, status: 'UNUSED', expiresAt: new Date(Date.parse(original.nextDayAt) + 86400000).toISOString() };
           state = { ...state, run: { ...state.run, status: 'COLLECTED', version: state.run.version + 1, settledAt: at, nextReward: null,
-            playTimeCredit: { id: 'ui-credit', minutes: state.run.reward.value, expiresAt: original.nextDayAt },
-          } };
+            ticketId: ticket.id, ticket,
+          }, rewardTickets: [{ id: ticket.id, expiresAt: ticket.expiresAt, reward: state.run.reward }, ...state.rewardTickets] };
         } else throw Error('Unexpected game request: ' + pathname);
         return route.fulfill(json({ run: state.run, serverNow: at, eligibility: state.eligibility }));
       });
@@ -201,9 +202,12 @@ async function assertCountRoll(counter, color, previousCount, reducedMotion = fa
         assert.equal(await countRolls(remaining).count(), 0);
         assert.equal(await page.getByText('TIME LEFT', { exact: true }).count(), 0);
         assert.equal(await page.getByText('FINAL REWARD', { exact: true }).count(), 0);
-        const balance = page.getByRole('link', { name: 'View balance', exact: true });
-        assert.equal(await balance.count(), 1);
-        assert.equal(await balance.getAttribute('href'), '/vault#solo-play-time');
+        const viewTicket = page.getByRole('button', { name: 'View ticket', exact: true });
+        assert.equal(await viewTicket.count(), 1);
+        await viewTicket.click();
+        await page.getByRole('heading', { name: 'Reward Tickets', exact: true }).waitFor();
+        assert.equal(await page.getByRole('article', { name: 'Gaming Time: 30 min', exact: true }).count(), 1);
+        assert.equal(await page.getByRole('link', { name: 'View balance', exact: true }).count(), 0);
         await page.getByRole('button', { name: 'Play again with 1 token', exact: true }).click();
         await assertRemaining(remaining, 5, 5, 26);
         assert.equal(await countRolls(remaining).count(), 0);

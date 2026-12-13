@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
+import { lifecycleJson } from '@/lib/lifecycle/http';
 import { encryptPhone } from '@/lib/crypto';
+import { canReadTournaments, tournamentHiddenResponse } from '@/lib/tournament-visibility';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  if (!await canReadTournaments()) return tournamentHiddenResponse();
   const { id } = await params;
   const players = await prisma.tournamentPlayer.findMany({
     where: { tournamentId: id },
@@ -15,7 +18,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     phone: encryptPhone(p.phone)
   }));
   
-  return NextResponse.json({ players: encryptedPlayers });
+  return lifecycleJson({ players: encryptedPlayers });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

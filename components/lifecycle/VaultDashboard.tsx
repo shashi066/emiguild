@@ -4,13 +4,12 @@ import { VaultRouteLoader } from '@/components/VaultLoadingBoundary';
 import { ExpeditionReviewButton } from '@/components/ExpeditionReviewButton';
 import { GamePlayExpiry } from '@/components/GamePlayBalance';
 import { TowerReviewButton } from '@/components/TowerReviewButton';
-import { ArrowRight, Castle, Check, Flame, Gift, Hammer, RotateCw, Target, User, Shield, Footprints, HardHat, Hand, ChevronRight } from 'lucide-react';
+import { ArrowRight, Castle, Check, Flame, Gift, Hammer, PartyPopper, RotateCw, Target, User, Shield, Footprints, HardHat, Hand, ChevronRight } from 'lucide-react';
 import { AccountState, GameProgress, orderVaultItems, formatVaultTime } from '@/lib/lifecycle/rules';
 import { selectNextUnlock, selectVaultAction } from '@/lib/lifecycle/vault-presentation';
 import { NEXT_PLAY_EXPIRY_LABEL } from '@/lib/game-play-balance';
 import styles from './vault.module.css';
 import { VaultSpinProgress } from '@/components/rewards/VaultSpinProgress';
-import { PlayTimeWallet, SOLO_PLAY_TIME_ANCHOR } from '@/components/PlayTimeWallet';
 
 const icons = { guess36: Target, spin: RotateCw, artifacts: Hammer, tower: Castle, 'guild-drop': Gift };
 function Action({ href, children, primary = false }: { href: string; children: React.ReactNode; primary?: boolean }) {
@@ -106,25 +105,39 @@ export function VaultDashboard({ state, loading, error, refresh, now, onDailyAct
   const games = state?.games ?? [];
   const byId = (id: GameProgress['id']) => games.find((game) => game.id === id);
   const spin = byId('spin'), artifacts = byId('artifacts'), tower = byId('tower');
+  const expedition = byId('guess36')?.facts?.expedition;
+  const balloon = state?.balloonTokens;
+  const available = (count: number, expiry: string | null) => expiry && Date.parse(expiry) <= now.getTime() ? '—' : count;
   const action = selectVaultAction(games, now), unlock = selectNextUnlock(games);
   const rewards = state ? orderVaultItems(state.items, now).filter((item) => item.kind === 'reward') : [];
   const stats = [
     { game: 'tower', label: 'Tower plays left', value: tower?.facts?.tokenExpiries?.filter((at) => Date.parse(at) > now.getTime()).length, Icon: Castle, failed: tower?.status === 'error' },
+    ...(expedition?.enabled ? [{ game: 'guess36', label: 'Guess 36 plays left', value: available(expedition.tokenCount, expedition.nextTokenExpiresAt), Icon: Target, failed: false }] : []),
+    ...(balloon ? [{ game: 'balloon', label: 'Balloon plays left', value: available(balloon.count, balloon.nextExpiry), Icon: PartyPopper, failed: false }] : []),
     { game: 'spin', label: spin?.facts?.legendary?.enabled ? 'Legendary Streak' : 'Day Streak', value: spin?.facts?.legendary?.enabled ? spin.facts.legendary.current : spin?.progress?.current, Icon: Flame, failed: spin?.status === 'error' },
     { game: 'artifacts', label: 'Artifacts', value: artifacts?.facts?.ownedArtifacts, Icon: Hammer, failed: artifacts?.status === 'error' },
   ];
   return <div className={styles.shell}>
     <header className={styles.header}><div><h1 id="vault-heading" tabIndex={-1}>Your Vault</h1><p>Everything you’ve earned at EmiGuild.</p></div><Link className={styles.profile} href="/profile" aria-label="Your profile"><User size={22} /></Link></header>
     <div className={styles.refresh}><button onClick={refresh} disabled={loading} aria-label="Refresh Vault"><RotateCw size={15} />{loading ? 'Refreshing…' : 'Refresh'}</button></div>
-    <div id={SOLO_PLAY_TIME_ANCHOR} className={styles.playTimeAnchor} tabIndex={-1}>
-      {state && <PlayTimeWallet refreshKey={state.evaluatedAt} />}
-    </div>
     {error && <div className={styles.card} role="alert"><p>{error}</p><button className="btn btn-secondary" onClick={refresh}>Try again</button></div>}
     {loading && !state && <VaultRouteLoader compact />}
     {state && <>
-      <section className={styles.stats} aria-label="Your account totals">{stats.map(({ game, label, value, Icon, failed }) => <div key={label} data-game={game}><Icon aria-hidden="true" /><strong>{failed ? '—' : value ?? 0}</strong><span>{label}{failed && <small>Unavailable</small>}</span></div>)}</section>
+      <section className={styles.stats} data-count={stats.length} aria-label="Your account totals">{stats.map(({ game, label, value, Icon, failed }) => <div key={label} data-game={game}><Icon aria-hidden="true" /><strong>{failed ? '—' : value ?? 0}</strong><span>{label}{failed && <small>Unavailable</small>}</span></div>)}</section>
       {state.rewardsUnavailable && <p role="alert" className={styles.secondary}>Rewards are temporarily unavailable. Refresh to try again.</p>}
-      {rewards.length > 0 && <section className={styles.rewardGrid} aria-label="Available rewards">{rewards.map((reward) => <article className={styles.reward} data-game={games.find((game) => game.href === reward.href)?.id} key={reward.id}><Gift size={30} /><div><p className={styles.eyebrow}>Reward unlocked</p><h2>{reward.description}</h2><p>{reward.title}</p><p className={styles.helper}>Available until <VaultTime value={reward.validUntil} /></p><Action href={reward.href} primary>{reward.action}</Action></div></article>)}</section>}
+      {rewards.length > 0 && <section className={styles.rewardGrid} aria-label="Available rewards">{rewards.map((reward) => (
+        <article className={styles.reward} data-game={games.find((game) => game.href === reward.href)?.id} key={reward.id}>
+          <Gift size={30} />
+          <div>
+            <p className={styles.eyebrow}>Reward unlocked</p>
+            <h2>{reward.description}</h2>
+            <p>{reward.title}</p>
+            <p className={styles.helper}>Available until <VaultTime value={reward.validUntil} /></p>
+            {reward.ticketCode && <p>Show staff this code <strong style={{ userSelect: 'all' }}>{reward.ticketCode}</strong></p>}
+            {reward.href !== '/vault' && <Action href={reward.href} primary>{reward.action}</Action>}
+          </div>
+        </article>
+      ))}</section>}
       {unlock && <Link href={unlock.game.href} className={styles.unlock} data-game={unlock.game.id}><Gift size={40} aria-hidden="true" /><div><p className={styles.eyebrow}>Next unlock</p><h2>{unlock.game.id === 'artifacts' ? unlock.needsEquipment ? `Equip your four ${unlock.title} pieces` : `You’re ${unlock.missingOwned} artifact${unlock.missingOwned === 1 ? '' : 's'} away from ${unlock.title}` : unlock.id === 'spin-legendary' ? (unlock.current >= 29 ? 'Legendary on your next eligible spin' : `${unlock.total - unlock.current} more consecutive spins to Legendary`) : `${unlock.total - unlock.current} more consecutive spins to your milestone`}</h2><p>Reward: {unlock.reward}</p></div><ChevronRight aria-hidden="true" /></Link>}
       {action && <section><h2 className={styles.sectionTitle}>Today’s action</h2><article className={styles.hero} data-game={action.game.id}><CardHeader game={action.game} /><p>{action.game.summary}</p>{action.game.id === 'guess36' && <><GuessPicks game={action.game} /><Details game={action.game} /><ExpeditionReview game={action.game} refresh={refresh} /></>}<Deadline game={action.game} />{(action.game.id === 'spin' || action.game.id === 'artifacts') && action.game.facts?.dailyAvailable && action.label !== 'Exchange completed set' ? <button type="button" className={styles.primaryButton} disabled={dailyActionBusy} onClick={() => onDailyAction(action.game.id === 'spin' ? 'spin' : 'forge')}>{action.label}<ArrowRight size={18} aria-hidden="true" /></button> : <Action href={action.game.href} primary>{action.label}</Action>}</article></section>}
       <section><h2 className={styles.sectionTitle}>Today</h2><div className={styles.grid}>{spin && <DailyGameCard game={spin} now={now} onDailyAction={onDailyAction} dailyActionBusy={dailyActionBusy} />}{artifacts && <DailyGameCard game={artifacts} now={now} onDailyAction={onDailyAction} dailyActionBusy={dailyActionBusy} />}{byId('guess36') && action?.game.id !== 'guess36' && <OverviewCard game={byId('guess36')!} now={now} refresh={refresh} />}</div></section>

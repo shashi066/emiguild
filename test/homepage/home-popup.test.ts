@@ -76,6 +76,8 @@ test('popup destinations recognize feature URLs on the current preview host', ()
   assert.equal(customerFeatureForHref(`https://${host}.example.org/rewards`, host), undefined);
   assert.equal(customerFeatureForHref('https://external.example.org/rewards', host), undefined);
   assert.equal(customerFeatureForHref('https://emiguild.in/rewards', host), 'emicRewards');
+  assert.equal(customerFeatureForHref(`https://${host}/tournaments/fixture/bracket?source=popup`, host), 'tournaments');
+  assert.equal(customerFeatureForHref('/admin/tournaments', host), undefined);
   assert.equal(customerFeatureForHref('/book?station=psvr2&package=trial', host), undefined);
 });
 

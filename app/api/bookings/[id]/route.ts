@@ -69,15 +69,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const isAdmin = session.user.role === 'ADMIN';
   if (!isOwner && !isAdmin) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-  const soloRedemption = ['CHECKED_IN', 'COMPLETED'].includes(booking.status)
-    ? await prisma.playTimeRedemption.findUnique({ where: { bookingId: id }, select: { minutes: true, soloDiscount: true } })
-    : null;
   return NextResponse.json({
-    booking: {
-      ...booking,
-      customerPhone: encryptPhone(booking.customerPhone),
-      ...(soloRedemption && { soloMinutesApplied: soloRedemption.minutes, soloDiscount: soloRedemption.soloDiscount }),
-    },
+    booking: { ...booking, customerPhone: encryptPhone(booking.customerPhone) },
   });
 }
 
@@ -175,9 +168,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         if (currentBooking.status === 'CANCELLED') {
           return tx.booking.findUniqueOrThrow({ where: { id }, include });
         }
-        if (await tx.playTimeRedemption.findUnique({ where: { bookingId: id }, select: { bookingId: true } })) {
-          throw new BookingUpdateError('This booking cannot be cancelled after Extra Play Time is applied.', 409, 'SOLO_MINUTES_APPLIED');
-        }
         if (!['PENDING', 'CONFIRMED'].includes(currentBooking.status)) {
           throw new BookingUpdateError(
             'Only pending or confirmed bookings can be cancelled.',
@@ -225,9 +215,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         })
       : await runSerializableTransaction(async (tx) => {
           await requireCurrentUser(session.user.id, tx, true);
-          if (result.data.status !== 'COMPLETED' && await tx.playTimeRedemption.findUnique({ where: { bookingId: id }, select: { bookingId: true } })) {
-            throw new BookingUpdateError('This booking cannot be reopened after Extra Play Time is applied.', 409, 'SOLO_MINUTES_APPLIED');
-          }
           return tx.booking.update({ where: { id }, data: updateData, include });
         });
 
@@ -628,9 +615,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       });
       if (!booking) throw new BookingUpdateError('Booking not found', 404);
       if (await tx.happyRedemption.findFirst({ where: { bookingId: id } })) throw new BookingUpdateError('Cancel Happy Ticket bookings instead of deleting their history.', 409);
-      if (await tx.playTimeRedemption.findUnique({ where: { bookingId: id }, select: { bookingId: true } })) {
-        throw new BookingUpdateError('Keep this booking record because Extra Play Time was applied.', 409, 'SOLO_MINUTES_APPLIED');
-      }
 
       if (
         ['PENDING', 'CONFIRMED'].includes(booking.status)
@@ -663,7 +647,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (error instanceof RewardError) return rewardFailure(error);
     if (error instanceof BookingUpdateError) {
       return NextResponse.json(
-        { error: error.message, ...(error.code ? { code: error.code } : {}) },
+        { error: error.message },
         { status: error.status },
       );
     }

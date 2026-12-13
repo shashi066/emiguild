@@ -46,6 +46,7 @@ export function VaultClient() {
   useEffect(() => {
     if (!state) return;
     const deadlines = [
+      ...(state.balloonTokens?.nextExpiry ? [Date.parse(state.balloonTokens.nextExpiry)] : []),
       ...state.items.map((item) => Date.parse(item.validUntil)),
       ...state.games.flatMap((game) => {
         const expedition = game.facts?.expedition;

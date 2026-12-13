@@ -9,6 +9,7 @@ import { encryptNumber } from '@/lib/crypto';
 import { expireArmoryTradeListings } from '@/lib/armory-marketplace';
 import { getIstDateKey, getNextIstMidnight } from '@/lib/armory-clock';
 import { towerCheckInTokenData } from '@/lib/tower-check-in-token';
+import { grantBalloonCheckInToken } from './signal-relay';
 
 export const ARMORY_SLOTS = ['HEADGEAR', 'ARMOR', 'GLOVES', 'BOOTS'] as const;
 export type ArmorySlot = typeof ARMORY_SLOTS[number];
@@ -707,7 +708,7 @@ export async function checkInBooking(bookingId: string, actorId?: string) {
     const updated = alreadyCheckedIn ? booking : await tx.booking.update({
       where: { id: bookingId }, data: { status: 'CHECKED_IN', checkedInAt }, include: checkInBookingInclude,
     });
-    if (!updated.userId) return { ...updated, guess36TokenGranted: false, towerTokenGranted: false };
+    if (!updated.userId) return { ...updated, guess36TokenGranted: false, towerTokenGranted: false, balloonTokenGranted: false };
 
     if (firstCheckIn) {
       await tx.guess36Token.create({ data: {
@@ -722,7 +723,8 @@ export async function checkInBooking(bookingId: string, actorId?: string) {
       && !await tx.towerToken.findUnique({ where: { checkInId: updated.id }, select: { id: true } });
     if (canGrantTowerToken) await tx.towerToken.create({ data: towerToken });
 
-    return { ...updated, guess36TokenGranted: firstCheckIn, towerTokenGranted: canGrantTowerToken };
+    const balloonTokenGranted = firstCheckIn && await grantBalloonCheckInToken(tx, updated.userId, updated.id, checkedInAt);
+    return { ...updated, guess36TokenGranted: firstCheckIn, towerTokenGranted: canGrantTowerToken, balloonTokenGranted };
   });
 }
 
@@ -1127,7 +1129,7 @@ export async function redeemArmoryTicket(ticketId: string, now: Date = new Date(
   });
   if (!ticket) throw new Error('TICKET_NOT_FOUND');
   if (ticket.status === 'REDEEMED') throw new Error('TICKET_REDEEMED');
-  const expired = ticket.source === 'TOWER' || ticket.source === 'GUESS_36'
+  const expired = ticket.source === 'TOWER' || ticket.source === 'GUESS_36' || ticket.source === 'SIGNAL_RELAY'
     ? ticket.expiresAt.getTime() <= now.getTime()
     : ticket.claimDate !== getIstDateKey(now);
   if (expired) throw new Error('TICKET_EXPIRED');
