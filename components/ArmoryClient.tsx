@@ -394,6 +394,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     if (actionInFlightRef.current) return false;
     actionInFlightRef.current = true;
     const isForge = url.endsWith('/forge');
+    const withdrawing = url.startsWith('/api/armory/marketplace/');
     const forgeAnimation = new AbortController();
     if (isForge) forgeAnimationRef.current = forgeAnimation;
     const forgeStartedAt = performance.now();
@@ -414,10 +415,15 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
         ? await executeDailyReward('forge', session?.user?.id ?? '')
         : await (async () => {
           const res = await fetch(url, {
-            method: 'POST', headers: body ? { 'Content-Type': 'application/json' } : undefined,
+            method: withdrawing ? 'DELETE' : 'POST', headers: body ? { 'Content-Type': 'application/json' } : undefined,
             body: body ? JSON.stringify(body) : undefined,
           });
           const response = await readJson(res);
+          if (withdrawing && (res.ok || response.code === 'LISTING_CLOSED')) {
+            const refreshed = await fetch('/api/armory', { cache: 'no-store' });
+            if (!refreshed.ok) throw new Error('Refresh to check your inventory.');
+            return { state: await readJson(refreshed) };
+          }
           if (!res.ok) throw new Error(response.error || 'Artifacts action failed.');
           return response;
         })();
@@ -627,6 +633,12 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             </div>
             <small>{inventory.length} shown / {inventoryTotal} owned</small>
           </div>
+          {state?.withdrawal && (
+            <button type="button" className="armory-secondary" disabled={saving}
+              onClick={() => act(`/api/armory/marketplace/${encodeURIComponent(state.withdrawal.id)}`)}>
+              Return {state.withdrawal.name} to inventory
+            </button>
+          )}
           <ArtifactFilters rarityFilter={rarityFilter} slotFilter={slotFilter} setRarityFilter={setRarityFilter} setSlotFilter={setSlotFilter} />
           <ArtifactGrid
             inventory={inventory}

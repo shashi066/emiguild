@@ -77,6 +77,8 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
   const day = getIstDateKey(now);
   const previousDay = getIstDateKey(new Date(now.getTime() - 86_400_000));
   const grantKeys = [reviewKey(previousDay), reviewKey(day)];
+  const attemptsToday = [dailyAttemptKey(day), `balloon_daily_${day}`];
+  const attemptsYesterday = [dailyAttemptKey(previousDay), `balloon_daily_${previousDay}`];
   const rows = await db.rewardReceipt.findMany({
     where: { actorId: userId, OR: [
       { operation: { in: [REVIEW_OPERATION, TOKEN_OPERATION] }, requestId: { in: grantKeys } },
@@ -85,7 +87,7 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
       })),
       // The action receipt and token ledger share the same actor and transaction snapshot.
       ...(action ? [{ operation: PLAY_OPERATION, requestId: requestIdSchema.parse(action.requestId) }] : []),
-      { operation: ATTEMPT_OPERATION, requestId: { in: [dailyAttemptKey(day), `balloon_daily_${day}`] } },
+      { operation: ATTEMPT_OPERATION, requestId: { in: action ? attemptsToday : [...attemptsToday, ...attemptsYesterday] } },
     ] },
     select: { operation: true, requestId: true, response: true, createdAt: true, fingerprint: !!action },
   });
@@ -96,16 +98,18 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
     .map(row => ({ key: row.requestId, earnedAt: row.createdAt.getTime(), expiresAt: (JSON.parse(row.response) as { expiresAt: string }).expiresAt }))
     .filter(token => Date.parse(token.expiresAt) > now.getTime())
     .sort((left, right) => left.expiresAt.localeCompare(right.expiresAt) || left.earnedAt - right.earnedAt || left.key.localeCompare(right.key));
-  const claimed = rows.some(row => row.operation === ATTEMPT_OPERATION && !(JSON.parse(row.response) as { tokenGrant?: string }).tokenGrant
+  const claimed = rows.some(row => row.operation === ATTEMPT_OPERATION && attemptsToday.includes(row.requestId) && !(JSON.parse(row.response) as { tokenGrant?: string }).tokenGrant
     || row.operation === REVIEW_OPERATION && row.requestId === reviewKey(day));
-  return { tokens, replay, hasDailyAttempt, startedToday: rows.some(row => row.operation === ATTEMPT_OPERATION || row.operation === TOKEN_OPERATION && (JSON.parse(row.response) as {day?: string}).day === day),
+  return { tokens, replay, hasDailyAttempt,
+    startedYesterday: rows.some(row => row.operation === ATTEMPT_OPERATION && attemptsYesterday.includes(row.requestId)),
+    startedToday: rows.some(row => row.operation === ATTEMPT_OPERATION && attemptsToday.includes(row.requestId) || row.operation === TOKEN_OPERATION && (JSON.parse(row.response) as {day?: string}).day === day),
     review: { claimed, date: day, nextResetAt: getNextIstMidnight(now).toISOString(), serverNow: now.toISOString() } };
 }
 
 export async function getBalloonTokenBalance(userId: string, now: Date) {
   if (!isSignalRelayEnabled()) return undefined;
-  const { tokens, startedToday } = await readTokens(prisma, userId, now);
-  return { count: tokens.length, nextExpiry: tokens[0]?.expiresAt ?? null, startedToday };
+  const { tokens, startedToday, startedYesterday } = await readTokens(prisma, userId, now);
+  return { count: tokens.length, nextExpiry: tokens[0]?.expiresAt ?? null, startedToday, startedYesterday };
 }
 
 function latestRun(db: RelayDb, userId: string) {

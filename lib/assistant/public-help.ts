@@ -99,13 +99,9 @@ export const PUBLIC_ANSWER_FORMAT = {
   },
 };
 
-export type HelpVisibility = CustomerFeatureVisibility & { marketplace?: boolean };
+export type HelpVisibility = CustomerFeatureVisibility;
 
-export function isHelpLinkVisible(href: string, visibility: HelpVisibility) {
-  return href === PUBLIC_HELP_LINKS.marketplace.href
-    ? visibility.marketplace === true
-    : isCustomerFeatureHrefVisible(href, visibility);
-}
+export const isHelpLinkVisible = isCustomerFeatureHrefVisible;
 
 export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUILD_ONLY', visibility?: HelpVisibility): AssistantAnswer {
   const parsed = publicAnswerSchema.parse(JSON.parse(raw));

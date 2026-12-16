@@ -485,11 +485,18 @@ export function serializeArmoryActionResult(result: any) {
   };
 }
 
+async function currentListing(userId: string) {
+  const listing = await prisma.armoryTradeListing.findFirst({
+    where: { sellerId: userId, status: 'OPEN' },
+    select: { id: true, expiresAt: true, offeredArtifactId: true },
+  });
+  if (!listing || listing.expiresAt > new Date()) return listing;
+  await expireArmoryTradeListings({ sellerId: userId, listingId: listing.id });
+  return null;
+}
+
 export async function getArmoryState(userId: string) {
-  await Promise.all([
-    ensureArmoryDefaults(),
-    expireArmoryTradeListings({ sellerId: userId }),
-  ]);
+  const [, listing] = await Promise.all([ensureArmoryDefaults(), currentListing(userId)]);
   const serverNow = new Date();
   const today = getArmoryToday(serverNow);
   const [settings, user, sets, artifacts, inventory, loadout, todayClaim, tickets] = await Promise.all([
@@ -544,6 +551,9 @@ export async function getArmoryState(userId: string) {
 
   return {
     marketplaceEnabled: settings[MARKETPLACE_SETTING_KEYS.enabled] === 'true',
+    withdrawal: listing && settings[MARKETPLACE_SETTING_KEYS.enabled] !== 'true'
+      ? { id: listing.id, name: artifacts.find(item => item.id === listing.offeredArtifactId)?.name ?? 'artifact' }
+      : null,
     fusion: {
       enabled: settings.armory_fusion_enabled === 'true', odds: FUSION_ODDS, version: FUSION_VERSION,
       availableCopies: Object.fromEntries(inventory.map(row => [row.artifactId, Math.max(0, row.quantity - Object.values(equipped).filter(piece => piece?.id === row.artifactId).length)])),

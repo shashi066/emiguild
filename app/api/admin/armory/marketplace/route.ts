@@ -1,3 +1,5 @@
+import { invalidateAssistantKnowledge } from '@/lib/assistant/knowledge-cache';
+import { invalidateCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import {
@@ -43,6 +45,8 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
     const settings = await updateArmoryMarketplaceConfig(body);
+    invalidateCustomerFeatureVisibility();
+    invalidateAssistantKnowledge();
     return NextResponse.json({ settings }, {
       headers: { 'Cache-Control': 'no-store' },
     });

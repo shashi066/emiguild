@@ -5,6 +5,7 @@ import { createPublicChatHandler, generatePublicHelp, publicHelpRequest, type Pu
 import { PUBLIC_HELP_TOPICS, PUBLIC_HELP_LINKS, parsePublicAnswer } from '../../lib/assistant/public-help';
 import { assistantAllowance, recordAssistantUsage } from '../../lib/assistant/usage';
 import { assistantConfigUpdateSchema, encryptAssistantKey, decryptAssistantKey, getAssistantConfigSummary, getAssistantRuntimeConfig, saveAssistantConfig } from '../../lib/assistant/config';
+import { isCustomerFeatureHrefVisible, readCustomerFeatureVisibility } from '../../lib/customer-feature-visibility';
 import { loadPublicKnowledge } from '../../lib/assistant/public-knowledge';
 import { prisma } from '../../lib/prisma';
 import { PSVR2_PROMOTION_SETTING_KEY } from '../../lib/station-booking';
@@ -277,4 +278,13 @@ test('allowance resets at midnight IST and accounting uses the reserved day', as
     assert.equal(args.create.date, '2026-10-04'); return args.create;
   });
   await recordAssistantUsage('user:self', { inputTokens: 50 }, '2026-10-04');
+});
+
+test('restored assistant links respect the current exchange switch', () => {
+  const visibility = readCustomerFeatureVisibility({});
+  const href = PUBLIC_HELP_LINKS.marketplace.href;
+  assert.equal(isCustomerFeatureHrefVisible(href, visibility), false);
+  assert.equal(isCustomerFeatureHrefVisible(href, { ...visibility, marketplace: true }), true);
+  assert.equal(isCustomerFeatureHrefVisible(href, { ...visibility, marketplace: false }), false);
+  assert.equal(isCustomerFeatureHrefVisible(PUBLIC_HELP_LINKS.armory.href, visibility), true);
 });

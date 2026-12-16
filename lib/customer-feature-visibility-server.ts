@@ -8,10 +8,11 @@ const tag = 'customer-feature-visibility';
 
 const readVisibility = unstable_cache(async () => {
   const rows = await prisma.setting.findMany({
-    where: { key: { in: Object.values(CUSTOMER_FEATURE_SETTING_KEYS) } },
+    where: { key: { in: [...Object.values(CUSTOMER_FEATURE_SETTING_KEYS), 'armory_marketplace_enabled'] } },
     select: { key: true, value: true },
   });
-  return readCustomerFeatureVisibility(Object.fromEntries(rows.map(({ key, value }) => [key, value])));
+  const values = Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+  return { ...readCustomerFeatureVisibility(values), ...(values.armory_marketplace_enabled === 'true' && { marketplace: true }) };
 }, [tag], { tags: [tag], revalidate: 300 });
 
 export const getCustomerFeatureVisibility = cache(async () => {

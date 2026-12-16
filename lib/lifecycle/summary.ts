@@ -2,7 +2,20 @@ import { prisma } from '@/lib/prisma';
 import { getEffectiveSpinDate, normalizeSpinResetHour } from '@/lib/daily-spin';
 import { getMineEligibility } from '@/lib/guess-36-bonuses';
 import { artifactProgress } from './games';
-import { getBalloonPrompt } from '../game-prompts';
+import { readBalloonBalance } from '../game-prompts';
+import { isSignalRelaySettlementEnabled } from '../signal-relay-pilot';
+
+async function hasBalloonReward(userId: string, now: Date) {
+  const balance = await readBalloonBalance(userId, now);
+  if (balance?.count) return true;
+  if (balance && !balance.startedToday && !balance.startedYesterday) return false;
+  if (!isSignalRelaySettlementEnabled()) return false;
+  // Vault settles held minutes lazily. Home must only offer resumable rounds.
+  return Boolean(await prisma.signalRelayRun.findFirst({
+    where: { userId, status: 'ACTIVE', expiresAt: { gt: now }, ...(!balance && { settlesAt: { lte: now } }) },
+    select: { id: true },
+  }).catch(error => { console.error('Balloon reward lookup failed', error); return null; }));
+}
 
 // The badge needs actionable destinations, not streaks, match history or reward descriptions.
 export async function getVaultSummary(userId: string, now = new Date()) {
@@ -18,13 +31,13 @@ export async function getVaultSummary(userId: string, now = new Date()) {
     prisma.towerAttempt.findFirst({ where: { userId, status: { in: ['IN_PROGRESS', 'COMPLETED'] }, runExpiresAt: { gt: now }, token: { expiresAt: { gt: now } } }, select: { id: true } }),
     artifactProgress(userId, now, false),
     prisma.guess36Entry.findFirst({ where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE', mineExpiresAt: { gt: now } }, select: { id: true } }),
-    getBalloonPrompt(userId, now),
+    hasBalloonReward(userId, now),
   ]);
   const pending = new Set<string>(tickets.map((ticket) => ticket.source === 'TOWER' ? '/tower' : ticket.source === 'GUESS_36' ? '/guess-36' : ticket.source === 'SIGNAL_RELAY' ? '/balloon-pump' : '/armory'));
   if (values.daily_spin_enabled !== 'false' && !spin && loot) pending.add('/daily-spin');
   if (mineActive || (values.guess_36_mines_enabled === 'true' && eligibility.tokenCount > 0)) pending.add('/guess-36');
   if (values.tower_enabled !== 'false' && (token || attempt)) pending.add('/tower');
-  if (balloon.balloon) pending.add('/balloon-pump');
+  if (balloon) pending.add('/balloon-pump');
   if (artifacts.game.facts?.dailyAvailable || artifacts.game.facts?.canClaim) pending.add('/armory');
   return { pendingCount: pending.size };
 }

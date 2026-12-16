@@ -25,6 +25,7 @@ import {
 } from '../../lib/armory-marketplace';
 import {
   claimArmorySet,
+  getArmoryState,
   ensureArmoryDefaults,
   searchArmoryInventoryUsers,
 } from '../../lib/armory';
@@ -474,6 +475,8 @@ test('admin controls preserve listing snapshots and audit Gem adjustments', asyn
     assert.equal(userState.marketplaceEnabled, false);
     assert.deepEqual(userState.listings, []);
     assert.deepEqual(userState.history, []);
+    assert.equal((await getArmoryState(seller.id)).withdrawal?.id, listing.id);
+    assert.equal((await getArmoryState(buyer.id)).withdrawal, null);
 
     const adminState = await getArmoryMarketplaceAdminState({
       status: 'OPEN',

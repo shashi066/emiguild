@@ -31,6 +31,7 @@ async function run() {
     page.on('pageerror', error => errors.push(error.message));
     const station = { id: 'vr', name: 'PSVR2', bookingProfile: 'PSVR2', isActive: true,
       psvr2Rates: JSON.stringify({ trial: 150, standard: 300, extended: 600 }), hourlyRate: 600, minDuration: 0.25 };
+    const consoleStation = { id: 'console', name: 'PS5', isActive: true, hourlyRate: 150, minDuration: 1, position: 1 };
     let release;
     const firstLookup = new Promise(resolve => { release = resolve; });
     const dates = [];
@@ -38,7 +39,10 @@ async function run() {
       const url = new URL(route.request().url());
       if (route.request().method() !== 'GET') errors.push(url.pathname);
       if (url.pathname === '/book') return route.fulfill({ contentType: 'text/html', body: '<body></body>' });
-      if (url.pathname === '/api/stations') return route.fulfill({ json: { stations: [station] } });
+      if (url.pathname === '/api/stations') return route.fulfill({ json: { stations: [station, consoleStation] } });
+      if (url.pathname === '/api/happy-tickets') return route.fulfill({ json: { wallet: { tickets: [
+        { id: 'mine', status: 'CLAIMED', expiresAt: '2026-12-15T00:00:00Z', rulesSnapshot: '{}' },
+      ] } } });
       if (url.pathname === '/api/slots') {
         dates.push(url.searchParams.get('date'));
         await firstLookup;
@@ -74,6 +78,23 @@ async function run() {
     await page.locator('#book-next-btn').click();
     await page.getByText('Confirm Your Booking').waitFor();
     assert.deepEqual(dates, ['2026-12-13', '2026-12-13', '2026-12-14']);
+    for (const id of ['missing', 'mine']) {
+      await page.goto('https://booking.test/book?station=console&happyTicket=' + id);
+      await page.addScriptTag({ content: fixture.outputFiles.find(file => file.path.endsWith('.js')).text });
+      const selector = page.locator('#happy-booking-ticket');
+      await page.locator('.time-slot:enabled').first().click();
+      await selector.waitFor();
+      assert.equal(await selector.inputValue(), id === 'mine' ? id : '');
+      if (id === 'mine') await page.getByText('Pay normally instead').click();
+      await page.locator('#book-prev-btn').click();
+      await page.locator('.station-name').filter({ hasText: 'PSVR2' }).click();
+      await page.locator('.station-name').filter({ hasText: 'PS5' }).click();
+      await page.locator('#book-next-btn').click();
+      await page.locator('.time-slot:enabled').first().click();
+      await selector.waitFor();
+      assert.equal(await selector.inputValue(), '');
+      assert.equal(await page.getByText('Pay normally instead').count(), 0);
+    }
     assert.deepEqual(errors, []);
     console.log('Booking recovery passed: Back, draft resume, IST midnight and re-selection.');
   } finally {

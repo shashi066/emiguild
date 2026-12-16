@@ -109,14 +109,14 @@ export default function BookPageInner({
   const [settingsMap, setSettingsMap]           = useState<Record<string, string>>(initialSettings ?? {});
   const [notes, setNotes]                       = useState('');
 
-  const [benefitMode, setBenefitMode]           = useState<BookingBenefitMode>(searchParams.get('happyTicket') ? 'HAPPY_TICKET' : 'STANDARD');
+  const [benefitMode, setBenefitMode]           = useState<BookingBenefitMode>('STANDARD');
   const [activePasses, setActivePasses]         = useState<Array<{
     id: string; passType: string; totalHours: number; usedHours: number;
     status: string; purchasedAt: string; expiresAt: string;
   }>>([]);
 
   const [happyTickets, setHappyTickets] = useState<Array<{ id: string; status: string; expiresAt: string; rulesSnapshot: string }>>([]);
-  const [happyTicketId, setHappyTicketId] = useState(searchParams.get('happyTicket') ?? '');
+  const [happyTicketId, setHappyTicketId] = useState('');
   const [pendingHappyBooking, setPendingHappyBooking] = useState<Record<string, unknown> | null>(null);
   useEffect(() => {
     try {
@@ -128,10 +128,16 @@ export default function BookPageInner({
   }, [sessionUserId]);
 
   const linkedHappyTicketId = searchParams.get('happyTicket');
+  const ticketLinkKey = JSON.stringify([sessionUserId, linkedHappyTicketId]);
+  const handledTicketLink = useRef<string | null>(null);
+  const [checkingTicket, setCheckingTicket] = useState(false);
   useEffect(() => {
     if (!sessionUserId || !shouldLoadBenefits) {
       setActivePasses([]);
       setHappyTickets([]);
+      setHappyTicketId('');
+      setCheckingTicket(false);
+      setBenefitMode(mode => mode === 'HAPPY_TICKET' ? 'STANDARD' : mode);
       return;
     }
 
@@ -140,17 +146,25 @@ export default function BookPageInner({
       .then(r => r.ok ? r.json() : null)
       .then(data => { if (!request.signal.aborted) setActivePasses(data?.passes ?? []); })
       .catch(() => undefined);
+    setCheckingTicket(Boolean(linkedHappyTicketId && handledTicketLink.current !== ticketLinkKey));
     fetch('/api/happy-tickets', { cache: 'no-store', signal: request.signal })
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (request.signal.aborted) return;
-        setHappyTickets(data?.wallet?.tickets?.filter((ticket: { status: string }) => ticket.status === 'CLAIMED') ?? []);
-        if (linkedHappyTicketId) setBenefitMode('HAPPY_TICKET');
+        const tickets = data?.wallet?.tickets?.filter((ticket: { status: string }) => ticket.status === 'CLAIMED') ?? [];
+        setHappyTickets(tickets);
+        if (handledTicketLink.current === ticketLinkKey) return;
+        handledTicketLink.current = ticketLinkKey;
+        if (linkedHappyTicketId && tickets.some((ticket: { id: string }) => ticket.id === linkedHappyTicketId)) {
+          setHappyTicketId(linkedHappyTicketId);
+          setBenefitMode(mode => mode === 'STANDARD' ? 'HAPPY_TICKET' : mode);
+        }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (!request.signal.aborted) setCheckingTicket(false); });
 
     return () => request.abort();
-  }, [sessionUserId, shouldLoadBenefits, linkedHappyTicketId]);
+  }, [sessionUserId, shouldLoadBenefits, linkedHappyTicketId, ticketLinkKey]);
   const happyTicket = happyTickets.find(t => t.id === happyTicketId);
   const usesHappyTicket = !isVrBooking && benefitMode === 'HAPPY_TICKET';
   const bookingNow = useMemo(() => new Date(`${bookingClock.date}T${bookingClock.time}:00+05:30`), [bookingClock.date, bookingClock.time]);
@@ -443,7 +457,7 @@ export default function BookPageInner({
   const canProceed = () => {
     if (step === 1) return !!selectedDate;
     if (step === 2) return !!selectedStation;
-    if (step === 3) return !!bookedSlots && !!selectedTime && (!isVrBooking || !!selectedPackage) && (!usesHappyTicket || !happyProblem);
+    if (step === 3) return !checkingTicket && !!bookedSlots && !!selectedTime && (!isVrBooking || !!selectedPackage) && (!usesHappyTicket || !happyProblem);
     return true;
   };
 
@@ -1012,7 +1026,10 @@ export default function BookPageInner({
                         <button
                           type="button"
                           aria-pressed={benefitMode === 'STANDARD'}
-                          onClick={() => setBenefitMode('STANDARD')}
+                          onClick={() => {
+                            handledTicketLink.current = ticketLinkKey;
+                            setBenefitMode('STANDARD');
+                          }}
                           style={{
                             minHeight: 64, display: 'flex', alignItems: 'center', gap: 12,
                             padding: '12px 14px', borderRadius: 'var(--radius-md)', textAlign: 'left',
@@ -1037,7 +1054,7 @@ export default function BookPageInner({
 
                 {!isVrBooking && happyTickets.length > 0 && <div className="card" style={{ padding: 14, marginTop: 14 }}>
                   <label htmlFor="happy-booking-ticket">Happy Ticket · 1 free base PS5 hour</label>
-                  <select id="happy-booking-ticket" className="form-input" value={happyTicketId} onChange={e => { setHappyTicketId(e.target.value); setBenefitMode(e.target.value ? 'HAPPY_TICKET' : 'STANDARD'); }} style={{ minHeight: 44, width: '100%', marginTop: 8 }}>
+                  <select id="happy-booking-ticket" className="form-input" value={usesHappyTicket ? happyTicketId : ''} onChange={e => { setHappyTicketId(e.target.value); setBenefitMode(e.target.value ? 'HAPPY_TICKET' : 'STANDARD'); }} style={{ minHeight: 44, width: '100%', marginTop: 8 }}>
                     <option value="">Choose a ticket</option>{happyTickets.map(t => <option key={t.id} value={t.id}>Expires {new Date(Date.parse(t.expiresAt) - 1).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</option>)}
                   </select>
                   {usesHappyTicket && <><p>{happyProblem || 'One base hour covered. Extra time and controllers remain payable.'}</p><button type="button" className="btn btn-ghost" onClick={() => { setBenefitMode('STANDARD'); setHappyTicketId(''); }}>Pay normally instead</button></>}

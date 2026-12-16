@@ -12,7 +12,9 @@ export async function GET() {
     const [state, balloonTokens] = await Promise.all([
       getVaultState(session.user.id, now), readBalloonBalance(session.user.id, now),
     ]);
-    return lifecycleJson({ ...state, balloonTokens });
+    return lifecycleJson({ ...state, balloonTokens: balloonTokens && {
+      count: balloonTokens.count, nextExpiry: balloonTokens.nextExpiry, startedToday: balloonTokens.startedToday,
+    } });
   } catch (error) {
     console.error('Vault load failed', error);
     return lifecycleJson({ error: 'Your Vault could not be loaded. Please try again.' }, 500);

@@ -331,9 +331,11 @@ test('midnight auto-collect creates one reward with the original expiry', async 
   assert.ok(first.run);
   await playSignalRelay(player.id, step(first.run, 'relay'), clock);
   const next = new Date(settlesAt);
+  const beforeSettlement = await getVaultSummary(player.id, next);
   const settled = await getSignalRelayState(player.id, next);
   assert.equal(settled.run?.status, 'KEPT');
   assert.equal(settled.run?.ticket?.minutes, 3);
+  assert.deepEqual(await getVaultSummary(player.id, next), beforeSettlement);
   assert.equal(settled.run?.ticket?.expiresAt, expiresAt);
   const replay = await getSignalRelayState(player.id, next);
   assert.equal(replay.run?.ticket?.id, settled.run?.ticket?.id);

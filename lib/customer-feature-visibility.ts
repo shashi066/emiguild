@@ -6,7 +6,7 @@ export const CUSTOMER_FEATURE_SETTING_KEYS = {
 } as const;
 
 export type CustomerFeature = keyof typeof CUSTOMER_FEATURE_SETTING_KEYS;
-export type CustomerFeatureVisibility = Record<CustomerFeature, boolean>;
+export type CustomerFeatureVisibility = Record<CustomerFeature, boolean> & { marketplace?: boolean };
 
 export const CUSTOMER_FEATURE_LABELS: Record<CustomerFeature, string> = {
   emicRewards: 'EMIC Rewards',
@@ -44,6 +44,7 @@ export function customerFeatureForHref(href: string | null | undefined, servingH
 }
 
 export function isCustomerFeatureHrefVisible(href: string, visibility: CustomerFeatureVisibility): boolean {
+  if (href === '/armory/marketplace') return visibility.marketplace === true;
   const feature = customerFeatureForHref(href);
   return feature === undefined || visibility[feature];
 }
