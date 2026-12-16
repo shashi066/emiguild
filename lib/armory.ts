@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
 import { encryptNumber } from '@/lib/crypto';
-import { expireArmoryTradeListings } from '@/lib/armory-marketplace';
+import { expireArmoryTradeListings, MARKETPLACE_SETTING_KEYS } from '@/lib/armory-marketplace';
 import { getIstDateKey, getNextIstMidnight } from '@/lib/armory-clock';
 import { towerCheckInTokenData } from '@/lib/tower-check-in-token';
 import { grantBalloonCheckInToken } from './signal-relay';
@@ -248,9 +248,9 @@ function makeTicketCode() {
   return `ARM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
-async function getSettingsMap() {
+async function getSettingsMap(keys: readonly string[] = ARMORY_SETTING_KEYS) {
   const settings = await prisma.setting.findMany({
-    where: { key: { in: [...ARMORY_SETTING_KEYS] } },
+    where: { key: { in: [...keys] } },
   });
   return settings.reduce((map, setting) => ({ ...map, [setting.key]: setting.value }), {} as Record<string, string>);
 }
@@ -493,7 +493,7 @@ export async function getArmoryState(userId: string) {
   const serverNow = new Date();
   const today = getArmoryToday(serverNow);
   const [settings, user, sets, artifacts, inventory, loadout, todayClaim, tickets] = await Promise.all([
-    getSettingsMap(),
+    getSettingsMap([...ARMORY_SETTING_KEYS, MARKETPLACE_SETTING_KEYS.enabled]),
     prisma.user.findUnique({
       where: { id: userId },
       select: { guildGems: true },
@@ -532,7 +532,6 @@ export async function getArmoryState(userId: string) {
     }),
   ]);
 
-  const fusionSetting = await prisma.setting.findUnique({ where: { key: 'armory_fusion_enabled' } });
   const enabled = settings.armory_enabled !== 'false';
   const equipped = {
     HEADGEAR: loadout?.headgear ?? null,
@@ -544,8 +543,9 @@ export async function getArmoryState(userId: string) {
   const completeSet = completeSetId ? sets.find((set) => set.id === completeSetId) ?? null : null;
 
   return {
+    marketplaceEnabled: settings[MARKETPLACE_SETTING_KEYS.enabled] === 'true',
     fusion: {
-      enabled: fusionSetting?.value === 'true', odds: FUSION_ODDS, version: FUSION_VERSION,
+      enabled: settings.armory_fusion_enabled === 'true', odds: FUSION_ODDS, version: FUSION_VERSION,
       availableCopies: Object.fromEntries(inventory.map(row => [row.artifactId, Math.max(0, row.quantity - Object.values(equipped).filter(piece => piece?.id === row.artifactId).length)])),
       availableTiers: (Object.keys(FUSION_ODDS) as FusionTier[]).filter(tier => Object.keys(FUSION_ODDS[tier]).every(outputTier => artifacts.some(a => a.active && a.set.active && a.set.rarity === outputTier))),
     },

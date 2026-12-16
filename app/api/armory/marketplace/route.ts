@@ -16,6 +16,9 @@ export async function GET() {
 
   try {
     const state = await getArmoryMarketplaceState(session.user.id);
+    if (!state.marketplaceEnabled) {
+      return NextResponse.json({ error: 'Not found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    }
     return NextResponse.json(state, {
       headers: { 'Cache-Control': 'no-store' },
     });

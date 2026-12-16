@@ -48,7 +48,8 @@ export const PUBLIC_HELP_TOPICS = [
   { source: 'app/ps5-rental/page.tsx; lib/ps5-rental.ts', links: ['rental', 'bookings'], topic: 'PS5 home rental', facts: 'The PS5 Rental page shows whether home rental is available, coming soon or unavailable. If available, sign in and use the page to choose games, rental days and extra controllers and enter delivery information. Rental prices in public facts are per day. Use My Bookings for your rental status. Chat cannot place a rental or check orders.' },
   { source: 'app/daily-spin/page.tsx; app/vault/page.tsx', links: ['spin', 'vault'], topic: 'Spin and Vault', facts: 'Daily Spin is an existing customer feature; open its page or use the Daily Spin button for current rules and personal eligibility. Your Vault is the customer hub. Chat cannot read balances, promise prizes, determine eligibility or perform a redemption.' },
   { source: 'app/rewards/page.tsx', links: ['rewards'], topic: 'EMIC Rewards', facts: 'EMIC Rewards lets customers redeem EMIC for available rewards. Chat cannot read balances or perform a redemption.' },
-  { source: 'app/armory/page.tsx; app/armory/marketplace/page.tsx', links: ['armory', 'marketplace'], topic: 'Artifacts', facts: 'Artifacts lets customers forge artifacts, complete equipment sets and unlock reward tickets. The artifact marketplace is accessed from its page. Read those pages for current rules and available controls; chat cannot forge, buy, sell or inspect an inventory.' },
+  { source: 'app/armory/page.tsx', links: ['armory'], topic: 'Artifacts', facts: 'Artifacts lets customers forge artifacts, complete equipment sets and unlock reward tickets. Chat cannot forge or inspect an inventory.' },
+  { source: 'app/armory/marketplace/page.tsx', links: ['marketplace'], topic: 'Artifact Exchange', facts: 'Read the artifact marketplace page for current trading rules. Chat cannot buy or sell artifacts.' },
  { source: 'app/tower/page.tsx; app/guess-36/page.tsx; app/draws/page.tsx', links: ['tower', 'guess', 'draws'], topic: 'Customer games', facts: 'Tower of Rewards, Guess 36 Guild Expedition and Guild Drop are customer features. The first tile in a 90-second Guild Expedition spends one Guess 36 Token. A linked booking check-in or the daily Google review link can earn a token. Guess 36 Tokens expire at the end of the following IST day and are separate from Tower Tokens. The board has 5 green, 5 red and 26 yellow tiles. Collect rewards before hitting red; five greens award a Bronze Pass. Open the game pages for current instructions, rewards, timing and participation requirements. Chat does not know current rounds, personal progress, tickets or results and cannot play or enter on your behalf.' },
   { source: 'app/tournaments/page.tsx', links: ['tournaments'], topic: 'Tournaments', facts: 'The Tournaments page provides current event listings and participation details. Chat cannot confirm event schedules, seats or entries; refer to that page.' },
   { source: 'app/watch-party/page.tsx', links: ['watch'], topic: 'Watch Party', facts: 'Watch Party lists live events and Fan Picks. Chat cannot confirm event schedules, seats, entries or personal picks; refer to that page.' },
@@ -98,7 +99,15 @@ export const PUBLIC_ANSWER_FORMAT = {
   },
 };
 
-export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUILD_ONLY', visibility?: CustomerFeatureVisibility): AssistantAnswer {
+export type HelpVisibility = CustomerFeatureVisibility & { marketplace?: boolean };
+
+export function isHelpLinkVisible(href: string, visibility: HelpVisibility) {
+  return href === PUBLIC_HELP_LINKS.marketplace.href
+    ? visibility.marketplace === true
+    : isCustomerFeatureHrefVisible(href, visibility);
+}
+
+export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUILD_ONLY', visibility?: HelpVisibility): AssistantAnswer {
   const parsed = publicAnswerSchema.parse(JSON.parse(raw));
   if (parsed.scope === 'general' && mode === 'EMIGUILD_ONLY') return parsePublicAnswer(JSON.stringify({ ...parsed, scope: 'unsupported' }), mode, visibility);
   if (parsed.scope === 'unsupported' && mode !== 'EMIGUILD_ONLY') return {
@@ -108,7 +117,7 @@ export function parsePublicAnswer(raw: string, mode: AssistantChatMode = 'EMIGUI
     links: [],
   };
   if (parsed.scope === 'unsupported') return { content: 'I can answer questions related to EmiGuild and help you use the website. Try asking about bookings, games, prices, passes, rentals or account settings.', links: [PUBLIC_HELP_LINKS.home] };
-  const visibleIds = [...new Set(parsed.linkIds)].filter(id => !visibility || isCustomerFeatureHrefVisible(PUBLIC_HELP_LINKS[id].href, visibility));
+  const visibleIds = [...new Set(parsed.linkIds)].filter(id => !visibility || isHelpLinkVisible(PUBLIC_HELP_LINKS[id].href, visibility));
   if (parsed.scope === 'personal') {
     const personalIds = visibleIds.filter((id) => ['profile', 'bookings', 'vault', 'spin', 'rewards', 'armory', 'tower', 'guess', 'draws', 'watch'].includes(id));
     if (personalIds.length === 0) {

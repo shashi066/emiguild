@@ -506,7 +506,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
                 <option value="false">Disabled</option>
                 <option value="true">Enabled</option>
               </select>
-              <small>Separate from Daily Forge. Existing crafting and rewards remain available.</small>
+              <small>Disabling hides Lucky Fusion and stops new fusions. Daily Forge and crafting stay available.</small>
             </label>
           </ArmoryConfigModal>
         )}

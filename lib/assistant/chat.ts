@@ -4,8 +4,8 @@ import { AssistantGenerationError, chatErrorCategory, chatErrorMessage, logChatF
 import { z } from 'zod';
 import { NextRequest, NextResponse } from 'next/server';
 import { getIndiaClock } from '@/lib/public-booking-time';
-import { isCustomerFeatureHrefVisible, readCustomerFeatureVisibility, type CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
-import { PUBLIC_ANSWER_FORMAT, assistantChatInstructions, PUBLIC_HELP_LINKS, parsePublicAnswer } from './public-help';
+import { readCustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
+import { PUBLIC_ANSWER_FORMAT, assistantChatInstructions, PUBLIC_HELP_LINKS, parsePublicAnswer, isHelpLinkVisible, type HelpVisibility } from './public-help';
 import type { AssistantChatMode } from './chat-mode';
 import type { AssistantAllowance, AssistantAnswer, AssistantMessage, AssistantStreamEvent } from '@/types/assistant';
 
@@ -17,13 +17,13 @@ type ChatInput = z.infer<typeof publicChatSchema>;
 type RuntimeConfig = { model: string; dailyLimit: number; apiKey: string | null; chatMode?: AssistantChatMode };
 type Actor = { id: string; email?: string | null; role?: string };
 type Counters = { inputTokens?: number; outputTokens?: number; errorCount?: number };
-type ChatKnowledge = Record<string, unknown> & { visibility?: CustomerFeatureVisibility };
+type ChatKnowledge = Record<string, unknown> & { visibility?: HelpVisibility };
 const hiddenByDefault = readCustomerFeatureVisibility({});
 
 export function publicHelpRequest(message: string, history: AssistantMessage[], knowledge: ChatKnowledge, model: string, chatMode: AssistantChatMode = 'EMIGUILD_ONLY') {
   const clock = getIndiaClock();
   const visibility = knowledge.visibility ?? hiddenByDefault;
-  const approvedLinks = Object.fromEntries(Object.entries(PUBLIC_HELP_LINKS).filter(([, link]) => isCustomerFeatureHrefVisible(link.href, visibility)));
+  const approvedLinks = Object.fromEntries(Object.entries(PUBLIC_HELP_LINKS).filter(([, link]) => isHelpLinkVisible(link.href, visibility)));
   return {
     model, store: false, max_output_tokens: 2000,
     ...(/^(gpt-[56]|o[134])/.test(model) ? { reasoning: { effort: 'low' as const } } : {}),
@@ -100,7 +100,7 @@ export function createPublicChatHandler(deps: PublicChatDependencies) {
           emit({ type: 'status', message: !config.chatMode || config.chatMode === 'EMIGUILD_ONLY' ? 'Checking EmiGuild information…' : 'Thinking…' });
           const answer = await deps.generate(config, parsed.data, knowledge, abort.signal, (value) => { counters = value; });
           const visibility = knowledge.visibility ?? hiddenByDefault;
-          emit({ type: 'answer', answer: { ...answer, links: answer.links?.filter(link => isCustomerFeatureHrefVisible(link.href, visibility)) } });
+          emit({ type: 'answer', answer: { ...answer, links: answer.links?.filter(link => isHelpLinkVisible(link.href, visibility)) } });
         } catch (failure) {
           counters.errorCount = 1;
           if (!abort.signal.aborted) {

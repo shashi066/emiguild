@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
 import { ArmoryMarketplaceClient } from '@/components/ArmoryMarketplaceClient';
-import { getArmoryMarketplaceState } from '@/lib/armory-marketplace';
+import { getArmoryMarketplaceConfig, getArmoryMarketplaceState } from '@/lib/armory-marketplace';
 
 export const metadata: Metadata = {
   title: 'Artifact Exchange | EmiGuild',
@@ -14,12 +14,13 @@ export const dynamic = 'force-dynamic';
 export default async function ArmoryMarketplacePage() {
   const session = await auth();
   if (!session?.user?.id) {
+    if (!(await getArmoryMarketplaceConfig()).enabled) redirect('/armory');
     redirect('/login?callbackUrl=/armory/marketplace');
   }
 
+  let state;
   try {
-    const state = await getArmoryMarketplaceState(session.user.id);
-    return <ArmoryMarketplaceClient initialState={state} />;
+    state = await getArmoryMarketplaceState(session.user.id);
   } catch (error) {
     console.error('Artifact Exchange server state failed:', error);
     return (
@@ -29,4 +30,6 @@ export default async function ArmoryMarketplacePage() {
       />
     );
   }
+  if (!state.marketplaceEnabled) redirect('/armory');
+  return <ArmoryMarketplaceClient initialState={state} />;
 }

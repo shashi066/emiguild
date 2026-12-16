@@ -32,6 +32,7 @@ import {
   Footprints,
   Gamepad2,
   Gem,
+  Hammer,
   Hand,
   IndianRupee,
   Package,
@@ -578,7 +579,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   return (
     <main className="armory-rpg">
       <div className="armory-shell">
-        <ArmoryHeader inventoryTotal={inventoryTotal} guildGems={state?.guildGems ?? 0} />
+        <ArmoryHeader marketplaceEnabled={state?.marketplaceEnabled === true} inventoryTotal={inventoryTotal} guildGems={state?.guildGems ?? 0} />
         <DailyForgePanel
           state={state}
           saving={saving}
@@ -727,7 +728,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           </section>
         </div>
       )}
-      {guideOpen && <ArtifactGuideModal onClose={() => setGuideOpen(false)} />}
+      {guideOpen && <ArtifactGuideModal marketplaceEnabled={state?.marketplaceEnabled === true} onClose={() => setGuideOpen(false)} />}
       {(forgeCharging || revealArtifact) && (
         <ForgeReveal
           artifact={revealArtifact}
@@ -745,7 +746,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   );
 }
 
-function ArtifactGuideModal({ onClose }: { onClose: () => void }) {
+function ArtifactGuideModal({ onClose, marketplaceEnabled }: { marketplaceEnabled: boolean; onClose: () => void }) {
   const steps = [
     {
       title: 'Forge one artifact each day',
@@ -769,8 +770,10 @@ function ArtifactGuideModal({ onClose }: { onClose: () => void }) {
     },
     {
       title: 'Use duplicate artifacts',
-      description: 'Craft 3 unequipped copies of the same artifact into its next rarity, or use extras in Artifact Exchange.',
-      visual: { kind: 'icon', icon: Store, label: 'Artifact crafting and exchange' },
+      description: marketplaceEnabled
+        ? 'Craft 3 unequipped copies of the same artifact into its next rarity, or use extras in Artifact Exchange.'
+        : 'Craft 3 unequipped copies of the same artifact into its next rarity.',
+      visual: { kind: 'icon', icon: Hammer, label: 'Artifact crafting' },
     },
   ] as const;
 
@@ -846,17 +849,19 @@ function RewardPreviewPanel({ sets }: { sets: any[] }) {
   );
 }
 
-function ArmoryHeader({ inventoryTotal, guildGems }: { inventoryTotal: number; guildGems: number }) {
+function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled }: { marketplaceEnabled: boolean; inventoryTotal: number; guildGems: number }) {
   return (
-    <header className="armory-topbar">
+    <header className="armory-topbar" data-exchange={marketplaceEnabled}>
       <Link href="/" className="armory-back"><ArrowLeft size={16} /> Back</Link>
       <div className="topbar-stats">
         <a href="#artifact-vault" className="inventory-shortcut" aria-label="Go to inventory">
           <Package size={14} /> {inventoryTotal}
         </a>
-        <Link href="/armory/marketplace" className="marketplace-shortcut">
-          <Store size={14} /> Artifact Exchange
-        </Link>
+        {marketplaceEnabled && (
+          <Link href="/armory/marketplace" className="marketplace-shortcut">
+            <Store size={14} /> Artifact Exchange
+          </Link>
+        )}
         <span className="gem-balance" aria-label={`${guildGems} Guild Gems`}>
           <Gem size={14} aria-hidden="true" /> {guildGems}
         </span>
@@ -1125,6 +1130,9 @@ function ArmoryStyles() {
       .armory-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; }
       .armory-back, .topbar-stats span, .inventory-shortcut, .marketplace-shortcut, .filter, .mini-action, .armory-secondary, .armory-primary { min-height: 44px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; text-decoration: none; border: 1px solid rgba(255,255,255,0.14); color: var(--color-text-primary); background: rgba(255,255,255,0.04); padding: 0 12px; font-weight: 800; letter-spacing: 0; }
       .armory-back { justify-self: start; }
+      .armory-topbar[data-exchange="false"] .topbar-stats { display:flex; flex-wrap:nowrap; align-items:center; }
+      .armory-topbar[data-exchange="false"] .armory-back { width:auto; padding-inline:12px; }
+      .armory-topbar[data-exchange="false"] .armory-back span { display:inline; }
       .topbar-stats { display: flex; gap: 8px; overflow: hidden; }
       .topbar-stats span, .inventory-shortcut, .marketplace-shortcut { min-height: 38px; white-space: nowrap; font-size: 0.82rem; }
       .marketplace-shortcut { color: #8ee8ff; border-color: rgba(142,232,255,0.24); }

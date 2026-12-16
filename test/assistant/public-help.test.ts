@@ -223,11 +223,14 @@ test('public knowledge reads narrow projections and no personal tables', async (
     ];
   });
   stub(t, prisma.game, 'findMany', async (args: any) => { assert.deepEqual(args.select, { name: true, category: true }); return [{ name: 'Test Game', category: 'Sports' }]; });
+  let exchangeSetting: string | undefined = 'true';
   stub(t, prisma.setting, 'findMany', async (args: any) => {
     assert.ok(args.where.key.in.every((key: string) => !key.startsWith('assistant_')));
     if (!args.where.key.in.includes('controller_price')) return [];
     assert.ok(args.where.key.in.includes(PSVR2_PROMOTION_SETTING_KEY));
+    assert.ok(args.where.key.in.includes('armory_marketplace_enabled'));
     return [
+      ...(exchangeSetting ? [{ key: 'armory_marketplace_enabled', value: exchangeSetting }] : []),
       { key: 'controller_price', value: '25' }, { key: 'ps5_rental_status', value: 'DISABLED' },
       { key: PSVR2_PROMOTION_SETTING_KEY, value: JSON.stringify({ enabled: true, percent: 25 }) },
     ];
@@ -239,6 +242,16 @@ test('public knowledge reads narrow projections and no personal tables', async (
   });
   for (const delegate of [prisma.user, prisma.booking, prisma.userPass]) stub(t, delegate, 'findMany', async () => { throw new Error('Private table queried'); });
   const result = await loadPublicKnowledge();
+  assert.match(publicHelpRequest('Artifacts', [], result, 'test').instructions, /armory\/marketplace/);
+  exchangeSetting = undefined;
+  assert.doesNotMatch(publicHelpRequest('Artifacts', [], await loadPublicKnowledge(), 'test').instructions, /armory\/marketplace/);
+  exchangeSetting = 'false';
+  const paused = await loadPublicKnowledge();
+  const instructions = publicHelpRequest('Artifacts', [], paused, 'test').instructions;
+  assert.doesNotMatch(instructions, /armory\/marketplace|Artifact Exchange/i);
+  assert.match(instructions, /forge artifacts/i);
+  const stale = JSON.stringify({ scope: 'public', answer: 'See Artifacts.', linkIds: ['armory', 'marketplace'] });
+  assert.deepEqual(parsePublicAnswer(stale, 'EMIGUILD_ONLY', paused.visibility).links, [PUBLIC_HELP_LINKS.armory]);
   assert.deepEqual(result.publicFacts.stations, [
     { name: 'PS1', hourlyRate: 175, minDuration: 0.5, hasControllers: true },
     { name: 'PSVR2', packages: [

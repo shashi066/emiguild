@@ -123,7 +123,7 @@ export function AdminArmoryMarketplace() {
   const [view, setView] = useState<'trades' | 'gems'>('trades');
   const [state, setState] = useState<MarketplaceState | null>(null);
   const [settings, setSettings] = useState<MarketplaceSettings>({
-    enabled: true,
+    enabled: false,
     gemCost: 1,
     durationHours: 24,
   });
