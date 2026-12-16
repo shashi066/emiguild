@@ -25,7 +25,7 @@ export function Navbar({ visibility, signalRelayPilot = false }: { visibility: C
       ? pathname === '/'
       : pathname === path || pathname.startsWith(path + '/');
 
-  const vaultLink = { href: '/vault', label: 'Vault', icon: <Shield size={15} /> };
+  const vaultLink = { href: '/vault', label: 'My Rewards', icon: <Ticket size={15} /> };
   const pilotLinks = signalRelayPilot ? [{ href: '/balloon-pump', label: 'Balloon Pump', icon: <PartyPopper size={15} /> }] : [];
   const existingNavLinks = [
     { href: '/',           label: 'Home',        icon: null },

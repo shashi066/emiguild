@@ -119,7 +119,7 @@ async function shortRoundControls(page, pump, collect) {
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
       `${name} is outside the ${width}×${height} viewport at scroll zero (bounds: ${JSON.stringify(box)})`);
   }
-  assert.ok(bounds[0].x + bounds[0].width < bounds[1].x, 'The controls must have separate targets');
+  assert.ok(bounds[1].x + bounds[1].width < bounds[0].x, 'The controls must have separate targets');
   for (const button of [pump, collect]) {
     assert.ok(await button.evaluate(element => {
       const rect = element.getBoundingClientRect();
@@ -147,8 +147,8 @@ async function checkUncappedUI(page) {
   assert.doesNotMatch(await game.innerText(), /of \d+ cleared|up to 10 min|auto-collect/i);
 }
 
-function hasSlackBalloon(art) {
-  return art.evaluate(element => element.matches('[data-slack]') || element.querySelector('[data-slack]') !== null);
+function hasIdleBalloon(art) {
+  return art.evaluate(element => element.matches('[data-idle]') || element.querySelector('[data-idle]') !== null);
 }
 
 async function poseWidth(art) {
@@ -316,7 +316,7 @@ async function assertExhaustedReset(page, endpoint, pump) {
     assert.equal(await reset.count(), 0);
     assert.equal(await pump.count(), 0);
     assert.equal(await page.getByRole('button', { name: /^Collect\b/ }).count(), 0);
-    assert.ok(await hasSlackBalloon(page.locator('[data-balloon-art]')));
+    assert.ok(await hasIdleBalloon(page.locator('[data-balloon-art]')));
 
     assert.deepEqual(gameRequests, [], 'Reset should only clear local presentation.');
   } finally {
@@ -407,8 +407,8 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(await paintedBalloonWidth(art.locator('canvas')), 0);
     assert.equal(await start.count(), 0);
     await admin.getByRole('button', { name: 'Retry', exact: true }).click();
-    await admin.locator('#balloon-next-pump').filter({ hasText: /First pump:.*\+1 min if it holds/ }).waitFor();
-    assert.ok(await hasSlackBalloon(art));
+    await admin.locator('#balloon-next-pump').filter({ hasText: /Pump for\s*1 min/ }).waitFor();
+    assert.ok(await hasIdleBalloon(art));
     assert.ok(await paintedBalloonWidth(art.locator('canvas')) > 0);
     assert.equal(await art.getAttribute('data-popped'), null);
     assert.equal((await (await admin.request.get(endpoint)).json()).run.id, lost.id, 'Retry should reset the illustration before starting another round.');
@@ -444,23 +444,26 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     console.log('Chrome verified standard admin needs a review token and cannot reuse it after collecting.');
   }
 
-  const lookup = `${base}/api/admin/armory/tickets?code=${ticket.code}`;
+  const email = 'signal-zero-balance@example.test';
+  const lookup = `${base}/api/admin/armory/tickets?q=${encodeURIComponent(email)}`;
   const redeem = `${base}/api/admin/armory/tickets/${ticket.id}/redeem`;
   assert.equal((await player.request.get(lookup)).status(), 403);
   assert.equal((await player.request.post(redeem, { headers: { Origin: base } })).status(), 403);
   await admin.goto(base + '/admin/balloon-pump');
-  await admin.getByLabel('Ticket code from the player’s Vault').fill(ticket.code.toLowerCase());
-  const find = admin.getByRole('button', { name: 'Look up ticket' });
+  await admin.getByLabel('Player name or email').fill(email.toUpperCase());
+  const find = admin.getByRole('button', { name: 'Find tickets' });
   await find.click();
-  await admin.getByRole('heading', { name: '78 min gaming', exact: true }).waitFor();
-  await admin.getByRole('button', { name: 'Redeem ticket' }).click();
+  const match = admin.locator(`article[data-ticket-id="${ticket.id}"]`);
+  await match.getByRole('heading', { name: '78 min gaming', exact: true }).waitFor();
+  await match.getByRole('button', { name: 'Redeem ticket' }).click();
   await admin.getByRole('button', { name: 'Mark used' }).click();
   await admin.getByText('Ticket redeemed', { exact: true }).waitFor();
   await find.click();
   await admin.getByText('Already redeemed', { exact: true }).waitFor();
   assert.equal((await admin.request.post(redeem, { headers: { Origin: base } })).status(), 409);
   const lookedUp = await (await admin.request.get(lookup)).json();
-  assert.equal(lookedUp.ticket.status, 'REDEEMED');
+  assert.equal(lookedUp.tickets.find(row => row.id === ticket.id).status, 'REDEEMED');
+  assert.ok(lookedUp.tickets.every(row => row.user.email === email && row.source === 'SIGNAL_RELAY' && !('code' in row)));
   console.log('Chrome verified staff ticket lookup, confirmation, duplicate protection and player access denial.');
 
   await admin.setViewportSize({ width: 1440, height: 900 });
@@ -527,9 +530,10 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     const before = await (await page.request.get(endpoint)).json();
     assert.equal(before.tokenCount, 0);
     assert.equal(await start.count(), 0);
-    const checkTokens = page.getByRole('button', { name: 'Check tokens', exact: true });
+    assert.equal(await page.getByRole('button', { name: 'Check tokens', exact: true }).count(), 0);
+    assert.ok(await page.getByText('+1 token per booking check-in', { exact: true }).isVisible());
     const balanceResponse = page.waitForResponse(response => response.url() === endpoint && response.request().method() === 'GET');
-    await checkTokens.click();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     assert.equal((await (await balanceResponse).json()).tokenCount, 0);
     await page.waitForFunction(() => !document.querySelector('[aria-labelledby="balloon-title"] [aria-busy="true"]'));
     await checkReviewLink(page, endpoint);
@@ -554,10 +558,13 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     }
     await checkReadyPanel(['/tower', '/guess-36', '/balloon-pump']);
     await home.goto(base + '/vault');
-    const totals = home.getByRole('region', { name: 'Your account totals' });
-    await totals.waitFor();
-    assert.match(await totals.innerText(), /Balloon/i);
-    assert.match(await totals.innerText(), /Guess 36/i);
+    await home.getByText('No tickets yet', { exact: true }).waitFor();
+    const quests = home.locator('nav[aria-labelledby="reward-quests-heading"]');
+    await quests.waitFor();
+    assert.deepEqual(await quests.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
+      ['/tower', '/guess-36', '/balloon-pump', '/armory']);
+    await page.bringToFront();
+    await page.locator('[data-ready-round]').waitFor();
     assert.equal(await page.locator('[data-ready-round]').count(), 1);
     assert.ok(await page.locator('[data-balloon-board]').evaluate(board =>
       [...board.querySelectorAll('*')].every(node => getComputedStyle(node).animationName === 'none')));
@@ -571,7 +578,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
       const startBounds = await start.boundingBox();
       const idleCollectBounds = await idleCollect.boundingBox();
       assert.ok(startBounds.width > 100 && startBounds.height >= 48 && idleCollectBounds.height >= 48);
-      assert.ok(startBounds.x + startBounds.width < idleCollectBounds.x);
+      assert.ok(idleCollectBounds.x + idleCollectBounds.width < startBounds.x);
     }
     const info = page.getByRole('button', { name: 'Balloon Pump rules' });
     await page.setViewportSize({ width: 320, height: 760 });
@@ -602,17 +609,17 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     await assertDecisionFitsAbovePump(page, readyPumpBounds);
     const nextPumpDecision = page.locator('#balloon-next-pump');
     const readyDecision = await nextPumpDecision.innerText();
-    assert.match(readyDecision, /First pump:\s*\+1 min if it holds/i);
+    assert.match(readyDecision, /^Pump for\s*1 min$/i);
     await checkUncappedUI(page);
     const balloon = page.locator('[data-balloon-art]');
     const canvas = page.locator('canvas[data-balloon-art], [data-balloon-art] canvas');
     const firstCanvas = await canvas.elementHandle();
     assert.equal(await canvas.isVisible(), true);
-    assert.equal(await hasSlackBalloon(balloon), true);
+    assert.equal(await hasIdleBalloon(balloon), true);
     assert.equal(await balloon.getAttribute('data-tone'), 'green');
     const initialWidth = await poseWidth(balloon);
     const initialPaintedWidth = await paintedBalloonWidth(canvas);
-    assert.ok(initialPaintedWidth > 0, 'The ready canvas should have a visible silhouette');
+    assert.ok(initialPaintedWidth >= 125 && initialPaintedWidth <= 150, 'The 400px canvas starts with a small upright balloon');
     await controlPumps(page, [true]);
     let posts = 0;
     page.on('request', request => { if (request.url() === endpoint && request.method() === 'POST') posts += 1; });
@@ -633,7 +640,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
       const reducedHardwareAnimations = await page.locator('[data-pedal], [data-bellows], [data-air-pulse]').evaluateAll(parts =>
         parts.map(part => part.getAnimations().length));
       assert.deepEqual(reducedHardwareAnimations, [0, 0, 0]);
-      assert.equal(await hasSlackBalloon(balloon), true);
+      assert.equal(await hasIdleBalloon(balloon), true);
       assert.equal(await poseWidth(balloon), initialWidth);
       assert.equal(await paintedBalloonWidth(canvas), initialPaintedWidth);
     } finally {
@@ -645,10 +652,9 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     const pumpDescription = await advance.evaluate(button =>
       button.getAttribute('aria-describedby')?.split(/\s+/)
         .map(id => document.getElementById(id)?.textContent).join(' '));
-    assert.match(pumpDescription, /\+2 min\s*·\s*3 min total if it holds/i);
-    assert.match(pumpDescription, /1 min at risk/i);
+    assert.match(pumpDescription, /^Pump for\s*3 min$/i);
     const actions = await page.locator('section[aria-labelledby="balloon-title"] [aria-busy="false"]').getByRole('button').allTextContents();
-    assert.deepEqual(actions.map(label => label.trim()), ['Pump', 'Collect 1 min']);
+    assert.deepEqual(actions.map(label => label.trim()), ['Collect 1 min', 'Pump']);
     const [activePumpBounds, activeCollectBounds] = await shortRoundControls(page, advance, keep);
     await assertDecisionFitsAbovePump(page, activePumpBounds);
     assertStableBounds(readyPumpBounds, activePumpBounds);
@@ -658,14 +664,14 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.ok((await page.getByRole('status').allTextContents()).includes('1 min to collect.'));
     assert.equal(await advance.evaluate(button => button === document.activeElement), true);
     assert.equal(await advance.isVisible(), true);
-    await page.keyboard.press('Tab');
-    await assertKeyboardFocusRing(keep);
     await page.keyboard.press('Shift+Tab');
+    await assertKeyboardFocusRing(keep);
+    await page.keyboard.press('Tab');
     await assertKeyboardFocusRing(advance);
-    assert.equal(await hasSlackBalloon(balloon), false);
+    assert.equal(await hasIdleBalloon(balloon), false);
     assert.equal(await balloon.getAttribute('data-tone'), 'green');
     assert.ok(await poseWidth(balloon) > initialWidth, 'The first confirmed pump should enlarge the balloon.');
-    assert.ok(await paintedBalloonWidth(canvas) > initialPaintedWidth, 'The painted silhouette must inflate after confirmation');
+    assert.ok(await paintedBalloonWidth(canvas) >= initialPaintedWidth * 1.35, 'The painted silhouette must inflate after confirmation');
     assert.equal(await canvas.evaluate((element, original) => element === original, firstCanvas), true);
     await firstCanvas.dispose();
     assert.equal(await balloon.evaluate(art => getComputedStyle(art).animationName), 'none');
@@ -706,7 +712,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(posts, 3);
     await checkReadyPanel(['/tower', '/guess-36']);
     await home.close();
-    console.log('Verified the three-game Home panel, Vault totals, active round priority and two remaining choices after collection.');
+    console.log('Verified the three-game Home panel, My Rewards shortcuts, active round priority and two remaining choices after collection.');
     assert.deepEqual(balloonHydrationWarnings, [], 'Reloading an active round must hydrate identical balloon geometry.');
     assert.equal((await page.request.get(`${base}/api/play-time`)).status(), 404);
 
@@ -757,8 +763,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     let lostAction;
     const decision = lossPage.locator('#balloon-next-pump');
     const nextPumpText = await decision.innerText();
-    assert.match(nextPumpText, /1 min at risk/i);
-    assert.match(nextPumpText, /\+2 min\s*·\s*3 min total if it holds/i);
+    assert.match(nextPumpText, /^Pump for\s*3 min$/i);
     let pendingPosts = 0;
     const countPendingPosts = request => { if (request.url() === endpoint && request.method() === 'POST') pendingPosts += 1; };
     lossPage.on('request', countPendingPosts);
@@ -886,9 +891,8 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
       const held = attempt * (attempt + 1) / 2;
       await nextPump.click();
       await zeroBalancePage.getByRole('button', { name: `Collect ${held} min`, exact: true }).waitFor();
-      assert.match(await nextDecision.innerText(), new RegExp(`${held} min at risk`, 'i'));
-      assert.match(await nextDecision.locator('[data-next-increment]').innerText(), new RegExp(`\\+${attempt + 1} min`, 'i'));
-      assert.match(await nextDecision.locator('[data-next-total]').innerText(), new RegExp(`${held + attempt + 1} min`, 'i'));
+      assert.equal(await nextDecision.innerText(), `Pump for ${held + attempt + 1} min`);
+      assert.match(await nextDecision.locator('[data-next-total]').innerText(), new RegExp(`^${held + attempt + 1} min$`, 'i'));
       assert.equal(await toneBalloon.getAttribute('data-tone'), expectedTones[attempt - 1] ?? 'red');
       if (attempt >= 9) {
         await checkUncappedUI(zeroBalancePage);
@@ -900,16 +904,23 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(await nextPump.count(), 0);
     const awarded = await (await zeroBalancePage.request.get(endpoint)).json();
     assert.equal(awarded.run.ticket.minutes, 78);
-    const ticketCode = awarded.run.ticket.code;
-    await zeroBalancePage.getByText(ticketCode, { exact: true }).waitFor();
-    await zeroBalancePage.goto(base + '/vault');
-    await zeroBalancePage.getByText('Balloon Pump reward available', { exact: true }).waitFor();
-    await zeroBalancePage.getByText(ticketCode, { exact: true }).waitFor();
+    assert.ok(!('code' in awarded.run.ticket));
+    assert.ok(awarded.rewardTickets.every(row => !('code' in row)));
+    await zeroBalancePage.locator('.reward-ticket-card').first().waitFor();
+    assert.doesNotMatch(await zeroBalancePage.locator('body').innerText(), /PUMP-[0-9A-F]+/);
+    await zeroBalancePage.locator('.reward-ticket-card a[href^="/vault#ticket-"]').first().click();
+    await zeroBalancePage.waitForURL(base + '/vault#ticket-' + awarded.run.ticket.id);
+    const rewardCard = zeroBalancePage.locator('article[data-source="Balloon Pump"][data-featured]');
+    await rewardCard.waitFor();
+    assert.equal(await rewardCard.locator('b').innerText(), '78 min');
+    assert.equal(await rewardCard.getByRole('button').getAttribute('aria-expanded'), 'true');
+    await rewardCard.getByText('Show this ticket at the café counter').waitFor();
+    assert.doesNotMatch(await rewardCard.innerText(), /PUMP-[0-9A-F]+/);
     assert.equal(await zeroBalancePage.getByText('Extra Play Time', { exact: true }).count(), 0);
     console.log('Chrome verified Guild Spin stays separate. Verified review token -> Pump -> Collect -> individual reward ticket in Vault.');
     await checkStaffAndTournamentVisibility(browser, page, awarded.run.ticket);
     const refreshedVault = await (await zeroBalancePage.request.get(base + '/api/vault')).json();
-    assert.ok(!refreshedVault.items.some(item => item.ticketCode === ticketCode));
+    assert.ok(!refreshedVault.tickets.some(item => item.id === awarded.run.ticket.id));
   } finally {
     await browser.close();
   }

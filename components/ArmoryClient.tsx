@@ -3,6 +3,7 @@
 import { LuckyFusion } from './LuckyFusion';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { ForgeCards, forgeResetMs, forgeRevealMs } from './rewards/ForgeCards';
 import { ForgeReveal } from './rewards/ForgeReveal';
 import { SLOT_META, rarityTheme, slotLabel, artifactImagePath, ArtifactSigil } from './rewards/armory-visuals';
 import { executeDailyReward, waitForRewardReveal } from '@/lib/daily-reward-client';
@@ -48,7 +49,6 @@ import {
 const SLOTS = ['HEADGEAR', 'ARMOR', 'GLOVES', 'BOOTS'] as const;
 const RARITIES = ['ALL', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM'] as const;
 const RARITY_DISPLAY_ORDER = ['PLATINUM', 'GOLD', 'SILVER', 'BRONZE'] as const;
-const FORGE_ANIMATION_MS = 3000;
 const EQUIP_ANIMATION_MS = 900;
 
 type ArmoryActionOverlayType = 'equip' | 'unequip';
@@ -163,7 +163,8 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   const [error, setError] = useState(initialError);
   const [notice, setNotice] = useState('');
   const [forgeResult, setForgeResult] = useState<any>(null);
-  const [forgeCharging, setForgeCharging] = useState(false);
+  const [dailyHand, setDailyHand] = useState<readonly string[]>();
+  const [dailyActions, setDailyActions] = useState(false);
   const forgeAnimationRef = useRef<AbortController | null>(null);
   const actionInFlightRef = useRef(false);
   useEffect(() => () => { forgeAnimationRef.current?.abort(); }, []);
@@ -371,7 +372,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     ? allArtifacts.find((artifact: any) => artifact.id === forgeResult.id) ?? forgeResult
     : null;
   const setProgress = buildSetProgress(state);
-  const hasBlockingArmoryOverlay = Boolean(forgeCharging || revealArtifact || actionOverlay);
+  const hasBlockingArmoryOverlay = Boolean(revealArtifact || actionOverlay);
 
   useEffect(() => {
     if (!hasBlockingArmoryOverlay) return;
@@ -397,14 +398,13 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     const withdrawing = url.startsWith('/api/armory/marketplace/');
     const forgeAnimation = new AbortController();
     if (isForge) forgeAnimationRef.current = forgeAnimation;
-    const forgeStartedAt = performance.now();
     const actionStartedAt = performance.now();
     stateMutationRevisionRef.current += 1;
     activeStateMutationsRef.current += 1;
     setSaving(true);
     if (isForge) {
       setForging(true);
-      setForgeCharging(true);
+      setDailyActions(false);
       setForgeResult(null);
     }
     if (overlayType) setActionOverlay(overlayType);
@@ -428,6 +428,15 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           return response;
         })();
       if (isForge && forgeAnimation.signal.aborted) return false;
+      if (data.selected && isForge) {
+        const animate = data.cards && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        // Straighten the fan or turn the previous hand over during the request.
+        const remaining = forgeResetMs - (performance.now() - actionStartedAt);
+        if (animate && remaining > 0) await waitForRewardReveal(remaining, forgeAnimation.signal);
+        setDailyHand(data.cards);
+        setDailyActions(true);
+        if (animate) await waitForRewardReveal(forgeRevealMs, forgeAnimation.signal);
+      }
       stateMutationRevisionRef.current += 1;
       if (data.state) {
         calibrateForgeClock(data.state);
@@ -444,10 +453,10 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
               ...current,
               forge: {
                 ...current.forge,
-                canForge: false,
+                canForge: Boolean(current.forge.unlimited),
                 claimedToday: true,
                 todayClaim: { ...(data.todayClaim ?? {}), artifact },
-                reason: 'claimed',
+                reason: current.forge.unlimited ? 'ready' : 'claimed',
               },
               inventory: updateInventory(current.inventory ?? [], artifact, 1),
             };
@@ -493,11 +502,6 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           return current;
         });
       }
-      if (data.selected && isForge) {
-        const remainingAnimationMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, FORGE_ANIMATION_MS - (performance.now() - forgeStartedAt));
-        if (remainingAnimationMs > 0) await waitForRewardReveal(remainingAnimationMs, forgeAnimation.signal);
-        setForgeResult(data.selected);
-      }
       if (data.crafted) {
         setForgeResult(data.crafted);
       }
@@ -523,7 +527,6 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
       setSaving(false);
       if (isForge) {
         setForging(false);
-        setForgeCharging(false);
       }
       if (overlayType) setActionOverlay(null);
     }
@@ -590,6 +593,13 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           state={state}
           saving={saving}
           forging={forging}
+          cards={dailyHand}
+          showActions={dailyActions}
+          onKeep={() => {
+            setDailyActions(false);
+            if (state?.forge?.unlimited) setDailyHand(undefined);
+          }}
+          onEquip={equipArtifact}
           nextForgeTimer={nextForgeTimer}
           onForge={() => act('/api/armory/forge')}
           onGuide={() => setGuideOpen(true)}
@@ -661,7 +671,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           {state?.tickets?.length ? (
             <div className="ticket-grid">
               {state.tickets.map((ticket: any) => (
-                <RewardTicketCard key={ticket.id} ticket={getArtifactRewardTicketDisplay(ticket)} />
+                <RewardTicketCard inVault key={ticket.id} ticket={getArtifactRewardTicketDisplay(ticket)} />
               ))}
             </div>
           ) : (
@@ -741,7 +751,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
         </div>
       )}
       {guideOpen && <ArtifactGuideModal marketplaceEnabled={state?.marketplaceEnabled === true} onClose={() => setGuideOpen(false)} />}
-      {(forgeCharging || revealArtifact) && (
+      {(revealArtifact) && (
         <ForgeReveal
           artifact={revealArtifact}
           saving={saving}
@@ -762,7 +772,7 @@ function ArtifactGuideModal({ onClose, marketplaceEnabled }: { marketplaceEnable
   const steps = [
     {
       title: 'Forge one artifact each day',
-      description: 'Tap Forge Artifact to receive one random artifact.',
+      description: 'The Forge chooses one artifact first. Four cards reveal its tier, shown by the lowest cards. Matching cards give no extra reward.',
       visual: { kind: 'icon', icon: Sparkles, label: 'Forge artifact' },
     },
     {
@@ -864,14 +874,14 @@ function RewardPreviewPanel({ sets }: { sets: any[] }) {
 function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled }: { marketplaceEnabled: boolean; inventoryTotal: number; guildGems: number }) {
   return (
     <header className="armory-topbar" data-exchange={marketplaceEnabled}>
-      <Link href="/" className="armory-back"><ArrowLeft size={16} /> Back</Link>
+      <Link href="/" aria-label="Back" className="armory-back"><ArrowLeft size={16} /> <span>Back</span></Link>
       <div className="topbar-stats">
         <a href="#artifact-vault" className="inventory-shortcut" aria-label="Go to inventory">
           <Package size={14} /> {inventoryTotal}
         </a>
         {marketplaceEnabled && (
           <Link href="/armory/marketplace" className="marketplace-shortcut">
-            <Store size={14} /> Artifact Exchange
+            <Store size={14} /> <b>Artifact Exchange</b>
           </Link>
         )}
         <span className="gem-balance" aria-label={`${guildGems} Guild Gems`}>
@@ -882,15 +892,33 @@ function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled }: { marke
   );
 }
 
-function DailyForgePanel({ state, saving, forging, nextForgeTimer, onForge, onGuide, fusion }: {
+function DailyForgePanel({ state, saving, forging, cards, showActions, onKeep, onEquip, nextForgeTimer, onForge, onGuide, fusion }: {
   state: any;
   saving: boolean;
   forging: boolean;
+  cards?: readonly string[];
+  showActions: boolean;
+  onKeep: () => void;
+  onEquip: (artifact: any) => Promise<boolean>;
   nextForgeTimer: string;
   onForge: () => void;
   onGuide: () => void;
   fusion?: ReactNode;
 }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const unlimited = state?.forge?.unlimited;
+  const claimedToday = state?.forge?.claimedToday;
+  const artifact = claimedToday && state.forge.todayClaim?.artifact;
+  const ready = !forging && artifact && (!unlimited || showActions);
+  useEffect(() => {
+    if (ready && showActions) result.current?.focus({ preventScroll: true });
+  }, [ready, showActions]);
+  const finish = () => {
+    onKeep();
+    title.current?.focus({ preventScroll: true });
+  };
+
   if (state?.forge?.reason === 'disabled') {
     return (
       <section className="armory-panel forge-disabled-card">
@@ -902,33 +930,38 @@ function DailyForgePanel({ state, saving, forging, nextForgeTimer, onForge, onGu
     );
   }
 
-  const copy = state?.forge?.canForge
-    ? 'A new artifact waits inside today\'s forge.'
-    : state?.forge?.claimedToday
-      ? 'Today\'s artifact is already in your vault.'
-      : 'The forge is quiet for this season.';
-  const claimedToday = state?.forge?.claimedToday;
-  const buttonText = forging ? 'FORGING...' : claimedToday ? nextForgeTimer : 'FORGE ARTIFACT';
-
+  const theme = rarityTheme(artifact?.set?.rarity);
+  const accent = theme.label === 'Bronze' ? '#ffb47e' : theme.color;
   return (
     <section className={forging ? 'forge-panel forging' : 'forge-panel'}>
       <div className="forge-guide-control">{fusion}<InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div>
-      <div className="forge-ring"><Sparkles size={34} /></div>
-      <div className="forge-copy">
-        <span className="eyebrow">Daily Forge</span>
-        <h1 className="font-orbitron">Summon an Artifact</h1>
-        <p>{copy}</p>
-        <div className="rarity-row">
-          {RARITIES.filter((rarity) => rarity !== 'ALL').map((rarity) => {
-            const theme = rarityTheme(rarity);
-            return <span key={rarity} style={{ color: theme.color, borderColor: `${theme.color}55`, background: theme.soft }}>{theme.label}</span>;
-          })}
-        </div>
+      <h1 className="font-orbitron" ref={title} tabIndex={-1}>Daily Forge</h1>
+      <div className="forge-hand" aria-busy={forging}>
+        {claimedToday && !unlimited && !cards && !forging ? <Clock size={36} /> :
+          <ForgeCards compact awarded={Boolean(ready)} cards={forging || ready ? cards : undefined}
+            returning={forging && !showActions && !!cards} />}
       </div>
-      <div className="forge-action">
-        <button className={claimedToday ? 'armory-primary forge-locked' : 'armory-primary'} type="button" disabled={!state?.forge?.canForge || saving} onClick={onForge}>
-          {claimedToday ? <Clock size={16} /> : <Zap size={16} />} {buttonText}
-        </button>
+      <div className="forge-outcome" ref={result} tabIndex={-1} aria-live="polite">
+        {ready ? <div className="forge-prize" data-rarity={theme.label} style={{ color: accent }}>
+          <ArtifactSigil artifact={artifact} size="sm" />
+          <div><strong>{artifact.name}</strong>
+            <small><b style={{ color: accent }}>{theme.label}</b> &middot; Added to inventory</small>
+          </div>
+        </div> : claimedToday && !unlimited && !forging ? 'Daily artifact claimed' :
+          <span>Lowest card reveals your artifact tier</span>}
+      </div>
+      <div className="forge-action" data-result={ready && showActions || undefined}>
+        {ready && showActions ? <>
+          <button className="armory-primary" type="button" disabled={saving} onClick={async () => {
+            if (await onEquip(artifact)) finish();
+          }}>Equip Now</button>
+          <button className="armory-secondary" type="button" disabled={saving} onClick={unlimited ? onForge : finish}>
+            {unlimited ? 'Forge Again' : 'Keep in Inventory'}
+          </button>
+        </> :
+        <button className={claimedToday && !unlimited && !forging ? 'armory-primary forge-locked' : 'armory-primary'} type="button" disabled={!state?.forge?.canForge || saving} onClick={onForge}>
+          {forging ? 'Forging...' : claimedToday && !unlimited ? <><Clock size={16} /> Next forge in {nextForgeTimer}</> : <><Zap size={16} /> Forge Artifact</>}
+        </button>}
       </div>
     </section>
   );
@@ -1153,20 +1186,81 @@ function ArmoryStyles() {
       .armory-primary { background: #ffd66e; color: #171008; border-color: rgba(255,214,110,0.5); }
       .armory-secondary { background: rgba(97,232,255,0.08); border-color: rgba(97,232,255,0.24); color: #dff8ff; }
       .armory-primary:disabled, .armory-secondary:disabled, .mini-action:disabled { opacity: 0.55; }
-      .forge-panel { position: relative; display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-md); align-items: center; padding: var(--space-lg); overflow: hidden; }
-      .forge-ring { width: 82px; aspect-ratio: 1; border-radius: 50%; border: 1px solid rgba(97,232,255,0.45); display: grid; place-items: center; color: #61e8ff; background: rgba(97,232,255,0.08); }
-      .forge-panel.forging .forge-ring { animation: forgePulse 700ms ease-in-out infinite; }
-      .forge-panel.forging { border-color: rgba(97,232,255,0.34); }
+      .forge-panel { background: radial-gradient(ellipse at 25% 50%, #14223b, transparent 55%), #0c1220; }
+      .forge-panel { display: grid; grid-template-columns: minmax(220px, 36%) 1fr minmax(250px, 27%); gap: 12px 20px; align-items: center; padding: var(--space-lg); }
+      .forge-panel .forge-guide-control { position: static; grid-area: 1 / 3; justify-self: end; }
+      .forge-panel h1 { grid-area: 1 / 2; align-self: end; font-size: clamp(1.25rem, 3vw, 2rem); }
+      .forge-hand { grid-area: 1 / 1 / 3; text-align: center; color: #61e8ff; }
+      .forge-outcome { grid-area: 2 / 2; min-height: 52px; display:grid; align-items:center; align-self: start; color: var(--color-text-secondary); }
+      .forge-panel .forge-action { grid-area: 2 / 3; display:flex; gap:6px; }
+      @media (max-width: 850px) {
+        .armory-rpg .forge-panel { grid-template-columns: 1fr auto; padding: 14px; gap: 10px;
+          background: radial-gradient(ellipse at 50% 42%, #1a2c4a, transparent 68%), #0c1220; }
+        .forge-panel h1 { grid-area: 1 / 1; align-self: center; font-size: clamp(1rem,4.7vw,1.45rem); }
+        .forge-hand { padding: 12px 0 4px; }
+        .forge-panel .forge-action button { min-height: 46px; }
+        .forge-panel .forge-guide-control { grid-area: 1 / 2; }
+        .forge-hand, .forge-outcome, .forge-panel .forge-action { grid-area: auto / 1 / auto / -1; text-align: center; }
+        .forge-outcome { font-size: .9rem; justify-items:center; }
+      }
+      .forge-action .armory-primary:not(.forge-locked) {
+        background: linear-gradient(#ffe194, #ffcc5e); box-shadow: inset 0 1px #fff5c9, 0 2px #996624;
+        transition: transform 120ms, box-shadow 120ms;
+      }
+      .forge-action .armory-primary:active, .forging .forge-action .armory-primary {
+        transform: translateY(2px); box-shadow: none; opacity:1;
+      }
+      .forge-action button { flex:1; padding-inline: 8px; white-space: nowrap; }
+      .forge-panel h1:focus, .forge-outcome:focus { outline:none; }
+      .forge-prize { display:flex; align-items:center; gap:10px; text-align:left; }
+      .forge-prize .artifact-sigil {
+        width: 52px;
+        color: inherit !important;
+        overflow: hidden;
+        box-shadow: inset 0 0 14px color-mix(in srgb, currentColor 14%, transparent);
+      }
+      .forge-prize .artifact-sigil svg { width:28px; height:28px; }
+      .forge-prize .artifact-sigil span { display:none; }
+      .forge-prize small { color:#b6c4dc; display:block; font-size:.8rem; }
+      .forge-prize strong { display:block; color:#fff; font-size:clamp(1rem,4.6vw,1.2rem); line-height:1.2; margin-bottom:3px; }
+      .forge-prize[data-rarity="Bronze"] { --glint: .36; }
+      .forge-prize[data-rarity="Silver"] { --glint: .52; }
+      .forge-prize[data-rarity="Gold"] { --glint: .68; }
+      .forge-prize[data-rarity="Platinum"] { --glint: .78; }
+      @media (min-width:851px) { .forge-panel .forge-action { min-width:196px; } }
+      @media (prefers-reduced-motion:no-preference) {
+        .forge-prize { animation: prizeIn 240ms ease-out both; }
+        .forge-prize .artifact-sigil { animation: forgeSeal 240ms ease-out both; }
+        .forge-prize .artifact-sigil::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          opacity: var(--glint, .5);
+          background: linear-gradient(110deg, transparent 30%, currentColor 49%, #fff 50%, transparent 66%);
+          animation: forgeGlint 240ms ease-out both;
+        }
+        @keyframes forgeSeal { from { transform:scale(.96); } 55% { transform:scale(1.04); } to { transform:scale(1); } }
+        @keyframes forgeGlint { from { transform:translateX(-100%); } to { transform:translateX(100%); } }
+        .forge-action[data-result] button { animation: prizeIn 200ms ease-out both; }
+        .forge-outcome > span { animation: prizeIn 180ms ease-out both; }
+        @keyframes prizeIn { from { opacity:0; transform:translateY(5px); } }
+      }
+      @media (max-width: 540px) {
+        .armory-rpg .armory-topbar { align-items:center; gap:6px; }
+        .armory-rpg .armory-back { width:44px; padding:0; flex-shrink:0; }
+        .armory-back span { display:none; }
+        .armory-rpg .topbar-stats { display:flex; gap:6px; flex:1; justify-content:flex-end; }
+        .armory-rpg .topbar-stats > * { min-height:44px; gap:4px; padding-inline:6px; font-size:.78rem; min-width:44px; }
+        .armory-rpg .marketplace-shortcut { flex:1; max-width:174px; white-space:nowrap; }
+      }
       .forge-disabled-card { position: relative; text-align: center; padding: var(--space-2xl); }
       .forge-disabled-card > svg { color: var(--color-text-muted); margin: 0 auto var(--space-md); }
       .forge-disabled-card p { color: var(--color-text-secondary); }
-      .forge-copy h1 { margin-top: 4px; font-size: clamp(1.85rem, 7vw, 3.4rem); }
-      .forge-copy p, .muted, .auth-panel p { color: var(--color-text-secondary); }
+      .muted, .auth-panel p { color: var(--color-text-secondary); }
       .eyebrow, .section-heading span { color: #61e8ff; font-size: 0.72rem; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; }
       .rarity-row, .filters-wrap, .slot-checks, .reveal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .rarity-row span { border: 1px solid; border-radius: 999px; padding: 5px 9px; font-size: 0.76rem; font-weight: 900; }
-      .forge-action { display: grid; gap: 8px; justify-items: stretch; min-width: 180px; }
-      .forge-locked { background: rgba(255,255,255,0.04); color: var(--color-text-secondary); border-color: rgba(255,255,255,0.14); }
+      .forge-action .forge-locked:disabled { opacity: 1; font-size:.86rem; font-variant-numeric:tabular-nums; background: rgba(255,255,255,0.04); color: var(--color-text-secondary); border-color: rgba(255,255,255,0.14); }
       .forge-locked svg { color: var(--color-accent-warning); }
       .forge-guide-control { position: absolute; top: 12px; right: 12px; z-index: 2; display: flex; align-items: center; gap: 8px; }
       .armory-rpg .admin-modal-overlay { backdrop-filter: none; -webkit-backdrop-filter: none; }
@@ -1245,11 +1339,10 @@ function ArmoryStyles() {
       .ticket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
       .auth-shell { min-height: 72vh; align-content: center; }
       .auth-panel { max-width: 560px; margin: 0 auto; padding: var(--space-lg); text-align: center; justify-items: center; }
-      @keyframes forgePulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.05); opacity: 0.72; } }
       @media (max-width: 980px) { .artifact-grid, .reward-preview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-      @media (max-width: 720px) { .armory-rpg { padding-left: 10px; padding-right: 10px; } .armory-topbar { align-items: flex-start; } .topbar-stats { flex-wrap: wrap; justify-content: flex-end; } .forge-panel { grid-template-columns: 1fr; } .forge-action { min-width: 0; } .artifact-grid, .reward-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .reveal-actions { grid-template-columns: 1fr; } .forge-reveal-scene { min-height: calc(100vh - 36px); } }
-      @media (max-width: 380px) { .artifact-grid, .reward-preview-grid { grid-template-columns: 1fr; } .loadout-stage { grid-template-columns: 1fr; } .topbar-stats { display: grid; grid-template-columns: 1fr 1fr; } .marketplace-shortcut { padding: 0 8px; white-space: normal; text-align: center; line-height: 1.05; } .claim-confirm-card { padding: 16px 12px 12px; } .claim-confirm-actions { grid-template-columns: 1fr; } }
-      @media (prefers-reduced-motion: reduce) { .forge-reveal-layer, .forge-charge, .reveal-rarity, .reveal-art-wrap, .reveal-copy, .reveal-actions, .forge-panel.forging .forge-ring, .armory-action-layer, .armory-action-orb::before { animation: none; } }
+      @media (max-width: 720px) { .armory-rpg { padding-left: 10px; padding-right: 10px; } .armory-topbar { align-items: flex-start; } .topbar-stats { flex-wrap: wrap; justify-content: flex-end; } .forge-action { min-width: 0; } .artifact-grid, .reward-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .reveal-actions { grid-template-columns: 1fr; } }
+      @media (max-width: 380px) { .artifact-grid, .reward-preview-grid { grid-template-columns: 1fr; } .loadout-stage { grid-template-columns: 1fr; } .marketplace-shortcut { padding: 0 8px; white-space: normal; text-align: center; line-height: 1.05; } .claim-confirm-card { padding: 16px 12px 12px; } .claim-confirm-actions { grid-template-columns: 1fr; } }
+      @media (prefers-reduced-motion: reduce) { .forge-reveal-layer, .reveal-rarity, .reveal-art-wrap, .reveal-copy, .reveal-actions, .armory-action-layer, .armory-action-orb::before { animation: none; } }
     `}</style>
   );
 }

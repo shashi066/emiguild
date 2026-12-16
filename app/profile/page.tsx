@@ -33,7 +33,7 @@ export default async function ProfilePage() {
         <div className={styles.header}><h1 className={`page-title ${styles.title}`}>
           <User size={28} aria-hidden="true" style={{ color: 'var(--color-accent-primary)' }} />
           My <span className="text-gradient">Profile</span>
-        </h1><Link href="/vault" className={`btn btn-primary ${styles.vaultLink}`}>Open your Vault</Link></div>
+        </h1><Link href="/vault" className={`btn btn-primary ${styles.vaultLink}`}>My Rewards</Link></div>
 
         {/* Profile Card */}
         <div className="card" style={{ marginBottom: 'var(--space-lg)' }}>

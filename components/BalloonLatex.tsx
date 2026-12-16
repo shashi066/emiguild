@@ -9,7 +9,6 @@ type Pose = {
   curves: readonly number[];
   width: number;
   height: number;
-  fold: number;
   alpha: number;
   color: Color;
 };
@@ -35,15 +34,6 @@ const fragments = [
   { direction: 3.03, speed: 1, width: 14, twist: 1.4 },
   { direction: 2.17, speed: .82, width: 12, twist: -.9 },
 ] as const;
-const folded = [
-  95, 185, 94, 180, 88, 177,
-  76, 176, 66, 171, 66, 164,
-  66, 158, 74, 153, 81, 158,
-  88, 158, 97, 165, 101, 169,
-  108, 174, 106, 180, 105, 184,
-  104, 188, 104, 190, 104, 192,
-] as const;
-
 export function balloonTone(pumps: number): Tone {
   if (pumps >= 6) return 'red';
   if (pumps >= 4) return 'orange';
@@ -79,15 +69,15 @@ function inflatedPose(width: number, height: number, color: Color): Pose {
       x(.53), y(.53), x(.38), y(.24), x(.20), y(.17),
       106, y(.14), 104, 185, 104, neck,
     ],
-    width, height, color, fold: 0, alpha: 1,
+    width, height, color, alpha: 1,
   };
 }
 
 function poseFor(pumps: number, popped: boolean): Pose {
   const color = palettes[balloonTone(pumps)];
-  if (!pumps || popped) {
-    return { curves: folded, width: 43, height: 39, color: colorBetween(color, dark, .44), fold: 1, alpha: popped ? 0 : 1 };
-  }
+  // About a fifth of the fully inflated area, anchored at the same nozzle.
+  if (popped) return { ...inflatedPose(68, 80, color), alpha: 0 };
+  if (!pumps) return inflatedPose(68, 80, color);
   const expansion = 1 - Math.exp(-.27 * pumps);
   return inflatedPose(90 + 60 * expansion, 110 + 72 * expansion, color);
 }
@@ -98,7 +88,6 @@ function blend(from: Pose, to: Pose, mix: number): Pose {
     width: between(from.width, to.width, mix),
     height: between(from.height, to.height, mix),
     color: colorBetween(from.color, to.color, mix),
-    fold: between(from.fold, to.fold, mix),
     alpha: between(from.alpha, to.alpha, mix),
   };
 }
@@ -106,7 +95,7 @@ function blend(from: Pose, to: Pose, mix: number): Pose {
 function paint(context: CanvasRenderingContext2D, pose: Pose) {
   context.clearRect(0, 0, 200, 200);
   if (pose.alpha <= 0) return;
-  const { curves, width, height, color, fold, alpha } = pose;
+  const { curves, width, height, color, alpha } = pose;
   context.save();
   context.globalAlpha = alpha;
   context.beginPath();
@@ -135,22 +124,12 @@ function paint(context: CanvasRenderingContext2D, pose: Pose) {
   context.rotate(-.58);
   context.scale(1, .47);
   const reflection = context.createRadialGradient(0, 0, 0, 0, 0, Math.max(6, width * .17));
-  reflection.addColorStop(0, rgb(light, .54 - fold * .32));
+  reflection.addColorStop(0, rgb(light, .54));
   reflection.addColorStop(1, rgb(light, 0));
   context.fillStyle = reflection;
   context.fillRect(-width, -width, width * 2, width * 2);
   context.restore();
 
-  if (fold > .01) {
-    context.beginPath();
-    context.moveTo(68, 162);
-    context.bezierCurveTo(79, 153, 78, 174, 97, 176);
-    context.moveTo(76, 159);
-    context.quadraticCurveTo(92, 163, 96, 171);
-    context.strokeStyle = rgb(dark, .64 * fold);
-    context.lineWidth = 1.8;
-    context.stroke();
-  }
   context.restore();
 }
 
@@ -260,9 +239,9 @@ export default function BalloonLatex({ pumps, popped, animate, delay }: {
 
     const first = !popped && last?.pumps === 0;
     const duration = popped ? popDuration : first ? 245 : 185;
-    const shoulders = first ? inflatedPose(to.width * .59, to.height * 1.02, colorBetween(from.color, to.color, .48)) : to;
+    const shoulders = first ? inflatedPose(to.width * .81, to.height * .87, colorBetween(from.color, to.color, .48)) : to;
     const settle = popped ? to : inflatedPose(to.width * 1.023, to.height * 1.007, to.color);
-    const tensioned = popped && from.fold < .01 ? inflatedPose(from.width * .965, from.height * 1.02, from.color) : from;
+    const tensioned = popped ? inflatedPose(from.width * .965, from.height * 1.02, from.color) : from;
     const start = performance.now() + delay;
     const animateFrame = (now: number) => {
       const progress = Math.min(1, Math.max(0, (now - start) / duration));
@@ -297,7 +276,7 @@ export default function BalloonLatex({ pumps, popped, animate, delay }: {
   return <div
     data-balloon-art
     data-tone={balloonTone(pumps)}
-    data-slack={pumps === 0 || undefined}
+    data-idle={pumps === 0 && !popped || undefined}
     data-grow={animate && !popped || undefined}
     data-burst={animate && popped || undefined}
     data-popped={popped || undefined}

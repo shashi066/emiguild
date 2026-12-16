@@ -9,7 +9,9 @@ The restored daily schedule targets 18:00 IST and requires the existing `CRON_SE
 Visits outside admin pages are throttled to five minutes on client/server and pause promotional mail for 72 hours. Campaigns share a rolling seven-day cap, durable reservations, and unsubscribe suppression. Interrupted/ambiguous sends are not automatically retried. Both switches off skips player evaluation.
 Use fake transport tests for delivery caps/concurrency and HTTP tests for admin authorization, origin validation, cron authentication and visit throttling. No real email is sent by the test suite.
 
-## Vault
+## My Rewards
 
-The Vault loads its five displayed sections. Its homepage badge uses `/api/vault/summary`, returning only pendingCount. Both endpoints are private and read-only; clients deduplicate requests with a 15-second freshness window. Explicit/deadline refresh bypasses that window. The embedded Tower review button consumes parent state without a second Vault request.
+The private `/api/vault` endpoint settles overdue Guess 36 and Balloon rounds before listing usable tickets. Expanding reward history loads `/api/vault?history=1` on demand. Check that history excludes active tickets and hides expired and redeemed codes. The separate lifecycle evaluator still reads full game progress for messaging.
+
+Both Home bells share a single `/api/vault/summary` reader per signed-in account while Home is mounted. This read-only endpoint returns only `pendingCount` and counts each unused, unexpired ticket. Tokens and unfinished games do not count. The client reuses results for 15 seconds on focus and visibility events. Verify that returning Home after redemption updates the count without polling.
 No new schema migration. Booking/password-reset transports and existing unsubscribe links remain unchanged.

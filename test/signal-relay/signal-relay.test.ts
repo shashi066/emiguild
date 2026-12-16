@@ -131,7 +131,8 @@ test('check-in grants once per booking, funds a Vault ticket and stacks with the
     process.env.SIGNAL_RELAY_LOCAL_PILOT = '0';
     const pausedVault = await getVaultState(player.id, at);
     const ticket = pausedVault.items.find(item => item.id === 'ticket:' + kept.run?.ticket?.id);
-    assert.equal(ticket?.ticketCode, kept.run?.ticket?.code);
+    assert.ok(ticket && !('ticketCode' in ticket));
+    assert.ok(kept.run?.ticket && !('code' in kept.run.ticket));
     assert.equal(ticket?.href, '/vault');
     const disabled = await checkInBooking((await book(player.id)).id, admin.id);
     assert.equal(disabled.balloonTokenGranted, false);
@@ -140,13 +141,16 @@ test('check-in grants once per booking, funds a Vault ticket and stacks with the
   } finally { process.env.SIGNAL_RELAY_LOCAL_PILOT = original; }
 });
 
-test('an active balloon stays in the Vault badge after spending the last token', async () => {
+test('an active balloon remains on Home and enters the bell count only after collection', async () => {
   const player = await member();
   const initial = await getVaultSummary(player.id, now);
   await unlock(player.id);
   const launched = await playSignalRelay(player.id, await firstAction(player.id, [true]), clock);
   assert.equal(launched.tokenCount, 0);
   assert.equal((await getBalloonPrompt(player.id, now)).balloonActive, true);
+  assert.equal((await getVaultSummary(player.id, now)).pendingCount, initial.pendingCount);
+  assert.ok(launched.run);
+  await playSignalRelay(player.id, step(launched.run, 'collect'), clock);
   assert.equal((await getVaultSummary(player.id, now)).pendingCount, initial.pendingCount + 1);
   assert.equal((await getBalloonPrompt(player.id, new Date(settlesAt))).balloon, false);
 });
@@ -291,7 +295,7 @@ test('GET exposes earlier valid Balloon tickets while actions avoid loading hist
   const state = await getSignalRelayState(player.id, now);
   assert.equal(state.rewardTickets?.length, 2);
   assert.deepEqual(state.rewardTickets?.find(ticket => ticket.id === old.id), {
-    id: old.id, code: old.code, minutes: 7, expiresAt, status: 'UNUSED',
+    id: old.id, minutes: 7, expiresAt, status: 'UNUSED',
   });
 });
 

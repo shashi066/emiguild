@@ -124,14 +124,14 @@ test('Vault presents Guess 36 tokens and individual timeout reward tickets', asy
   assert.equal(active.games.find(game => game.id === 'guess36')?.facts?.expedition?.tokenCount, 1);
   assert.equal(active.games.find(game => game.id === 'guess36')?.facts?.expedition?.nextTokenExpiresAt, day(18).toISOString());
   assert.deepEqual(active.games.find(game => game.id === 'guess36')?.details, ['1 play left.']);
-  assert.equal((await getVaultSummary(u.id, now)).pendingCount, 1);
+  assert.equal((await getVaultSummary(u.id, now)).pendingCount, 0, 'a token and an active game do not count as tickets');
   const afterTimeout = new Date(now.getTime() + 91_000);
   const finished = await getVaultState(u.id, afterTimeout);
   const reward = await prisma.armoryTicket.findUniqueOrThrow({ where: { source_sourceRefId: { source: 'GUESS_36', sourceRefId: run.id } } });
   assert.equal(JSON.parse(reward.rewardSnapshot).gamingMinutes, 15);
   assert.equal(reward.expiresAt.toISOString(), '2087-04-16T18:30:00.000Z');
   assert.ok(finished.items.some(item => item.sourceRef === 'ArmoryTicket:' + reward.id));
-  assert.equal((await getVaultSummary(u.id, now)).pendingCount, 1, 'tokens and rewards share one actionable destination');
+  assert.equal((await getVaultSummary(u.id, afterTimeout)).pendingCount, 1, 'only the settled ticket counts');
   assert.ok(!JSON.stringify(finished).includes('Happy Ticket'));
   await setting('armory_enabled', 'true');
 });

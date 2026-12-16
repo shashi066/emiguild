@@ -68,7 +68,7 @@ function termsForRound(userId: string, now: Date, secret: string, previous: Sign
 }
 
 type RelayDb = Pick<Prisma.TransactionClient, 'signalRelayRun'>;
-const ticketFields = { id: true, code: true, expiresAt: true, status: true, rewardSnapshot: true } as const;
+const ticketFields = { id: true, expiresAt: true, status: true, rewardSnapshot: true } as const;
 type Round = SignalRelayRun & { createdTicket?: Prisma.ArmoryTicketGetPayload<{ select: typeof ticketFields }> };
 type Eligibility = Awaited<ReturnType<typeof readTokens>>;
 type ActionResult = { run: Round | null; eligibility?: Eligibility };
@@ -78,7 +78,6 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
   const previousDay = getIstDateKey(new Date(now.getTime() - 86_400_000));
   const grantKeys = [reviewKey(previousDay), reviewKey(day)];
   const attemptsToday = [dailyAttemptKey(day), `balloon_daily_${day}`];
-  const attemptsYesterday = [dailyAttemptKey(previousDay), `balloon_daily_${previousDay}`];
   const rows = await db.rewardReceipt.findMany({
     where: { actorId: userId, OR: [
       { operation: { in: [REVIEW_OPERATION, TOKEN_OPERATION] }, requestId: { in: grantKeys } },
@@ -87,7 +86,7 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
       })),
       // The action receipt and token ledger share the same actor and transaction snapshot.
       ...(action ? [{ operation: PLAY_OPERATION, requestId: requestIdSchema.parse(action.requestId) }] : []),
-      { operation: ATTEMPT_OPERATION, requestId: { in: action ? attemptsToday : [...attemptsToday, ...attemptsYesterday] } },
+      { operation: ATTEMPT_OPERATION, requestId: { in: attemptsToday } },
     ] },
     select: { operation: true, requestId: true, response: true, createdAt: true, fingerprint: !!action },
   });
@@ -101,15 +100,14 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
   const claimed = rows.some(row => row.operation === ATTEMPT_OPERATION && attemptsToday.includes(row.requestId) && !(JSON.parse(row.response) as { tokenGrant?: string }).tokenGrant
     || row.operation === REVIEW_OPERATION && row.requestId === reviewKey(day));
   return { tokens, replay, hasDailyAttempt,
-    startedYesterday: rows.some(row => row.operation === ATTEMPT_OPERATION && attemptsYesterday.includes(row.requestId)),
     startedToday: rows.some(row => row.operation === ATTEMPT_OPERATION && attemptsToday.includes(row.requestId) || row.operation === TOKEN_OPERATION && (JSON.parse(row.response) as {day?: string}).day === day),
     review: { claimed, date: day, nextResetAt: getNextIstMidnight(now).toISOString(), serverNow: now.toISOString() } };
 }
 
 export async function getBalloonTokenBalance(userId: string, now: Date) {
   if (!isSignalRelayEnabled()) return undefined;
-  const { tokens, startedToday, startedYesterday } = await readTokens(prisma, userId, now);
-  return { count: tokens.length, nextExpiry: tokens[0]?.expiresAt ?? null, startedToday, startedYesterday };
+  const { tokens, startedToday } = await readTokens(prisma, userId, now);
+  return { count: tokens.length, nextExpiry: tokens[0]?.expiresAt ?? null, startedToday };
 }
 
 function latestRun(db: RelayDb, userId: string) {
@@ -171,7 +169,7 @@ async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'ar
     }) : null,
   ]);
   const attempt = unlimitedAttempts || eligibility.tokens.length ? 'available' : 'used';
-  const ticket = savedTicket ? { id: savedTicket.id, code: savedTicket.code, expiresAt: savedTicket.expiresAt.toISOString(), status: savedTicket.status,
+  const ticket = savedTicket ? { id: savedTicket.id, expiresAt: savedTicket.expiresAt.toISOString(), status: savedTicket.status,
     minutes: Number((JSON.parse(savedTicket.rewardSnapshot) as { gamingMinutes?: number }).gamingMinutes ?? (run && heldMinutes(runRules(run), run.stage))) } : null;
   const nextStage = getSignalRelayStage(displayRules, activeRun ? activeRun.stage + 1 : 1);
   return {
@@ -182,7 +180,7 @@ async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'ar
     autoCollectOnNextPump: !!activeRun && !!nextStage && nextStage.stage === getSignalRelayStageCap(displayRules),
     commitment, run: run && savedRules ? runView(run, savedRules, ticket) : null,
     ...(rewardTickets && { rewardTickets: rewardTickets.map(saved => ({
-      id: saved.id, code: saved.code, minutes: Number((JSON.parse(saved.rewardSnapshot) as { gamingMinutes?: number }).gamingMinutes ?? 0),
+      id: saved.id, minutes: Number((JSON.parse(saved.rewardSnapshot) as { gamingMinutes?: number }).gamingMinutes ?? 0),
       expiresAt: saved.expiresAt.toISOString(), status: saved.status,
     })) }),
   };

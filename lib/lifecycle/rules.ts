@@ -8,7 +8,6 @@ export type MessagingSettings = {
 export type VaultItem = {
   id: string;
   kind: 'reward' | 'token' | 'forge' | 'spin' | 'progress';
-  ticketCode?: string;
   sourceRef: string;
   title: string;
   description: string;

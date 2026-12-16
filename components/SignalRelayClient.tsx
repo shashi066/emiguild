@@ -167,10 +167,7 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
       document.removeEventListener('visibilitychange', onReturn);
     };
   }, [userId, state, active, canStart, unavailable]);
-  const checkInHint = <div className={styles.checkInHint}>
-    <span>+1 token per booking check-in</span>
-    <button type="button" disabled={unavailable} onClick={refresh}>Check tokens</button>
-  </div>;
+  const checkInHint = <div className={styles.checkInHint}>+1 token per booking check-in</div>;
   const freshPop = popped && impact.kind === 'pop';
   const lostMinutes = popped && run.proof ? getSignalRelayStage(run.proof.rules, cleared)?.returnMinutes ?? 0 : 0;
   const lossMessage = lostMinutes ? `${lostMinutes} min lost this round.` : 'No minutes collected.';
@@ -362,8 +359,7 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
             {popped && <p className={styles.resultCopy}>{lostMinutes
               ? <>You were holding <b>{lostMinutes} min</b>.</> : lossMessage}</p>}
             {run.ticket && <div className={styles.receipt} data-fresh={freshCollect || undefined}>
-              <RewardTicketCard ticket={getBalloonRewardTicketDisplay(run.ticket)} />
-              <p className={styles.ticketCode}>Show staff ticket <strong>{run.ticket.code}</strong></p>
+              <RewardTicketCard inVault={run.ticket.status === 'UNUSED' && !!state && Date.parse(run.ticket.expiresAt) > Date.parse(state.serverNow)} ticket={getBalloonRewardTicketDisplay(run.ticket)} />
               {run.ticket.status === 'REDEEMED' && <p className={styles.resultCopy}>Reward already redeemed.</p>}
               {run.ticket.status === 'UNUSED' && state && Date.parse(run.ticket.expiresAt) <= Date.parse(state.serverNow) && <p className={styles.resultCopy}>Reward redemption deadline has passed.</p>}
             </div>}
@@ -382,22 +378,19 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
             {state && playing ? <>
               <p className={styles.decision} id="balloon-next-pump">
                 {nextStage && <>
-                  {!active && 'First pump: '}
-                  <strong data-tone="gain" data-next-increment>+{nextStage.returnMinutes - minutes} min</strong>
-                  {active && <> · <span data-next-total>{nextStage.returnMinutes} min total</span></>}
-                  {' if it holds'}{state.autoCollectOnNextPump && ' · auto-collect'}
-                  {active && nextStage.clearNumerator < nextStage.clearDenominator && <> · <strong data-tone="loss">{minutes} min at risk</strong></>}
+                  Pump for <strong data-next-total>{nextStage.returnMinutes} min</strong>
+                  {state.autoCollectOnNextPump && ' · Auto-collect on success'}
                 </>}
               </p>
               <div className={styles.buttons}>
-                <button ref={pumpRef} type="button" className={styles.cta} data-ready aria-describedby="balloon-next-pump" onClick={pump} disabled={unavailable}>
-                  {pumping ? <LoaderCircle className={styles.spinner} size={18} aria-hidden="true" /> : <Gamepad2 size={18} aria-hidden="true" />} Pump
-                </button>
                 <button type="button" className={styles.collect} disabled={!active || unavailable} onClick={active ? () => void send({
                   action: 'collect', requestId: crypto.randomUUID(), runId: run.id, version: run.version,
                 }) : undefined}>{keeping ? <LoaderCircle className={styles.spinner} size={18} aria-hidden="true" />
                   : active ? <Check size={18} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}
                   {active ? `Collect ${minutes} min` : 'Collect'}
+                </button>
+                <button ref={pumpRef} type="button" className={styles.cta} data-ready aria-describedby="balloon-next-pump" onClick={pump} disabled={unavailable}>
+                  {pumping ? <LoaderCircle className={styles.spinner} size={18} aria-hidden="true" /> : <Gamepad2 size={18} aria-hidden="true" />} Pump
                 </button>
               </div>
             </> : state ? checkInHint
@@ -410,10 +403,7 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
 
         {olderTickets.length > 0 && <section id="balloon-rewards" className={styles.tickets} aria-labelledby="balloon-tickets-title">
           <h2 id="balloon-tickets-title">Reward Tickets</h2>
-          {olderTickets.map(ticket => <div key={ticket.id}>
-            <RewardTicketCard ticket={getBalloonRewardTicketDisplay(ticket)} />
-            <p className={styles.ticketCode}>Show staff ticket <strong>{ticket.code}</strong></p>
-          </div>)}
+          {olderTickets.map(ticket => <RewardTicketCard inVault key={ticket.id} ticket={getBalloonRewardTicketDisplay(ticket)} />)}
         </section>}
 
         {!testMode && <div className={styles.review}>

@@ -1,0 +1,144 @@
+body.orbit .panel {
+  --glacier: #8cefff;
+
+  --pearl: #f1f8ff;
+  --frost: conic-gradient(from 0deg, #ecffff 0 45deg, #72e6ff 45deg 90deg, #35b8d6 90deg 135deg, #146997 135deg 180deg, #209dcf 180deg 225deg, #8df3ff 225deg 270deg, #d4feff 270deg 315deg, #80edff 315deg);
+  position: relative;
+  isolation: isolate;
+  padding: 11px 11px 17px;
+  color: var(--pearl);
+  border: 1px solid #28445c;
+  border-radius: 26px;
+  background: radial-gradient(ellipse at 50% 73%, #103453, transparent 58%), linear-gradient(#0d2034, #080f20 37%);
+  box-shadow: inset 0 1px #ffffff12, 0 20px 35px #0003;
+}
+body.orbit .panel button:focus-visible { outline: 2px solid var(--glacier); outline-offset: 2px; }
+body.orbit .ticket {
+  width: 100%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 17px clamp(11px,4vw,21px);
+  overflow: hidden;
+  text-align: left;
+  color: inherit;
+  border: 1px solid #49748d;
+  border-radius: 16px;
+  background: radial-gradient(circle at calc(100% - 48px) 50%, #216084 0, #11304b 34%, transparent 68%), linear-gradient(120deg,#183851,#101e35);
+  box-shadow: inset 0 1px #c9faff20, 0 8px 12px #0003;
+}
+body.orbit .ticket::before {
+  content: '';
+  position: absolute;
+  right: -69px;
+  width: 234px;
+  height: 234px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, transparent 0 19px, #85e4ff3b 19.6px 20px, transparent 20.5px 27px);
+  mask-image: linear-gradient(90deg, transparent, #000 30%);
+}
+body.orbit .copy { position: relative; display: grid; justify-items: start; gap: 3px; }
+body.orbit .source { display: flex; align-items: center; gap: 6px; font-size: .83rem; font-weight: 600; color: var(--glacier); }
+body.orbit .source svg { width: 17px; height: 17px; }
+body.orbit .copy strong { font-size: clamp(2.4rem,10vw,3rem); font-weight: 650; line-height: 1.09; letter-spacing: -.045em; }
+body.orbit .copy small { color: #d0e2f2; font-size: clamp(.72rem,3.1vw,.85rem); }
+body.orbit .stub {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  flex: 0 0 58px;
+  height: 58px;
+  margin-right: calc(19px - clamp(11px,4vw,21px));
+  border: 1px solid #7adcff8f;
+  border-radius: 50%;
+  font-weight: 600;
+  font-size: .76rem;
+  background: #0b2339;
+  box-shadow: 0 0 0 4px #061529, 0 0 0 5px #4c95b1;
+}
+body.orbit .stub svg { width: 17px; height: 17px; color: var(--glacier); }
+body.orbit .note { padding: 12px; font-size: .87rem; color: #d2e6f6; }
+body.orbit .panel h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  margin: 18px 0 12px;
+  color: #afd4e7;
+  font: 600 .72rem/1.4 Outfit, sans-serif;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+}
+body.orbit .panel h2::before, body.orbit .panel h2::after {
+  content: '';
+  height: 1px; width: 22%;
+  background: linear-gradient(90deg,transparent,#466f86);
+}
+body.orbit .panel h2::after { transform: scaleX(-1); }
+body.orbit .keys {
+  position: relative;
+  width: min(100%, 328px);
+  margin: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  container-type: inline-size;
+  background:
+    radial-gradient(closest-side, #0c243a 0 27%, #557d95 27.5%, #050f23 28% 32%, #2d6987 32.6%, transparent 33% 89%, #39677d 89.5%, #06101e 90% 92%, transparent 92.2%),
+    repeating-conic-gradient(from 0deg, #85ddf3a6 0deg .55deg, transparent .6deg 3deg) center / 100% 100%;
+  box-shadow: 0 0 0 1px #31556a, 0 0 0 5px #091627, 0 0 0 6px #203a51;
+}
+body.orbit .keys::before {
+  content: '';
+  position: absolute;
+  inset: 5.4%;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, #0c263f 0 29%, #85bccb 29.5%, #102132 30% 33%, #070e1c 33.4% 36%, #35677d 36.5%, transparent 37%),
+    repeating-conic-gradient(from 29.5deg,#030b16 0deg 1deg,#37607a 1.1deg 1.4deg,transparent 1.6deg 60deg),
+    radial-gradient(closest-side,#0a1629 36%,#163752 70%,#10253b);
+}
+body.orbit .keys::after {
+  content: '';
+  position: absolute;
+  inset: 42% 44%;
+  clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%);
+  background: var(--frost);
+}
+body.orbit .key {
+  --angle: 0deg;
+  background: transparent;
+  border: none;
+  padding: 0;
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 5px;
+  top: calc(50% - 30.5% * cos(var(--angle)));
+  left: calc(50% + 30.5% * sin(var(--angle)));
+  transform: translate(-50%,-50%);
+  width: 28%;
+  height: 22%;
+  border-radius: 18px;
+  color: var(--pearl);
+  font-size: clamp(.68rem,3.9cqw,.815rem);
+  font-weight: 550;
+  line-height: 1.06;
+}
+body.orbit .key:nth-child(2) { --angle: 60deg; }
+body.orbit .key:nth-child(3) { --angle: 120deg; }
+body.orbit .key:nth-child(4) { --angle: 180deg; }
+body.orbit .key:nth-child(5) { --angle: 240deg; }
+body.orbit .key:nth-child(6) { --angle: 300deg; }
+body.orbit .key svg { color: var(--glacier); width: 8cqw; height: 8cqw; }
+body.orbit .key:is(:hover,:focus-visible,:active) { color: white; background: radial-gradient(ellipse,#2596b75c,transparent 70%); }
+body.orbit .key:is(:hover,:focus-visible,:active) svg, body.orbit .ticket:hover .stub { color: white; filter: drop-shadow(0 0 6px #60e1ffad); }
+@media (prefers-reduced-motion: no-preference) {
+  body.orbit .key svg { transition: transform .2s; }
+  body.orbit .key:is(:focus-visible,:hover) svg { transform: translateY(-2px); }
+  body.orbit .key:active svg { transform: scale(.92); }
+}

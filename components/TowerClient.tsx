@@ -820,7 +820,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
             </div>
             <div className="tower-ticket-list">
               {(state.rewardTickets ?? []).map((ticket) => (
-                <RewardTicketCard key={ticket.id} ticket={getTowerRewardTicketDisplay(ticket)} />
+                <RewardTicketCard inVault key={ticket.id} ticket={getTowerRewardTicketDisplay(ticket)} />
               ))}
             </div>
           </section>

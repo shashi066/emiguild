@@ -163,7 +163,7 @@ export type SignalRelayProof = SignalRelayTerms & {
   returnMinutes: number;
 };
 
-export type SignalRelayTicket = { id: string; code: string; minutes: number; expiresAt: string; status: string };
+export type SignalRelayTicket = { id: string; minutes: number; expiresAt: string; status: string };
 
 export type SignalRelayRunView = {
   id: string;

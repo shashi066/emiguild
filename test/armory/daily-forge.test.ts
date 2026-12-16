@@ -26,6 +26,11 @@ test('Daily Forge stays server-locked after a claim and rejects a duplicate rewa
     assert.equal(typeof before.forge.nextResetAt, 'string');
 
     const firstClaim = await forgeArtifact(user.id);
+    const tiers = ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM'];
+    assert.equal(firstClaim.cards.length, 4);
+    const minimum = Math.min(...firstClaim.cards.map(card => tiers.indexOf(card)));
+    assert.equal(firstClaim.selected.set.rarity, tiers[minimum]);
+    assert.ok(firstClaim.cards.filter(card => card === tiers[minimum]).length >= 2);
     assert.equal(firstClaim.todayClaim.claimDate, getArmoryToday());
 
     const after = await getArmoryState(user.id);

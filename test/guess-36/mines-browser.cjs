@@ -86,6 +86,12 @@ async function member(seed,viewport={width:375,height:812},reduced=false,tokenCo
 }
 const tile=(page,index,label='hidden')=>page.getByRole('button',{name:`Tile ${index+1}${label==='hidden'?', hidden':': '+label}`,exact:true});
 const waitForGameIdle = page => page.locator('[aria-label="Guess 36 Guild Expedition"]:not([aria-busy="true"])').waitFor();
+async function openRewards(page) {
+ await page.goto(base+'/vault');
+ await page.getByRole('heading',{name:'My Rewards',level:1,exact:true}).waitFor({timeout:30000});
+ await page.getByRole('region',{name:'Available rewards'}).getByText('No tickets yet',{exact:true}).waitFor();
+ return page.getByRole('navigation',{name:'Earn tickets',exact:true});
+}
 async function returnToTab(page) {
  // Headless Chrome does not reliably background tabs across contexts.
  await page.evaluate(() => {
@@ -228,16 +234,17 @@ async function reviewChecks(accountOnly = false) {
   await forbidden.context.close();ok('mocked forbidden tab return removes the private board instead of retaining stale account data');
 
   const exhausted=await member({revealed:[5],status:'LOST'});
-  await exhausted.page.goto(base+'/vault');await exhausted.page.getByRole('heading',{name:'Your Vault',exact:true}).waitFor({timeout:30000});
-  const card=exhausted.page.locator('article[data-game="guess36"]').first();
-  await card.getByText('0 plays left.',{exact:true}).waitFor();
-  await card.getByRole('link',{name:'Leave a review',exact:true}).waitFor();
+  const shortcuts=await openRewards(exhausted.page);
+  await shortcuts.getByRole('link',{name:'Guess 36',exact:true}).click();
+  await exhausted.page.waitForURL(base+'/guess-36');
+  await waitForGameIdle(exhausted.page);
+  assert.equal(await exhausted.page.getByRole('status',{name:'Guess 36 token balance'}).innerText(),'0');
   await exhausted.context.route('https://g.page/**',route=>route.fulfill({body:'Review destination stub'}));
   const popupReady=exhausted.context.waitForEvent('page');
-  await card.getByRole('link',{name:'Leave a review',exact:true}).click();await(await popupReady).close();
-  await card.getByRole('link',{name:'Play Expedition',exact:true}).waitFor();
+  await exhausted.page.getByRole('link',{name:'Leave a review',exact:true}).click();await(await popupReady).close();
+  await exhausted.page.getByRole('button',{name:/^Play( again)? with 1 token$/}).waitFor();
   assert.equal((await(await exhausted.context.request.get(base+'/api/guess-36/current')).json()).eligibility.tokenCount,1);
-  await exhausted.context.close();ok('exhausted Vault Expedition exposes its review bonus and becomes playable after the grant');
+  await exhausted.context.close();ok('My Rewards opens Guess 36 with zero tokens and the review grant enables play');
 
   const stalled=await member({revealed:[5],status:'LOST'});
   await stalled.context.route('https://g.page/**',route=>route.fulfill({body:'Review destination stub'}));
@@ -491,14 +498,26 @@ async function finishWithInfo(game,endpoint,action,result) {
   for(const width of [320,375,430,1280]) {
    const vault=await member({revealed:[0]},{width,height:900},true);
    const grant=await vault.context.request.post(base+'/api/guess-36/review-token',{data:{date:today()},headers:{origin:base}});assert.equal(grant.status(),200);
-   await vault.page.goto(base+'/vault');await vault.page.getByRole('heading',{name:'Your Vault',exact:true}).waitFor({timeout:30000});
-   const card=vault.page.locator('article[data-game="guess36"]').first();await card.getByRole('link',{name:'Resume Expedition',exact:true}).waitFor();
-   await card.getByText('1 play left.',{exact:true}).waitFor();
+   const quests=await openRewards(vault.page);
+   const expedition=quests.getByRole('link',{name:'Guess 36',exact:true});
+   await expedition.waitFor();
    assert.equal(await vault.page.getByRole('heading',{name:'Happy Tickets',exact:true}).count(),0);
    assert.equal(await vault.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await vault.page.screenshot({path:path.join(dir,`vault-${width}.png`),fullPage:true});
-   if(width===375){const cdp=await vault.context.newCDPSession(vault.page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});await vault.page.getByRole('button',{name:'Refresh Vault',exact:true}).click();await card.getByRole('link',{name:'Resume Expedition',exact:true}).waitFor();await cdp.detach();}
-   await vault.context.close();ok(`actual Vault bonus/resume layout ${width}px with reduced motion`);
+   if(width===375){
+    const cdp=await vault.context.newCDPSession(vault.page);
+    await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+    const refreshed=vault.page.waitForResponse(base+'/api/vault');
+    await vault.page.getByRole('button',{name:'Refresh rewards',exact:true}).click();
+    assert.equal((await refreshed).status(),200);
+    await expedition.waitFor();
+    await cdp.detach();
+   }
+   await expedition.click();
+   await vault.page.waitForURL(base+'/guess-36');
+   await tile(vault.page,0,'loot').waitFor();
+   assert.equal(await vault.page.getByRole('status',{name:'Guess 36 token balance'}).innerText(),'1');
+   await vault.context.close();ok(`My Rewards shortcut resumes Guess 36 with unspent bonus at ${width}px with reduced motion`);
   }
   const adminGame=await member(null);await prisma.user.update({where:{id:adminGame.user.id},data:{role:'ADMIN'}});await login(adminGame.context,adminGame.user);
   const itemName=`Browser featured ${randomUUID().slice(0,8)}`;
@@ -509,17 +528,19 @@ async function finishWithInfo(game,endpoint,action,result) {
   await adminGame.page.getByRole('button',{name:'Activate',exact:true}).click();await adminGame.page.getByRole('dialog').waitFor();
   await adminGame.page.keyboard.press('Escape');assert.equal(await adminGame.page.getByRole('dialog').count(),0);
   await adminGame.page.getByRole('button',{name:'Activate',exact:true}).click();await adminGame.page.getByRole('button',{name:'Confirm',exact:true}).click();await adminGame.page.getByText('Reward override is active. Guarantees take priority.',{exact:true}).waitFor();
-  const player=await member(null);await player.page.goto(base+'/vault');await player.page.getByRole('heading',{name:'Your Vault',exact:true}).waitFor({timeout:30000});
+  const player=await member(null);const shortcuts=await openRewards(player.page);
   assert.equal(await player.page.getByText(/Featured ordinary reward/).count(),0);
   assert.doesNotMatch(JSON.stringify(await(await player.context.request.get(base+'/api/vault')).json()),/featuredReward|ADMIN_SELECTED|guaranteeReason/);
-  const spinCard=player.page.locator('article[data-game="spin"]').filter({has:player.page.getByRole('heading',{name:'Daily Spin',exact:true})});
+  assert.equal(await shortcuts.locator('a[href="/daily-spin"],a[href="/draws"]').count(),0);
+  await player.page.getByRole('button',{name:'Open menu',exact:true}).click();
+  await player.page.locator('.mobile-nav-links a[href="/daily-spin"]').click();
+  await player.page.waitForURL(base+'/daily-spin');
+  const spinNow=player.page.getByRole('button',{name:/SPIN NOW/i});
+  await spinNow.waitFor({timeout:30000});
   const spinResponse=player.page.waitForResponse(response=>response.url()===base+'/api/daily-spin'&&response.request().method()==='POST');
-  await spinCard.getByRole('button',{name:'Take your daily spin',exact:true}).click();const committed=await(await spinResponse).json();assert.equal(committed.reward.id,featured.id);assert.doesNotMatch(JSON.stringify(committed),/featuredReward|ADMIN_SELECTED|guaranteeReason|rewardSnapshot/);
-  const resultDialog=player.page.getByRole('dialog');
-  await resultDialog.getByRole('button',{name:'Back to Vault',exact:true}).waitFor({timeout:30000});
-  assert.equal(await resultDialog.getByRole('button',{name:'Back to Vault',exact:true}).isEnabled(),true);
-  assert.ok((await resultDialog.locator('.spin-cell-winner').innerText()).includes(itemName));
-  assert.ok((await resultDialog.locator('.reward-reveal h3').innerText()).includes(itemName));
+  await spinNow.click();const committed=await(await spinResponse).json();assert.equal(committed.reward.id,featured.id);assert.doesNotMatch(JSON.stringify(committed),/featuredReward|ADMIN_SELECTED|guaranteeReason|rewardSnapshot/);
+  await player.page.locator('.reward-reveal h3').filter({hasText:itemName}).waitFor({timeout:30000});
+  assert.ok((await player.page.locator('.spin-cell-winner').innerText()).includes(itemName));
   await player.page.screenshot({path:path.join(dir,'vault-selected-spin.png'),fullPage:true});
   const history=await(await adminGame.context.request.get(base+'/api/admin/daily-spin/history?date='+today())).json();
   assert.equal(history.spins.find(spin=>spin.user.email===player.user.email).guaranteeReason,'ADMIN_SELECTED');

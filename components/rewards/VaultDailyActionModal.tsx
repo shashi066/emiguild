@@ -17,7 +17,7 @@ export function VaultDailyActionModal({ action, close, retry }: { action: VaultD
       {action.error && <div className={styles.error} role="alert"><p>{action.error}</p><button type="button" onClick={retry}>{action.uncertain ? 'Check status' : 'Try again'}</button></div>}
       {!action.error && action.kind === 'spin' && !action.items.length && action.busy && <p className={styles.preparing}>Preparing your reward grid…</p>}
       {!action.error && action.kind === 'spin' && (action.items.length > 0 || action.result) && <SpinPresentation gridItems={action.items} highlighted={action.highlighted} spinning={action.busy} reward={action.result?.reward ?? null} streakReward={action.result?.streakReward} />}
-      {!action.error && action.kind === 'forge' && <ForgeReveal artifact={action.result?.selected ?? null} saving={action.busy} embedded />}
+      {!action.error && action.kind === 'forge' && <ForgeReveal cards={action.result?.cards} artifact={action.result?.selected ?? null} saving={action.busy} embedded />}
       {action.kind === 'spin' && action.result?.legendary?.enabled ? <VaultSpinProgress legendary={action.result.legendary} epic={action.result.streak} /> : action.result?.streak && <p className={styles.status}>Streak: {action.result.streak.current} of {action.result.streak.target} days</p>}
       {action.busy && <p className={styles.note}>Leaving this page won’t cancel a submitted action.</p>}
       <button className={styles.close} type="button" disabled={action.busy || action.closing} onClick={close}>{action.busy ? 'Processing…' : 'Back to Vault'}</button>

@@ -16,7 +16,6 @@ async function getRewardItems(userId: string, now: Date): Promise<VaultItem[]> {
     return {
       id: `ticket:${ticket.id}`, kind: 'reward', sourceRef: `ArmoryTicket:${ticket.id}`,
       title: `${origin} reward available`, description: title,
-      ...(ticket.source === 'SIGNAL_RELAY' ? { ticketCode: ticket.code } : {}),
       href: ticket.source === 'TOWER' ? '/tower' : ticket.source === 'GUESS_36' ? '/guess-36'
         : ticket.source === 'SIGNAL_RELAY' ? (isSignalRelayEnabled() ? '/balloon-pump' : '/vault') : '/armory',
       action: 'View reward', validUntil: ticket.expiresAt.toISOString(), expires: true,

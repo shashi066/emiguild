@@ -1,22 +1,21 @@
-import { auth } from '@/auth';
-import { readBalloonBalance } from '@/lib/game-prompts';
-import { getVaultState } from '@/lib/lifecycle/server';
+﻿import { auth } from '@/auth';
+import { getMyRewards, parseRewardsCursor } from '@/lib/my-rewards';
 import { lifecycleJson } from '@/lib/lifecycle/http';
 
 export const dynamic = 'force-dynamic';
-export async function GET() {
+export async function GET(request: Request) {
   const session = await auth();
   if (!session?.user?.id) return lifecycleJson({ error: 'Unauthorized' }, 401);
+  const params = new URL(request.url).searchParams;
+  const history = params.get('history') === '1';
+  const cursor = parseRewardsCursor(params.get('cursor') ?? '');
+  if (params.has('cursor') && (!history || !cursor)) {
+    return lifecycleJson({ error: 'Invalid history cursor.' }, 400);
+  }
   try {
-    const now = new Date();
-    const [state, balloonTokens] = await Promise.all([
-      getVaultState(session.user.id, now), readBalloonBalance(session.user.id, now),
-    ]);
-    return lifecycleJson({ ...state, balloonTokens: balloonTokens && {
-      count: balloonTokens.count, nextExpiry: balloonTokens.nextExpiry, startedToday: balloonTokens.startedToday,
-    } });
+    return lifecycleJson(await getMyRewards(session.user.id, history, cursor));
   } catch (error) {
-    console.error('Vault load failed', error);
-    return lifecycleJson({ error: 'Your Vault could not be loaded. Please try again.' }, 500);
+    console.error('My Rewards load failed', error);
+    return lifecycleJson({ error: 'Could not load rewards. Please try again.' }, 500);
   }
 }

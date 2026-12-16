@@ -1,71 +1,76 @@
 'use client';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { createVaultReader } from '@/lib/vault-client';
-import { AccountState } from '@/lib/lifecycle/rules';
+import type { MyRewardsResponse } from '@/lib/my-rewards-types';
+import { VaultRouteLoader } from '../VaultLoadingBoundary';
 import { VaultDashboard } from './VaultDashboard';
-import { useVaultDailyAction } from '@/components/rewards/useVaultDailyAction';
-import { VaultDailyActionModal } from '@/components/rewards/VaultDailyActionModal';
 
-export function VaultClient() {
-  const { data: session, status: sessionStatus } = useSession();
+export function VaultClient({ balloon }: { balloon: boolean }) {
+  const { data, status } = useSession();
   const router = useRouter();
   useEffect(() => {
-    if (sessionStatus === 'unauthenticated') router.replace('/login?callbackUrl=/vault');
-  }, [sessionStatus, router]);
-  const reader = useMemo(() => session?.user?.id ? createVaultReader<AccountState>('/api/vault') : null, [session?.user?.id]);
-  const [state, setState] = useState<AccountState | null>(null);
-  const [error, setError] = useState('');
+    if (status === 'unauthenticated') router.replace('/login?callbackUrl=/vault');
+  }, [status, router]);
+  const owner = data?.user?.id;
+  return owner && status === 'authenticated'
+    ? <Rewards key={owner} owner={owner} balloon={balloon} />
+    : <VaultRouteLoader />;
+}
+
+function Rewards({ owner, balloon }: { owner: string; balloon: boolean }) {
+  const read = useMemo(() => createVaultReader<MyRewardsResponse>('/api/vault'), []);
+  const [state, setState] = useState<MyRewardsResponse>();
+  const [initial, setInitial] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [now, setNow] = useState(() => Date.now());
-  const requestId = useRef({ value: 0 });
+  const [error, setError] = useState(false);
+  const lastRead = useRef(-Infinity);
   const refresh = useCallback(async (force = true) => {
-    if (!reader) { setLoading(false); return; }
-    const id = ++requestId.current.value;
-    setNow(Date.now());
     setLoading(true);
-    setError('');
+    setError(false);
     try {
-      const body = await reader(force);
-      if (id === requestId.current.value) setState(body);
-    } catch (cause) {
-      if (id === requestId.current.value) { setError(cause instanceof Error ? cause.message : 'Please try again.'); }
-    } finally { if (id === requestId.current.value) setLoading(false); }
-  }, [reader]);
+      const next = await read(force);
+      if (next.userId !== owner) throw new Error('Account changed');
+      lastRead.current = performance.now();
+      setState(next);
+    } catch {
+      setState(undefined);
+      setError(true);
+    } finally {
+      setInitial(false);
+      setLoading(false);
+    }
+  }, [owner, read]);
+
   useEffect(() => {
-    const requests = requestId.current;
-    setState(null);
     void refresh(false);
-    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true); };
+    const onReturn = () => {
+      if (!document.hidden && performance.now() - lastRead.current >= 15000) void refresh();
+    };
     window.addEventListener('focus', onReturn);
     window.addEventListener('pageshow', onReturn);
     document.addEventListener('visibilitychange', onReturn);
-    return () => { requests.value++; window.removeEventListener('focus', onReturn); window.removeEventListener('pageshow', onReturn); document.removeEventListener('visibilitychange', onReturn); };
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pageshow', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
   }, [refresh]);
+
   useEffect(() => {
-    if (!state) return;
-    const deadlines = [
-      ...(state.balloonTokens?.nextExpiry ? [Date.parse(state.balloonTokens.nextExpiry)] : []),
-      ...state.items.map((item) => Date.parse(item.validUntil)),
-      ...state.games.flatMap((game) => {
-        const expedition = game.facts?.expedition;
-        const review = expedition?.review ?? game.facts?.review;
-        return [
-          ...(review ? [Date.parse(review.nextResetAt)] : []),
-          ...(expedition?.nextTokenExpiresAt ? [Date.parse(expedition.nextTokenExpiresAt)] : []),
-          ...(game.deadline ? [Date.parse(game.deadline.at)] : []),
-          ...(game.facts?.tokenExpiries ?? []).map(Date.parse),
-          ...(game.facts?.events ?? []).flatMap((event) => event.at ? [Date.parse(event.at)] : []),
-        ];
-      }),
-    ];
-    const future = deadlines.filter((value) => value > Date.now());
-    if (!future.length) return;
-    const next = Math.min(...future);
-    const timer = window.setTimeout(refresh, Math.min(2_147_483_647, Math.max(1000, next - Date.now() + 100)));
+    if (!state?.tickets.length) return;
+    const expiry = Math.min(...state.tickets.map(t => Date.parse(t.expiresAt)));
+    const delay = expiry - Date.parse(state.serverNow);
+    if (!(delay > 0)) return;
+    const timer = window.setTimeout(() => {
+      setState(undefined);
+      void refresh();
+    }, Math.min(2147483647, delay + 100));
     return () => window.clearTimeout(timer);
-  }, [state, refresh, now]);
-  const daily = useVaultDailyAction(session?.user?.id, () => { void refresh(true); });
-  return <><div inert={!!daily.action}><VaultDashboard now={new Date(now)} state={state} loading={sessionStatus !== 'authenticated' || loading || (!state && !error)} error={error} refresh={() => void refresh(true)} onDailyAction={daily.start} dailyActionBusy={!!daily.action} /></div>{daily.action && <VaultDailyActionModal action={daily.action} close={daily.close} retry={() => daily.start(daily.action!.kind, true)} />}</>;
+  }, [state, refresh]);
+
+  if (initial) return <VaultRouteLoader />;
+  return <VaultDashboard {...{ state, balloon, loading, error, refresh, owner }} />;
 }

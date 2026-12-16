@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Castle, RotateCw, Hammer, Target, Gift, PartyPopper } from 'lucide-react';
+import { Castle, RotateCw, Hammer, Target, Gift } from 'lucide-react';
+import { BalloonIcon } from './BalloonIcon';
 import styles from './side-quest-showcase.module.css';
 
 const quests = [
@@ -12,7 +13,7 @@ const quests = [
   { name: 'Guess 36', href: '/guess-36', icon: Target },
   { name: 'Guild Drop', href: '/draws', icon: Gift },
 ];
-const balloonPump = { name: 'Balloon Pump', href: '/balloon-pump', icon: PartyPopper };
+const balloonPump = { name: 'Balloon Pump', href: '/balloon-pump', icon: BalloonIcon };
 
 export default function SideQuestShowcase({ signalRelayPilot }: { signalRelayPilot: boolean }) {
   const visibleQuests = signalRelayPilot ? [...quests, balloonPump] : quests;
@@ -40,8 +41,8 @@ export default function SideQuestShowcase({ signalRelayPilot }: { signalRelayPil
       <nav className={styles.orbit} aria-label="Side quests">{visibleQuests.map((quest, i) => {
         const Icon = quest.icon;
         const angle = i * 360 / visibleQuests.length - 90;
-        return <Link href={quest.href} key={quest.href} className={styles.satellite} style={{ '--angle': `${angle}deg`, '--counter-angle': `${-angle}deg` } as React.CSSProperties}>
-          <span className={styles.label}><Icon size={24} aria-hidden="true" /><span className={styles.name}>{quest.name}</span></span>
+        return <Link href={quest.href} key={quest.href} aria-label={quest.name} className={styles.satellite} style={{ '--angle': `${angle}deg`, '--counter-angle': `${-angle}deg` } as React.CSSProperties}>
+          <span className={styles.label}><Icon size={24} aria-hidden="true" /><span className={styles.name}>{quest === balloonPump ? 'Balloon' : quest.name}</span></span>
         </Link>;
       })}</nav>
     </div>

@@ -77,7 +77,7 @@
 .board[data-active] { border-color: #2c4a66; }
 .game[data-ready-round] .board { border-color: #355768; }
 .game[data-ready-round] .hudValue { color: var(--bp-cyan); }
-.game[data-ready-round] .rig { animation: ready-balloon 2s ease-in-out 3; transform-origin: 50% 100%; }
+.board:not([data-pumping]) [data-idle] { animation: ready-balloon 3.6s ease-in-out 3; transform-origin: 50% 96%; }
 .game[data-ready-round] .actions .cta { animation: ready-pump 2s ease-in-out 3; }
 .scene {
   --nozzle-x: 58%;
@@ -177,10 +177,14 @@
 
 /* Decision and actions */
 .actions { display: grid; gap: 8px; }
-.decision { margin: 0; min-height: 20px; text-align: center; color: var(--bp-muted); font-size: .8rem; line-height: 1.5; }
-.decision strong[data-tone='loss'] { color: var(--bp-rose); }
-.decision strong[data-tone='gain'] { color: var(--bp-mint); }
-/* Fixed roles: Pump is always the cyan action on the left, Collect always the green outline on the right. */
+.decision {
+  margin: 0;
+  text-align: center;
+  color: var(--bp-text);
+  font: 500 1rem/26px Outfit, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.decision strong { color: var(--bp-cyan); font-size: 1.16rem; font-weight: 750; }
 .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 .cta, .collect {
@@ -200,9 +204,7 @@
 .spinner { flex: none; animation: spin .7s linear infinite; }
 
 .reset { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; margin: 0; color: var(--bp-muted); font-size: .8rem; }
-.checkInHint { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 12px; color: var(--bp-muted); font-size: .8rem; }
-.checkInHint button { min-height: 44px; background: transparent; border: 0; color: var(--bp-cyan); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.checkInHint button:disabled { opacity: .6; cursor: default; }
+.checkInHint { text-align: center; color: var(--bp-muted); font-size: .8rem; }
 .error { margin: 0; color: #ffd1d6; font-size: .8rem; border: 1px solid #a05e68; border-radius: 8px; padding: 10px; }
 .review { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--bp-line); padding-top: 12px; }
 .reviewCopy { display: grid; gap: 4px; min-width: 0; }
@@ -211,8 +213,6 @@
 .review a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 8px 10px; border: 1px solid #426878; border-radius: 7px; color: var(--bp-cyan); font-size: .8rem; font-weight: 750; text-decoration: none; }
 .review a[aria-disabled='true'] { opacity: .6; cursor: default; }
 .tokenExpiry { flex-basis: 100%; margin: 0; }
-.ticketCode { margin: 10px 0 0; color: var(--bp-muted); font-size: .76rem; overflow-wrap: anywhere; }
-.ticketCode strong { color: var(--bp-text); }
 .tickets { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--bp-line); }
 .tickets h2 { margin: 0; color: var(--bp-text); font-size: 1rem; }
 .review a:hover { color: var(--bp-cyan); }
@@ -276,12 +276,12 @@
 }
 @keyframes settle-receipt { from { opacity: .7; transform: translateY(5px); } }
 @keyframes spin { to { transform: rotate(1turn); } }
-@keyframes ready-balloon { 0%, 100% { transform: none; } 50% { transform: translateY(-3px) rotate(-1deg); } }
+@keyframes ready-balloon { 0%, 100% { transform: none; } 25% { transform: rotate(-2.5deg); } 75% { transform: rotate(2.5deg); } }
 @keyframes ready-pump { 0%, 100% { border-color: var(--bp-cyan); } 50% { border-color: #d5faff; } }
 
 @media (prefers-reduced-motion: reduce) {
   .game::after, .gainCue, .scrap[data-fresh], .spinner, .board[data-sealed] .nozzle::after, .receipt[data-fresh],
   .result[data-fresh], .result[data-fresh] .resultIcon { animation: none; }
   .cta, .collect { transition: none; }
-  .game[data-ready-round] .rig, .game[data-ready-round] .actions .cta { animation: none; }
+  .board:not([data-pumping]) [data-idle], .game[data-ready-round] .actions .cta { animation: none; }
 }

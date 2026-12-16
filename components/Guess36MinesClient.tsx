@@ -366,7 +366,7 @@ export function Guess36MinesClient({ initialState, initialError }: { initialStat
   {state.authenticated && <section id="mine-rewards" className={styles.ticketsPanel} aria-labelledby="mine-ticket-heading">
    <header><span className={styles.eyebrow}>REWARDS</span><h2 id="mine-ticket-heading" ref={ticketHeading} tabIndex={-1} className="font-orbitron">Reward Tickets</h2></header>
    {availableTickets.length ? <div className={styles.ticketGrid}>
-    {availableTickets.map(ticket => <div key={ticket.id} className={styles.ticketItem}><RewardTicketCard ticket={getExpeditionRewardTicketDisplay(ticket)} /></div>)}
+    {availableTickets.map(ticket => <div key={ticket.id} className={styles.ticketItem}><RewardTicketCard inVault ticket={getExpeditionRewardTicketDisplay(ticket)} /></div>)}
    </div> : <p className={styles.empty}>{run?.ticketId ? run.ticket?.status === 'REDEEMED' ? 'Reward already redeemed.' : 'Reward redemption deadline has passed.' : 'Collect a reward to get your first ticket.'}</p>}
   </section>}
   <p className={styles.srOnly} role="status" aria-live="polite">{pending === 'refresh' ? 'Refreshing expedition.' : typeof pending === 'number' ? 'Checking tile.' : pending === 'collect' ? 'Collecting reward.' : announcement}</p>
