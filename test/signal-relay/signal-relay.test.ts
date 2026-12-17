@@ -79,18 +79,40 @@ async function unlock(userId: string, at = now) {
   return grantSignalRelayReviewToken(userId, getIstDateKey(at), () => at);
 }
 
-test('gates keep ordinary databases disabled and hosted admin unlimited off', () => {
+test('production uses the existing app secret without Balloon settings or unlimited admin play', () => {
   const original = process.env;
   try {
-    process.env = { ...original, NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/game', SIGNAL_RELAY_ENABLED: '1', SIGNAL_RELAY_SECRET: 'a'.repeat(64), SIGNAL_RELAY_ADMIN_UNLIMITED: '1' };
+    const key = randomUUID();
+    process.env = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/game', AUTH_SECRET: key, SIGNAL_RELAY_ADMIN_UNLIMITED: '1' };
     assert.equal(getSignalRelayPilotSecret(), null);
     assert.equal(isSignalRelayEnabled(), true);
     assert.equal(isSignalRelayLocalAdminUnlimitedEnabled(), false);
-    process.env.SIGNAL_RELAY_ENABLED = '0';
+    const derived = getSignalRelaySecret();
+    assert.match(derived ?? '', /^[a-f0-9]{64}$/);
+    assert.equal(getSignalRelaySecret(), derived);
+    process.env.AUTH_SECRET = randomUUID();
+    assert.notEqual(getSignalRelaySecret(), derived);
+    delete process.env.AUTH_SECRET;
     assert.equal(isSignalRelayEnabled(), false);
+    assert.equal(getSignalRelaySecret(), null);
     assert.equal(isSignalRelaySettlementEnabled(), true);
-    process.env.SIGNAL_RELAY_SECRET = '';
+    process.env.DATABASE_URL = 'file:dev.db';
     assert.equal(isSignalRelaySettlementEnabled(), false);
+  } finally { process.env = original; }
+});
+
+test('changing the round key preserves active draws and collection', async () => {
+  const player = await member();
+  await unlock(player.id);
+  const started = await playSignalRelay(player.id, await firstAction(player.id, [true, true]), clock);
+  assert.ok(started.run);
+  const original = process.env;
+  try {
+    process.env = { ...original, SIGNAL_RELAY_PILOT_SECRET: createHash('sha256').update(randomUUID()).digest('hex') };
+    const next = await playSignalRelay(player.id, step(started.run, 'relay'), clock);
+    assert.ok(next.run);
+    const kept = await playSignalRelay(player.id, step(next.run, 'collect'), clock);
+    assert.equal(kept.run?.ticket?.minutes, 3);
   } finally { process.env = original; }
 });
 
@@ -128,9 +150,11 @@ test('check-in grants once per booking, funds a Vault ticket and stacks with the
   const stacked = await unlock(player.id, new Date());
   assert.equal(stacked.tokenCount, 2);
   assert.equal((await getSignalRelayState(player.id, new Date(stacked.nextTokenExpiresAt!))).tokenCount, 0);
-  const original = process.env.SIGNAL_RELAY_LOCAL_PILOT;
+  const original = process.env;
   try {
-    process.env.SIGNAL_RELAY_LOCAL_PILOT = '0';
+    process.env = { ...original, SIGNAL_RELAY_LOCAL_PILOT: '0' };
+    assert.equal(isSignalRelayEnabled(), true);
+    delete process.env.AUTH_SECRET;
     const pausedVault = await getVaultState(player.id, at);
     const ticket = pausedVault.items.find(item => item.id === 'ticket:' + kept.run?.ticket?.id);
     assert.ok(ticket && !('ticketCode' in ticket));
@@ -140,7 +164,7 @@ test('check-in grants once per booking, funds a Vault ticket and stacks with the
     assert.equal(disabled.balloonTokenGranted, false);
     assert.equal(disabled.guess36TokenGranted, true);
     assert.equal(disabled.towerTokenGranted, true);
-  } finally { process.env.SIGNAL_RELAY_LOCAL_PILOT = original; }
+  } finally { process.env = original; }
 });
 
 test('an active balloon remains on Home and enters the bell count only after collection', async () => {

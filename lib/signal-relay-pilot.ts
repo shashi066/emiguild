@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 
@@ -22,31 +23,35 @@ export function getSignalRelayPilotSecret(): string | null {
     : null;
 }
 
-function getHostedSignalRelaySecret(): string | null {
+function hasGameDatabase(): boolean {
   const database = process.env.DATABASE_URL;
-  const secret = process.env.SIGNAL_RELAY_SECRET;
-  if (process.env.NODE_ENV !== 'production' || !database || !secret || !secretPattern.test(secret)) return null;
-
+  if (!database) return false;
+  if (process.env.NODE_ENV === 'development') return database.startsWith('file:');
+  if (process.env.NODE_ENV !== 'production') return false;
   try {
     const { protocol, hostname } = new URL(database);
-    return hostname && (protocol === 'postgresql:' || protocol === 'postgres:') ? secret : null;
+    return !!hostname && (protocol === 'postgresql:' || protocol === 'postgres:');
   } catch {
-    return null;
+    return false;
   }
 }
 
 export function getSignalRelaySecret(): string | null {
-  return getSignalRelayPilotSecret()
-    ?? (process.env.SIGNAL_RELAY_ENABLED === '1' ? getHostedSignalRelaySecret() : null);
+  const pilot = getSignalRelayPilotSecret();
+  if (pilot) return pilot;
+  const key = process.env.AUTH_SECRET;
+  if (!key?.trim() || !hasGameDatabase()) return null;
+  // Separate round generation from session signing, stable across serverless instances.
+  return createHmac('sha256', key).update('emiguild/balloon-pump/round-key/v1').digest('hex');
 }
 
 export function isSignalRelayEnabled(): boolean {
-  return getSignalRelaySecret() !== null;
+  return getSignalRelayPilotSecret() !== null || (!!process.env.AUTH_SECRET?.trim() && hasGameDatabase());
 }
 
 export function isSignalRelaySettlementEnabled(): boolean {
-  // Keep settlement configured until existing rounds have finished issuing their reward tickets.
-  return getSignalRelayPilotSecret() !== null || getHostedSignalRelaySecret() !== null;
+  // Existing rounds settle from their persisted state without generating a new seed.
+  return hasGameDatabase();
 }
 
 export function isSignalRelayLocalAdminUnlimitedEnabled(): boolean {
