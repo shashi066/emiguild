@@ -41,6 +41,9 @@ const INTERNAL_SETTING_KEYS = new Set([
   'guess_36_rewards',
   'guess_36_modes',
   'emic_rewards_catalog',
+  'armory_thunder_forge',
+  'armory_ascension_v1',
+  'armory_ascension_v2',
   'pass_online_sales_paused',
 ]);
 /** Daily deal records (`pass_deal:YYYY-MM-DD`) are written only by the pricing loader. */

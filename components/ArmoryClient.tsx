@@ -3,7 +3,8 @@
 import { LuckyFusion } from './LuckyFusion';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ForgeCards, forgeResetMs, forgeRevealMs } from './rewards/ForgeCards';
+import { Ascension, ascensionRevealMs, ReforgeButton, type Deal } from './rewards/Ascension';
+import { ForgeCards, forgeResetMs, forgeRevealMs, strikeImpactMs } from './rewards/ForgeCards';
 import { ForgeReveal } from './rewards/ForgeReveal';
 import { SLOT_META, rarityTheme, slotLabel, artifactImagePath, ArtifactSigil } from './rewards/armory-visuals';
 import { executeDailyReward, waitForRewardReveal } from '@/lib/daily-reward-client';
@@ -164,6 +165,9 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   const [notice, setNotice] = useState('');
   const [forgeResult, setForgeResult] = useState<any>(null);
   const [dailyHand, setDailyHand] = useState<readonly string[]>();
+  const [deal, setDeal] = useState<Deal>();
+  const drawRequest = useRef<{ requestId: string; forgeDate: string } | null>(null);
+  const [thunderAction, setThunderAction] = useState<'draw' | 'keep' | 'strike'>();
   const [dailyActions, setDailyActions] = useState(false);
   const forgeAnimationRef = useRef<AbortController | null>(null);
   const actionInFlightRef = useRef(false);
@@ -403,6 +407,8 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     activeStateMutationsRef.current += 1;
     setSaving(true);
     if (isForge) {
+      setDeal(undefined);
+      setThunderAction(body?.action);
       setForging(true);
       setDailyActions(false);
       setForgeResult(null);
@@ -411,7 +417,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     setError('');
     setNotice('');
     try {
-      const data = isForge
+      const data = isForge && !body
         ? await executeDailyReward('forge', session?.user?.id ?? '')
         : await (async () => {
           const res = await fetch(url, {
@@ -425,10 +431,33 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             return { state: await readJson(refreshed) };
           }
           if (!res.ok) throw new Error(response.error || 'Artifacts action failed.');
+          if (body?.action === 'reforge' && response.replayed) {
+            // A prior refresh may already include this receipt. Never apply its delta twice.
+            const fresh = await fetch('/api/armory', { cache: 'no-store' });
+            if (!fresh.ok) throw new Error('Reforge saved. Refresh to see your inventory.');
+            return { state: await readJson(fresh), crafted: response.crafted };
+          }
           return response;
         })();
       if (isForge && forgeAnimation.signal.aborted) return false;
-      if (data.selected && isForge) {
+      if (isForge && body && !data.roundId) throw new Error('Forge settings changed. Refresh to see your result.');
+      if (isForge && data.roundId && body?.action === 'draw') drawRequest.current = null;
+      if (isForge && data.difficulty) {
+        const delay = Math.max(0, 250 - (performance.now() - actionStartedAt));
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          if (delay) await waitForRewardReveal(delay, forgeAnimation.signal);
+          if (forgeAnimation.signal.aborted) return false;
+          setDeal(data);
+          await waitForRewardReveal(ascensionRevealMs, forgeAnimation.signal);
+          if (forgeAnimation.signal.aborted) return false;
+        }
+      } else if (isForge && body?.action === 'strike') {
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          setDailyActions(true);
+          await waitForRewardReveal(strikeImpactMs, forgeAnimation.signal);
+        }
+        setDailyHand(data.cards);
+      } else if (isForge && body?.action !== 'keep' && (data.selected || data.roundId)) {
         const animate = data.cards && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         // Straighten the fan or turn the previous hand over during the request.
         const remaining = forgeResetMs - (performance.now() - actionStartedAt);
@@ -437,6 +466,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
         setDailyActions(true);
         if (animate) await waitForRewardReveal(forgeRevealMs, forgeAnimation.signal);
       }
+      if (isForge && data.roundId) setDailyActions(true);
       stateMutationRevisionRef.current += 1;
       if (data.state) {
         calibrateForgeClock(data.state);
@@ -446,6 +476,22 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
         setState((current: any) => {
           if (!current) return current;
           const artifacts = current.artifacts ?? [];
+
+          if (isForge && data.roundId) {
+            const resolved = data.phase === 'resolved';
+            const artifact = data.selected && (artifacts.find((item: any) => item.id === data.selected.id) ?? data.selected);
+            const canForge = resolved && Boolean(current.forge.unlimited);
+            return {
+              ...current,
+              forge: {
+                ...current.forge, round: data, canForge, claimedToday: resolved,
+                todayClaim: artifact ? { ...data.todayClaim, artifact } : null,
+                reason: canForge ? 'ready' : resolved ? 'claimed' : 'pending',
+              },
+              inventory: artifact && (current.forge.round?.roundId !== data.roundId || current.forge.round?.phase !== 'resolved')
+                ? updateInventory(current.inventory ?? [], artifact, 1) : current.inventory,
+            };
+          }
 
           if (data.selected) {
             const artifact = artifacts.find((item: any) => item.id === data.selected.id) ?? data.selected;
@@ -479,6 +525,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             const afterConsumed = updateInventory(current.inventory ?? [], { id: data.consumedArtifactId }, -(data.consumedQuantity ?? 3));
             return {
               ...current,
+              ...(data.reforgeRemaining !== undefined && { reforge: { ...current.reforge, remaining: data.reforgeRemaining } }),
               inventory: updateInventory(afterConsumed, crafted, 1),
             };
           }
@@ -515,6 +562,32 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
       }
       return true;
     } catch (err: any) {
+      // A committed draw or conversion might have lost its response.
+      // Restore inventory from the server instead of spending another set of copies.
+      if ((body?.action === 'reforge' || (isForge && body)) && !forgeAnimation.signal.aborted) {
+        try {
+          const fresh = await fetch('/api/armory', { cache: 'no-store' });
+          if (fresh.ok) {
+            const snapshot = await readJson(fresh);
+            calibrateForgeClock(snapshot);
+            stateRef.current = snapshot;
+            setState(snapshot);
+            if (body?.action === 'reforge' && snapshot.reforge?.requestIds?.includes(body.requestId)) {
+              setNotice('Reforge completed. Your inventory has been updated.');
+              return true;
+            }
+            const recovered = snapshot.forge.round;
+            const previous = state?.forge?.round;
+            if (isForge && recovered && snapshot.today === state?.today &&
+              (recovered.roundId !== previous?.roundId || (previous?.phase === 'pending' && recovered.phase === 'resolved'))) {
+              drawRequest.current = null;
+              setDailyActions(true);
+              setNotice('Your saved Forge result was restored.');
+              return true;
+            }
+          }
+        } catch { /* Keep the same request ID for an explicit retry. */ }
+      }
       if (!forgeAnimation.signal.aborted) setError(err.message || 'Artifacts action failed.');
       return false;
     } finally {
@@ -526,6 +599,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
       }
       setSaving(false);
       if (isForge) {
+        setThunderAction(undefined);
         setForging(false);
       }
       if (overlayType) setActionOverlay(null);
@@ -594,6 +668,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           saving={saving}
           forging={forging}
           cards={dailyHand}
+          deal={deal}
           showActions={dailyActions}
           onKeep={() => {
             setDailyActions(false);
@@ -601,7 +676,24 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           }}
           onEquip={equipArtifact}
           nextForgeTimer={nextForgeTimer}
-          onForge={() => act('/api/armory/forge')}
+          thunderAction={thunderAction}
+          onDecision={action => act('/api/armory/forge', { action, roundId: state.forge.round.roundId })}
+          onForge={difficulty => {
+            // Only the local test admin can draw again after finishing a legacy hand.
+            if (state.forge.unlimited && state.forge.thunderEnabled && state.forge.round?.phase === 'resolved') {
+              setDailyActions(false);
+              setDailyHand(undefined);
+              return void load({ force: true });
+            }
+            if (!difficulty && !state?.forge?.thunderEnabled) return act('/api/armory/forge');
+            if (!drawRequest.current || drawRequest.current.forgeDate !== state.today) {
+              drawRequest.current = {
+                requestId: crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'),
+                forgeDate: state.today,
+              };
+            }
+            return act('/api/armory/forge', { action: 'draw', difficulty, ...drawRequest.current });
+          }}
           onGuide={() => setGuideOpen(true)}
           fusion={state && (
             <LuckyFusion
@@ -657,6 +749,8 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             saving={saving}
             onEquip={equipArtifact}
             onCraft={craftArtifact}
+            reforge={state?.reforge}
+            onReforge={(artifactId: string, requestId: string) => act('/api/armory/craft', { action: 'reforge', artifactId, requestId })}
           />
         </section>
 
@@ -750,7 +844,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           </section>
         </div>
       )}
-      {guideOpen && <ArtifactGuideModal marketplaceEnabled={state?.marketplaceEnabled === true} onClose={() => setGuideOpen(false)} />}
+      {guideOpen && <ArtifactGuideModal ascension={state?.forge?.ascensionEnabled} thunder={state?.forge?.thunderEnabled} reforge={state?.reforge?.enabled} marketplaceEnabled={state?.marketplaceEnabled === true} onClose={() => setGuideOpen(false)} />}
       {(revealArtifact) && (
         <ForgeReveal
           artifact={revealArtifact}
@@ -768,11 +862,15 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   );
 }
 
-function ArtifactGuideModal({ onClose, marketplaceEnabled }: { marketplaceEnabled: boolean; onClose: () => void }) {
+function ArtifactGuideModal({ onClose, marketplaceEnabled, thunder, ascension, reforge }: { ascension?: boolean; reforge?: boolean; thunder?: boolean; marketplaceEnabled: boolean; onClose: () => void }) {
   const steps = [
     {
-      title: 'Forge one artifact each day',
-      description: 'The Forge chooses one artifact first. Four cards reveal its tier, shown by the lowest cards. Matching cards give no extra reward.',
+      title: 'Draw your cards',
+      description: thunder
+        ? 'Finish your saved draw before midnight IST. Strike replaces the lowest card and can lose Bronze.'
+        : ascension
+        ? 'Choose a rarity for your daily draw. Multiply the three cards. Below 1× wins nothing. Boots start at 1×, gloves at 2×, armor at 3× and headgear at 4×. A check marks a piece you own. Draws reset at midnight IST.'
+        : 'The Forge chooses one artifact first. Four cards reveal its tier, shown by the lowest cards. Matching cards give no extra reward.',
       visual: { kind: 'icon', icon: Sparkles, label: 'Forge artifact' },
     },
     {
@@ -792,7 +890,9 @@ function ArtifactGuideModal({ onClose, marketplaceEnabled }: { marketplaceEnable
     },
     {
       title: 'Use duplicate artifacts',
-      description: marketplaceEnabled
+      description: reforge
+        ? 'Craft three identical unequipped pieces to upgrade their tier. Reforge three spare copies for a random piece of the same tier, which can be the same piece again.'
+        : marketplaceEnabled
         ? 'Craft 3 unequipped copies of the same artifact into its next rarity, or use extras in Artifact Exchange.'
         : 'Craft 3 unequipped copies of the same artifact into its next rarity.',
       visual: { kind: 'icon', icon: Hammer, label: 'Artifact crafting' },
@@ -892,7 +992,7 @@ function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled }: { marke
   );
 }
 
-function DailyForgePanel({ state, saving, forging, cards, showActions, onKeep, onEquip, nextForgeTimer, onForge, onGuide, fusion }: {
+function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forging, cards, showActions, onKeep, onEquip, nextForgeTimer, onForge, onGuide, fusion }: {
   state: any;
   saving: boolean;
   forging: boolean;
@@ -901,7 +1001,10 @@ function DailyForgePanel({ state, saving, forging, cards, showActions, onKeep, o
   onKeep: () => void;
   onEquip: (artifact: any) => Promise<boolean>;
   nextForgeTimer: string;
-  onForge: () => void;
+  thunderAction?: 'draw' | 'keep' | 'strike';
+  onDecision: (action: 'keep' | 'strike') => void;
+  deal?: Deal;
+  onForge: (difficulty?: Deal['difficulty']) => void;
   onGuide: () => void;
   fusion?: ReactNode;
 }) {
@@ -909,16 +1012,25 @@ function DailyForgePanel({ state, saving, forging, cards, showActions, onKeep, o
   const result = useRef<HTMLDivElement>(null);
   const unlimited = state?.forge?.unlimited;
   const claimedToday = state?.forge?.claimedToday;
-  const artifact = claimedToday && state.forge.todayClaim?.artifact;
-  const ready = !forging && artifact && (!unlimited || showActions);
+  const thunder = state?.forge?.thunderEnabled;
+  const round = thunder ? state.forge.round : null;
+  const choosing = round?.phase === 'pending';
+  const shattered = round?.rarity === 'SHATTERED';
+  const drawing = thunderAction === 'draw';
+  const hand = drawing && showActions ? cards : round?.cards ?? (thunder ? undefined : cards);
+  const artifact = !choosing && claimedToday && (state.forge.todayClaim?.artifact ?? round?.selected);
+  const ready = !forging && artifact && (!unlimited || showActions || round);
   useEffect(() => {
-    if (ready && showActions) result.current?.focus({ preventScroll: true });
-  }, [ready, showActions]);
+    if (!forging && showActions && (round || ready)) result.current?.focus({ preventScroll: true });
+  }, [ready, showActions, forging, round]);
   const finish = () => {
     onKeep();
     title.current?.focus({ preventScroll: true });
   };
 
+  if (state?.forge?.ascensionEnabled && !thunder && state.forge.reason !== 'disabled') {
+    return <Ascension {...{ deal, saving, forging, onForge, onGuide, onEquip, onKeep, showActions, nextForgeTimer, fusion }} forge={state.forge} inventory={state.inventory ?? []} />;
+  }
   if (state?.forge?.reason === 'disabled') {
     return (
       <section className="armory-panel forge-disabled-card">
@@ -935,32 +1047,47 @@ function DailyForgePanel({ state, saving, forging, cards, showActions, onKeep, o
   return (
     <section className={forging ? 'forge-panel forging' : 'forge-panel'}>
       <div className="forge-guide-control">{fusion}<InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div>
-      <h1 className="font-orbitron" ref={title} tabIndex={-1}>Daily Forge</h1>
+      <h1 className="font-orbitron" ref={title} tabIndex={-1}>{thunder ? 'Thunder Forge' : 'Daily Forge'}</h1>
       <div className="forge-hand" aria-busy={forging}>
-        {claimedToday && !unlimited && !cards && !forging ? <Clock size={36} /> :
-          <ForgeCards compact awarded={Boolean(ready)} cards={forging || ready ? cards : undefined}
-            returning={forging && !showActions && !!cards} />}
+        {claimedToday && !unlimited && !hand && !forging ? <Clock size={36} /> :
+          <ForgeCards compact awarded={Boolean(ready)} cards={thunder || forging || ready ? hand : undefined}
+            striking={thunderAction === 'strike' && showActions}
+            returning={forging && (!thunder || drawing) && !showActions && !!hand} />}
       </div>
       <div className="forge-outcome" ref={result} tabIndex={-1} aria-live="polite">
-        {ready ? <div className="forge-prize" data-rarity={theme.label} style={{ color: accent }}>
+        {thunder && forging ? <span>{drawing ? 'Revealing cards…' : thunderAction === 'strike' ? 'Striking…' : 'Collecting…'}</span>
+          : choosing ? <div className="thunder-choice">
+            <strong>{shattered ? 'Shattered' : 'Bronze ready'}</strong>
+            <span>{shattered ? 'Strike once for a chance to recover Bronze.' : 'Strike can upgrade to Silver, keep Bronze or lose the artifact.'}</span>
+            <small>Decide before midnight IST</small>
+          </div>
+          : round && shattered ? <span>Shattered &middot; No artifact this round</span>
+          : ready ? <div className="forge-prize" data-rarity={theme.label} style={{ color: accent }}>
           <ArtifactSigil artifact={artifact} size="sm" />
           <div><strong>{artifact.name}</strong>
             <small><b style={{ color: accent }}>{theme.label}</b> &middot; Added to inventory</small>
           </div>
         </div> : claimedToday && !unlimited && !forging ? 'Daily artifact claimed' :
-          <span>Lowest card reveals your artifact tier</span>}
+          <span>{thunder ? 'Lowest card sets the tier. Shattered starts empty.' : 'Lowest card reveals your artifact tier'}</span>}
       </div>
-      <div className="forge-action" data-result={ready && showActions || undefined}>
-        {ready && showActions ? <>
+      <div className="forge-action" data-choice={choosing || undefined} data-result={ready && showActions || undefined}>
+        {thunder && forging ? <button type="button" className="armory-primary" disabled aria-busy="true">
+          {drawing ? 'Drawing…' : thunderAction === 'strike' ? 'Striking…' : 'Collecting…'}
+        </button> : choosing ? <>
+          {!shattered && <button type="button" className="armory-primary" disabled={saving} onClick={() => onDecision('keep')}>Collect Bronze</button>}
+          {round.canStrike && <button type="button" className={shattered ? 'armory-primary' : 'armory-secondary'} disabled={saving} onClick={() => onDecision('strike')}><Zap size={16} /> Strike</button>}
+        </> : thunder && unlimited && round?.phase === 'resolved' ? (
+          <button type="button" className="armory-primary" disabled={saving} onClick={() => onForge()}>Open daily draw</button>
+        ) : ready && showActions ? <>
           <button className="armory-primary" type="button" disabled={saving} onClick={async () => {
             if (await onEquip(artifact)) finish();
           }}>Equip Now</button>
-          <button className="armory-secondary" type="button" disabled={saving} onClick={unlimited ? onForge : finish}>
+          <button className="armory-secondary" type="button" disabled={saving} onClick={unlimited ? () => onForge() : finish}>
             {unlimited ? 'Forge Again' : 'Keep in Inventory'}
           </button>
         </> :
-        <button className={claimedToday && !unlimited && !forging ? 'armory-primary forge-locked' : 'armory-primary'} type="button" disabled={!state?.forge?.canForge || saving} onClick={onForge}>
-          {forging ? 'Forging...' : claimedToday && !unlimited ? <><Clock size={16} /> Next forge in {nextForgeTimer}</> : <><Zap size={16} /> Forge Artifact</>}
+        <button className={claimedToday && !unlimited && !forging ? 'armory-primary forge-locked' : 'armory-primary'} type="button" disabled={!state?.forge?.canForge || saving} onClick={() => onForge()}>
+          {forging ? 'Forging...' : claimedToday && !unlimited ? <><Clock size={16} /> Next forge in {nextForgeTimer}</> : <><Zap size={16} /> {thunder ? round && unlimited ? 'Forge Again' : 'Draw Cards' : 'Forge Artifact'}</>}
         </button>}
       </div>
     </section>
@@ -1074,7 +1201,7 @@ function ArtifactFilters({ rarityFilter, slotFilter, setRarityFilter, setSlotFil
   );
 }
 
-function ArtifactGrid({ inventory, rarityFilter, loadout, saving, onEquip, onCraft }: any) {
+function ArtifactGrid({ inventory, rarityFilter, loadout, saving, onEquip, onCraft, reforge, onReforge }: any) {
   if (!inventory.length) {
     return <p className="muted">No artifacts in this filter yet.</p>;
   }
@@ -1099,7 +1226,7 @@ function ArtifactGrid({ inventory, rarityFilter, loadout, saving, onEquip, onCra
                     equippedSlot={getEquippedSlot(loadout, item.artifact.id)}
                     saving={saving}
                     onEquip={() => onEquip(item.artifact)}
-                    onCraft={() => onCraft(item.artifact)}
+                    reforge={reforge} onReforge={onReforge} onCraft={() => onCraft(item.artifact)}
                   />
                 ))}
               </div>
@@ -1119,22 +1246,21 @@ function ArtifactGrid({ inventory, rarityFilter, loadout, saving, onEquip, onCra
           equippedSlot={getEquippedSlot(loadout, item.artifact.id)}
           saving={saving}
           onEquip={() => onEquip(item.artifact)}
-          onCraft={() => onCraft(item.artifact)}
+          reforge={reforge} onReforge={onReforge} onCraft={() => onCraft(item.artifact)}
         />
       ))}
     </div>
   );
 }
 
-function ArtifactCard({ item, equippedSlot, saving, onEquip, onCraft }: any) {
+function ArtifactCard({ item, equippedSlot, saving, onEquip, onCraft, reforge, onReforge }: any) {
   const artifact = item.artifact;
   const theme = rarityTheme(artifact.set.rarity);
   const nextRarity = RARITY_UPGRADE[artifact.set.rarity];
-  const canCraft = nextRarity && (item.quantity ?? 0) >= 3;
+  const canCraft = nextRarity && (item.quantity ?? 0) >= (equippedSlot ? 4 : 3);
 
   return (
-    <button
-      type="button"
+    <article
       className="artifact-card"
       style={{ borderColor: `${theme.color}50`, background: `linear-gradient(180deg, ${theme.soft}, rgba(7,10,20,0.96))` }}
     >
@@ -1148,21 +1274,22 @@ function ArtifactCard({ item, equippedSlot, saving, onEquip, onCraft }: any) {
         <span style={{ color: theme.color }}>{artifact.set.rarity}</span>
         <span>{slotLabel(artifact.slotType)}</span>
       </div>
-      <span className={equippedSlot ? 'equipped-pill' : 'equip-pill'} onClick={(event) => {
+      <button type="button" disabled={saving || !!equippedSlot} className={equippedSlot ? 'equipped-pill' : 'equip-pill'} onClick={(event) => {
         event.stopPropagation();
         if (!equippedSlot && !saving) onEquip();
       }}>
         {equippedSlot ? `Equipped: ${slotLabel(equippedSlot)}` : saving ? 'Saving...' : 'Equip'}
-      </span>
+      </button>
       {nextRarity && (
-        <span className={canCraft ? 'craft-pill' : 'craft-pill locked'} onClick={(event) => {
+        <button type="button" disabled={saving || !canCraft} className={canCraft ? 'craft-pill' : 'craft-pill locked'} onClick={(event) => {
           event.stopPropagation();
           if (canCraft && !saving) onCraft();
         }}>
           Craft x3 to {rarityTheme(nextRarity).label}
-        </span>
+        </button>
       )}
-    </button>
+      {reforge?.enabled && item.quantity >= 4 && <ReforgeButton artifact={artifact} remaining={reforge.remaining} saving={saving} onReforge={onReforge} />}
+    </article>
   );
 }
 
@@ -1212,6 +1339,10 @@ function ArmoryStyles() {
       }
       .forge-action button { flex:1; padding-inline: 8px; white-space: nowrap; }
       .forge-panel h1:focus, .forge-outcome:focus { outline:none; }
+      .forge-action[data-choice] button { flex:1 1 auto; font-size:.88rem; }
+      .thunder-choice { display:grid; gap:4px; line-height:1.4; font-size:.88rem; color:#d4deef; }
+      .thunder-choice strong { font-size:1.08rem; color:#fff; }
+      .thunder-choice small { font-size:.78rem; color:#a5b6ce; }
       .forge-prize { display:flex; align-items:center; gap:10px; text-align:left; }
       .forge-prize .artifact-sigil {
         width: 52px;

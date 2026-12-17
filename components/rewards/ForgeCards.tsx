@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import styles from './ForgeCards.module.css';
 
-const tiers = ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM'];
+const tiers = ['SHATTERED', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM'];
 
 const turnMs = 490;
 const staggerMs = 165;
@@ -11,7 +11,9 @@ const sweepMs = 150;
 export const forgeRevealMs = highlightMs + sweepStepMs * 3 + sweepMs;
 export const forgeResetMs = 240;
 
+export const strikeImpactMs = 850;
 const timing = {
+  '--strike': strikeImpactMs + 'ms',
   '--turn': turnMs + 'ms',
   '--highlight': highlightMs + 'ms',
   '--sweep': sweepMs + 'ms',
@@ -20,6 +22,12 @@ const timing = {
 
 function Crest({ tier }: { tier: string }) {
   switch (tier) {
+    case 'SHATTERED':
+      return <>
+        <path d="M5 -32L-5 -6L3 -5L-14 25L-26 4L-25 -18Z" />
+        <path d="M13 -27L30 -11L23 9L0 32L14 0L6 -2Z" />
+        <path fill="currentColor" d="M-12 -25L-33 -15L-31 0ZM16 25L32 13L27 24Z" />
+      </>;
     case 'BRONZE':
       return <>
         <path d="M0 -32L28 -22L24 10L0 34L-24 10L-28 -22Z" />
@@ -75,11 +83,12 @@ function Engraving({ tier }: { tier?: string }) {
   </svg>;
 }
 
-export function ForgeCards({ cards, compact, returning, awarded }: {
+export function ForgeCards({ cards, compact, returning, awarded, striking }: {
   cards?: readonly string[];
   compact?: boolean;
   returning?: boolean;
   awarded?: boolean;
+  striking?: boolean;
 }) {
   const lowest = cards && Math.min(...cards.map(tier => tiers.indexOf(tier)));
   const matches = cards?.filter(tier => tiers.indexOf(tier) === lowest).length;
@@ -92,6 +101,10 @@ export function ForgeCards({ cards, compact, returning, awarded }: {
         '--delay': [2, 0, 1, 3][index] * staggerMs + 'ms',
         '--shine-delay': highlightMs + index * sweepStepMs + 'ms',
       } as CSSProperties}>
+        {striking && minimum && <svg className={styles.bolt} aria-hidden="true" viewBox="0 0 100 160">
+          <path d="M65 0L42 34L54 32L27 72L42 66L40 92L70 48L54 53L73 24L61 27Z" fill="currentColor" />
+          <path d="M44 62L20 49L11 53L0 37M51 73L76 80L93 70" fill="none" stroke="currentColor" strokeWidth="2" />
+        </svg>}
         <div className={styles.card} data-revealed={!!tier && !returning || undefined}>
           <div className={styles.back}><Engraving /></div>
           {tier && <div className={styles.face} aria-hidden={returning} data-tier={tier} data-minimum={minimum || undefined}>
