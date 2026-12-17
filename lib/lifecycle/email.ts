@@ -95,7 +95,7 @@ export function createAdminTestCandidate(now: Date): MessageCandidate {
       preview: 'Admin preview — sample content, no rewards granted.', buttonLabel: 'OPEN MY VAULT',
       cards: [
         { title: 'Daily Spin · Sample', description: 'Give the wheel a spin and see what lands.' },
-        { title: 'Daily Forge · Sample', description: 'Discover an artifact for your collection.' },
+        { title: 'Artifact Forge · Sample', description: 'Discover an artifact for your collection.' },
         { title: 'Guess 36 · Sample', description: 'Find treasure. Collect before you hit a trap.' },
       ], deadlineNotes: ['Sample content only. Live emails show the availability dates for each player.'],
     },

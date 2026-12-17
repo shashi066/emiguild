@@ -6,7 +6,7 @@ const base = process.env.SIGNAL_RELAY_PREVIEW_URL;
 const gamePath = '/balloon-pump';
 const numericOdds = /\d+ in \d+ chance to pop|33(?:\.\d+)?%/i;
 const rulesVersion = 9;
-const googleReviewUrl = 'https://g.page/r/CRMxirT6u_eREBM/review';
+const vrPath = '/book?station=vr-test&package=trial';
 const password = process.env.SIGNAL_RELAY_PLAYER_PASSWORD;
 const secret = process.env.SIGNAL_RELAY_PILOT_SECRET;
 assert.equal(new URL(base).hostname, '127.0.0.1');
@@ -273,32 +273,33 @@ async function checkGuestSignIn(browser) {
   }
 }
 
-async function checkReviewLink(page, endpoint) {
+async function checkVrLink(page, endpoint) {
   const before = await (await page.request.get(endpoint)).json();
-  const review = page.getByRole('link', { name: before.review.claimed ? 'Review EmiGuild' : 'Leave a review', exact: true });
+  const review = page.getByRole('link', { name: /Explore PSVR2/ });
   await review.waitFor();
-  assert.equal(await review.getAttribute('href'), googleReviewUrl);
+  assert.match(await review.innerText(), /₹75.*15 min/);
+  assert.equal(await review.getAttribute('href'), vrPath);
   assert.equal(await review.getAttribute('target'), '_blank');
   assert.match(await review.getAttribute('rel'), /noopener/);
-  const intercept = route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Google review destination test</title>' });
-  await page.context().route(googleReviewUrl, intercept);
+  const intercept = route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>VR booking destination test</title>' });
+  await page.context().route(base + vrPath, intercept);
   try {
     const response = before.review.claimed ? null : page.waitForResponse(result => result.url() === endpoint + '/review-token' && result.request().method() === 'POST');
     const popupPromise = page.waitForEvent('popup');
     await review.click();
     const popup = await popupPromise;
     await popup.waitForLoadState();
-    assert.equal(popup.url(), googleReviewUrl);
+    assert.equal(popup.url(), base + vrPath);
     await popup.close();
     if (response) assert.equal((await response).status(), 200);
   } finally {
-    await page.context().unroute(googleReviewUrl, intercept);
+    await page.context().unroute(base + vrPath, intercept);
   }
   const after = await (await page.request.get(endpoint)).json();
   assert.equal(after.review.claimed, true);
   assert.equal(after.tokenCount, before.tokenCount + (before.review.claimed ? 0 : 1));
   assert.deepEqual(after.run, before.run);
-  await page.getByRole('link', { name: 'Review EmiGuild', exact: true }).waitFor();
+  await page.getByRole('link', { name: /Explore PSVR2/ }).waitFor();
 }
 
 async function assertExhaustedReset(page, endpoint, pump) {
@@ -333,7 +334,7 @@ async function checkFirstPumpPop(browser, endpoint) {
     });
     assert.equal(registered.status(), 201);
     const pump = await signIn(page, email);
-    await checkReviewLink(page, endpoint);
+    await checkVrLink(page, endpoint);
 
     await controlPumps(page, [false]);
     const readyBoard = await boardBounds(page);
@@ -422,7 +423,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   } else {
     assert.equal(preview.tokenCount, 0);
     assert.equal(await start.count(), 0);
-    await checkReviewLink(admin, endpoint);
+    await checkVrLink(admin, endpoint);
     assert.equal(await admin.locator('[data-test-mode]').count(), 0);
     await controlPumps(admin, [true]);
     await start.click();
@@ -441,7 +442,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     });
     assert.equal(secondAttempt.status(), 409);
     assert.equal((await secondAttempt.json()).code, 'NO_TOKEN');
-    console.log('Chrome verified standard admin needs a review token and cannot reuse it after collecting.');
+    console.log('Chrome verified standard admin needs a daily token and cannot reuse it after collecting.');
   }
 
   const email = 'signal-zero-balance@example.test';
@@ -536,7 +537,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     assert.equal((await (await balanceResponse).json()).tokenCount, 0);
     await page.waitForFunction(() => !document.querySelector('[aria-labelledby="balloon-title"] [aria-busy="true"]'));
-    await checkReviewLink(page, endpoint);
+    await checkVrLink(page, endpoint);
     await start.waitFor();
     const home = await browser.newPage({ storageState: await page.context().storageState() });
     const choices = home.locator('.home-game-prompts a');
@@ -724,7 +725,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     const lossPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await lossPage.clock.install();
     const lossStart = await signIn(lossPage, 'signal-loss@example.test');
-    await checkReviewLink(lossPage, endpoint);
+    await checkVrLink(lossPage, endpoint);
     await lossStart.waitFor();
     await lossPage.bringToFront();
     await lossPage.locator('[data-ready-round]').waitFor();
@@ -830,7 +831,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(loss.run.ticket, null);
     assert.equal(loss.dailyAttempt, 'used');
     assert.equal(await lossPage.locator('[data-ready-round]').count(), 0);
-    await checkReviewLink(lossPage, endpoint);
+    await checkVrLink(lossPage, endpoint);
     assert.equal(await lossStart.count(), 0);
 
 
@@ -880,7 +881,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     zeroBalancePage.off('request', trackDiscovery);
     await zeroBalancePage.goto(base + gamePath);
     await zeroBalancePage.waitForURL(`${base}${gamePath}`);
-    await checkReviewLink(zeroBalancePage, endpoint);
+    await checkVrLink(zeroBalancePage, endpoint);
     await nextPump.waitFor();
 
     await controlPumps(zeroBalancePage, Array(12).fill(true));
@@ -917,7 +918,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     await rewardCard.getByText('Show this ticket at the café counter').waitFor();
     assert.doesNotMatch(await rewardCard.innerText(), /PUMP-[0-9A-F]+/);
     assert.equal(await zeroBalancePage.getByText('Extra Play Time', { exact: true }).count(), 0);
-    console.log('Chrome verified Guild Spin stays separate. Verified review token -> Pump -> Collect -> individual reward ticket in Vault.');
+    console.log('Chrome verified Guild Spin stays separate. Verified daily token -> Pump -> Collect -> individual reward ticket in Vault.');
     await checkStaffAndTournamentVisibility(browser, page, awarded.run.ticket);
     const refreshedVault = await (await zeroBalancePage.request.get(base + '/api/vault')).json();
     assert.ok(!refreshedVault.tickets.some(item => item.id === awarded.run.ticket.id));

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
+import { GamePlayBalance, GamePlayExpiry } from '../GamePlayBalance';
 import InfoGuideButton from '../InfoGuideButton';
 import { Check } from 'lucide-react';
 import { ASCENSION_SLOTS, ASCENSION_TIERS, DIFFICULTIES as modes, type Difficulty } from '../../lib/ascension-rules';
@@ -10,7 +11,7 @@ import s from './Ascension.module.css';
 export type Deal = { targeted?: boolean; difficulty: Difficulty; cards: number[]; multiplier: number; rarity: string; roundId: string; selected: any };
 const format = (n: number) => Number(n.toFixed(6)) + '×';
 
-function Seal({ index }: { index: number }) {
+function Seal({ index, face = false }: { index: number; face?: boolean }) {
   return <svg viewBox="0 0 100 150" aria-hidden="true">
     <path d="M10 19L19 10H81L90 19V131L81 140H19L10 131Z M5 12L12 5H88L95 12V138L88 145H12L5 138Z" opacity=".55"/>
     <path d="M50 11L56 19L50 27L44 19Z M50 139L56 131L50 123L44 131Z" fill="currentColor"/>
@@ -19,15 +20,15 @@ function Seal({ index }: { index: number }) {
       <path d="M0 -45V-35 M0 45V35 M-12 -40L-10 -34 M12 -40L10 -34 M-12 40L-10 34 M12 40L10 34"/>
       <circle r="31" strokeDasharray="1 3" strokeWidth="2"/>
       <circle r="27"/>
-      {index === 1 ? <path d="M0 -39L6 -9L17 -17L9 -6L36 0L9 6L17 17L6 9L0 39L-6 9L-17 17L-9 6L-36 0L-9 -6L-17 -17L-6 -9Z" fill="currentColor"/> :
+      {face ? <path d="M0 -28l3 4-3 4-3-4Z M0 28l3-4-3-4-3 4Z" fill="currentColor"/> : index === 1 ? <path d="M0 -39L6 -9L17 -17L9 -6L36 0L9 6L17 17L6 9L0 39L-6 9L-17 17L-9 6L-36 0L-9 -6L-17 -17L-6 -9Z" fill="currentColor"/> :
         <g transform={index === 0 ? 'scale(-1 1)' : undefined}><path d="M-4 -23A24 24 0 1 1 -4 23Q26 0 -4 -23" fill="currentColor"/><path d="M-10 -13L-7 -3L2 0L-7 3L-10 13L-13 3L-22 0L-13 -3Z" fill="currentColor"/></g>}
     </g>
   </svg>;
 }
 
 // One clock for the three turns and the score changes that follow them.
-const turnStarts = [40, 540, 1080];
-const readAt = 390;
+const turnStarts = [0, 500, 1050];
+const readAt = 375;
 export const ascensionRevealMs = turnStarts[2] + readAt + 480;
 
 function Value({ n }: { n: number }) {
@@ -61,7 +62,7 @@ function Hand({ round, moving }: { round?: Deal; moving: boolean }) {
         style={{ '--delay': turnStarts[order] + 'ms', '--tilt': (i - 1) * 3 + 'deg' } as CSSProperties}>
         <div className={s.card} data-up={!!round}>
           <div className={s.back}><Seal index={i}/></div>
-          <div className={s.face}><Seal index={i}/><b>{round && <Value n={round.cards[i]} />}</b></div>
+          <div className={s.face}><Seal index={i} face/><b>{round && <Value n={round.cards[i]} />}</b></div>
         </div>
       </div>)}
     </div>
@@ -70,13 +71,13 @@ function Hand({ round, moving }: { round?: Deal; moving: boolean }) {
 
 type PanelProps = {
   inventory: { quantity: number; artifact: { slotType: string; set: { rarity: string } } }[];
-  forge: { round?: Deal; unlimited: boolean; canForge: boolean; claimedToday: boolean };
+  forge: { round?: Deal; unlimited: boolean; canForge: boolean; tokenCount: number; nextTokenExpiresAt: string | null };
   deal?: Deal; saving: boolean; forging: boolean; showActions: boolean;
-  nextForgeTimer: string; fusion: ReactNode; onForge: (difficulty: Difficulty) => void;
+  fusion: ReactNode; onForge: (difficulty: Difficulty) => void;
   onKeep: () => void; onEquip: (artifact: any) => Promise<boolean>; onGuide: () => void;
 };
 
-export function Ascension({ forge, inventory, deal, saving, forging, showActions, nextForgeTimer, fusion, onForge, onKeep, onEquip, onGuide }: PanelProps) {
+export function Ascension({ forge, inventory, deal, saving, forging, showActions, fusion, onForge, onKeep, onEquip, onGuide }: PanelProps) {
   const [mode,setMode] = useState<Difficulty>('easy');
   useEffect(() => {
     try {
@@ -84,7 +85,10 @@ export function Ascension({ forge, inventory, deal, saving, forging, showActions
       if (modes.includes(last)) setMode(last);
     } catch { /* storage is optional */ }
   }, []);
-  const round = forging ? deal : forge.round?.difficulty && (!forge.canForge || forge.round.difficulty === mode) ? forge.round : undefined;
+  const previous = forge.round?.difficulty && (!forge.canForge || forge.round.difficulty === mode) ? forge.round : undefined;
+  const round = forging ? deal : previous;
+  const resetting = forging && !deal && !!previous;
+  const hand = resetting ? previous : round;
   const item = round?.selected;
   const locked = !forge.canForge || saving;
   const theme = item && rarityTheme(round.rarity);
@@ -95,9 +99,9 @@ export function Ascension({ forge, inventory, deal, saving, forging, showActions
   const ref = useRef<HTMLHeadingElement>(null);
   const finish = () => { onKeep(); ref.current?.focus({ preventScroll: true }); };
   return <section className={s.panel} style={{ '--target': rewardColors[target] } as CSSProperties}>
-    <header><h1 className="font-orbitron" tabIndex={-1} ref={ref}>Artifact Ascension</h1><div>{fusion}<InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div></header>
+    <header><h1 className="font-orbitron" tabIndex={-1} ref={ref}>Artifact Ascension</h1><div>{fusion}<GamePlayBalance game="Artifacts" count={forge.tokenCount} /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div></header>
     {(!legacy || forge.canForge) && <div className={s.modes} role="group" aria-label="Target rarity">
-      {modes.map((name, index) => <button key={name} type="button" disabled={locked} aria-pressed={difficulty===name} onClick={() => {
+      {modes.map((name, index) => <button key={name} type="button" disabled={saving || (!forge.canForge && !!round)} aria-pressed={difficulty===name} onClick={() => {
         setMode(name);
         try { localStorage.setItem('armory-target',name); } catch { /* storage is optional */ }
       }}>{rarityTheme(ASCENSION_TIERS[index+1]).label}</button>)}
@@ -116,22 +120,29 @@ export function Ascension({ forge, inventory, deal, saving, forging, showActions
         </li>;
       })}
     </ul>}
-    <div className={s.stage} aria-busy={forging} data-result={round ? item ? 'reward' : 'miss' : undefined} data-moving={forging && !!deal}><Hand key={round?.roundId ?? 'initial'} round={round} moving={forging && !!deal}/></div>
+    <div className={s.stage} aria-busy={forging} data-resetting={resetting}
+      data-result={round ? item ? 'reward' : 'miss' : undefined} data-moving={forging && !!deal}>
+      <Hand key={hand?.roundId ?? 'initial'} round={hand} moving={forging} />
+    </div>
     <div className={s.status} role="status" data-fresh={!!deal && !forging && deal.roundId === round?.roundId}>
-      {forging ? 'Revealing cards…' : item ? <>
+      {forging ? <span className={s.srOnly}>Revealing cards…</span> : item ? <>
         <span className={s.sigil} style={{ color: rewardColors[round.rarity] }}><ArtifactSigil artifact={item} size="sm" /></span>
         <div><strong>{item.name}</strong><small><b style={{color:rewardColors[round.rarity] ?? theme.color}}>{theme.label}</b> · Added to inventory</small></div>
-      </> : round ? 'No artifact this round' : forge.claimedToday ? 'Daily draw complete' :
-        forge.unlimited ? 'Three cards · Below 1× wins nothing' : 'One daily draw · Below 1× wins nothing'}
+      </> : round ? 'No artifact this round' : forge.canForge ? 'Multiply the cards. Below 1× earns no item.' : 'Get a token to draw'}
     </div>
     <div className={s.actions}>
       {!forging && item && showActions && <button className="armory-secondary" disabled={saving} onClick={async () => { if (await onEquip(item)) finish(); }}>Equip Now</button>}
-      {!forging && item && showActions && !forge.unlimited ?
+      {!forging && item && showActions && !forge.canForge ?
         <button className="armory-secondary" disabled={saving} onClick={finish}>Keep in Inventory</button> :
         <button className={s.draw} disabled={locked} onClick={() => onForge(mode)}>
-          {forging ? 'Drawing…' : !forge.canForge ? 'Next draw in ' + nextForgeTimer : forge.round?.difficulty ? 'Draw Again' : 'Draw Cards'}
+          {forging ? 'Drawing…' : !forge.canForge ? 'No tokens available' : forge.round?.difficulty ? 'Draw Again' : 'Draw Cards'}
         </button>}
     </div>
+    <small className={s.tokenHint}>
+      {forge.unlimited ? 'Unlimited local testing' : forge.nextTokenExpiresAt
+        ? <>1 token per draw · <GamePlayExpiry expiresAt={forge.nextTokenExpiresAt} /></>
+        : 'Earn a Forge Token at booking check-in.'}
+    </small>
   </section>;
 }
 

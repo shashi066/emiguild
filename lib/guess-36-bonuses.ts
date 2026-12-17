@@ -60,7 +60,7 @@ export async function getMineEligibility(userId: string | null, now = new Date()
 }
 
 export async function grantGuessReviewBonus(userId: string, date: string, now = new Date()) {
-  if (!isValidIstDateKey(date)) throw new RewardError('INVALID_DATE', 'Invalid review date.');
+  if (!isValidIstDateKey(date)) throw new RewardError('INVALID_DATE', 'Invalid daily token date.');
   return rewardTransaction(async tx => {
     await requireCurrentUser(userId, tx);
     const key = reviewKey(date);

@@ -9,7 +9,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('draw'),
     difficulty: z.enum(DIFFICULTIES).optional(),
-    requestId: z.string().min(1).max(80).optional(),
+    requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(),
     forgeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   }).strict(),
   z.object({ action: z.literal('keep'), roundId: z.string().uuid() }).strict(),

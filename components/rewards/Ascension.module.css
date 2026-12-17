@@ -75,7 +75,8 @@
 .face,.card[data-up=true]{transform:rotateY(180deg)}
 .face { overflow:hidden; }
 .face svg { opacity:.85; }
-.face svg>g { opacity:.48; }
+.face svg>g { opacity:.62; }
+.face svg { mask-image:linear-gradient(#000 36%,transparent 43% 57%,#000 64%),linear-gradient(90deg,#000 10%,transparent 18% 82%,#000 90%); }
 .face b {
   position:absolute;
   font:800 26cqw/1.4 'Outfit',sans-serif;
@@ -83,10 +84,9 @@
   text-align:center;
   color:#f6fbff;
   letter-spacing:-.035em;
-  background:radial-gradient(ellipse closest-side,#090f20 53%,transparent);
-  text-shadow:0 1px 4px #050916;
+  text-shadow:0 1px 2px var(--ink);
   width:100%;
-  padding:9% 0;
+
 }
 .face .times {color:var(--foil,#9cdeff)}
 .status{display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px;font-size:.91rem;color:#b9cce2;text-align:center}
@@ -114,17 +114,26 @@
   .draw:enabled:active { transform:translateY(2px) }
   .stage[aria-busy=true] .card[data-up=false] { animation:prepare .23s ease-out both }
   .stage[data-moving=true] .card {
-    animation:turn 510ms var(--delay) cubic-bezier(.36,0,.33,1) both;
+    animation:turn 460ms var(--delay) cubic-bezier(.38,0,.32,1) both;
+  }
+  .stage[data-moving=true] .slot {
+    animation:lift 460ms var(--delay) ease-in-out both;
+  }
+  .stage[data-resetting=true] .card {
+    animation:resetHand 230ms cubic-bezier(.45,0,.28,1) both;
+  }
+  .stage[data-resetting=true] .score {
+    animation:clearTotal 140ms ease-in both;
   }
   .stage[data-moving=true] .face::after {
     content:"";
     position:absolute;
     inset:0;
     background:linear-gradient(112deg,transparent 27%,#e0f6ff40 49%,transparent 65%);
-    animation:foil 340ms calc(var(--delay) + 230ms) ease-out both;
+    animation:foil 240ms calc(var(--delay) + 195ms) ease-out both;
   }
   .stage[data-moving=true] .face b {
-    animation:stamp 260ms calc(var(--delay) + 235ms) ease-out both;
+    animation:stamp 180ms calc(var(--delay) + 190ms) ease-out both;
   }
   .stage[data-moving=true] .value[data-final=false] {
     animation:arrive 225ms var(--enter) ease-out both, depart 110ms var(--leave) ease-in forwards;
@@ -157,17 +166,27 @@
     from { transform:translateY(4%) rotateZ(var(--tilt)) scale(.97) }
     to { transform:none }
   }
+  @keyframes resetHand {
+    from {transform:rotateY(180deg)}
+    to {transform:rotateY(0)}
+  }
+  @keyframes clearTotal {
+    to {opacity:0; transform:translateY(-5px)}
+  }
+  @keyframes lift {
+    0%,100% {translate:0 0}
+    41% {translate:0 -6%}
+  }
   @keyframes turn {
-    0% {transform:rotateY(0)}
-    24% {transform:translateY(-3%) rotateZ(var(--tilt)) rotateY(-12deg)}
-    45% {transform:translateY(-7%) rotateY(90deg) scale(1.045)}
-    78% {transform:translateY(1%) rotateY(185deg)}
-    100% {transform:rotateY(180deg)}
+    0% {transform:rotateY(0) rotateZ(0)}
+    17% {transform:rotateY(-8deg) rotateZ(var(--tilt))}
+    80% {transform:rotateY(184deg) rotateZ(0)}
+    100% {transform:rotateY(180deg) rotateZ(0)}
   }
   @keyframes foil {from{transform:translateX(-100%)} to{transform:translateX(100%)}}
   @keyframes stamp {
-    from { transform:scale(.82); opacity:0 }
-    55% { transform:scale(1.09); opacity:1 }
+    from { transform:scale(.91); opacity:0 }
+    55% { transform:scale(1.035); opacity:1 }
     to { transform:scale(1); opacity:1 }
   }
   @keyframes arrive {
@@ -179,4 +198,15 @@
     from { transform:none; opacity:1 }
     to { transform:translateY(var(--to)) scale(.96); opacity:0 }
   }
+}
+
+.tokenHint {text-align:center; color:#aebdd6; font-size:.78rem}
+.panel header {flex-wrap:wrap}
+.panel header>div {margin-left:auto}
+@media(max-width:390px) {
+  .panel header h1 {font-size:clamp(.82rem,4.1vw,1rem)}
+}
+@media(min-width:820px) {
+  .stage {grid-area:2/1/7}
+  .tokenHint {grid-column:2}
 }

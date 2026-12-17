@@ -1,3 +1,4 @@
+import { readForgeTokens } from './forge-tokens';
 import { getMineEligibility } from './guess-36-bonuses';
 import { prisma } from './prisma';
 import { getBalloonTokenBalance } from './signal-relay';
@@ -18,8 +19,8 @@ export async function getBalloonPrompt(userId: string, now: Date) {
   return { balloon: !!round || !!balance?.count, balloonActive: !!round };
 }
 
-export async function getExtraGamePrompts(userId: string, now: Date, guessEnabled: Promise<boolean>) {
-  const [guess36, balloon, expedition] = await Promise.all([
+export async function getExtraGamePrompts(userId: string, now: Date, guessEnabled: Promise<boolean>, forgeEnabled: Promise<boolean>) {
+  const [guess36, balloon, expedition, forge] = await Promise.all([
     guessEnabled
       .then(async enabled => enabled && (await getMineEligibility(userId, now)).tokenCount > 0)
       .catch(error => {
@@ -31,8 +32,11 @@ export async function getExtraGamePrompts(userId: string, now: Date, guessEnable
       where: { userId, gameMode: 'MINES', mineStatus: 'ACTIVE', mineExpiresAt: { gt: now } },
       select: { id: true },
     }).catch(error => { console.error('Guess 36 resume lookup failed', error); return null; }),
+    forgeEnabled.then(async enabled => enabled && (await readForgeTokens(prisma, userId, now)).tokenCount > 0)
+      .catch(error => { console.error('Forge token lookup failed', error); return false; }),
   ]);
   return {
+    forge,
     guess36: !!expedition || guess36, guess36Active: !!expedition,
     ...balloon,
   };

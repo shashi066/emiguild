@@ -1166,6 +1166,7 @@ export default function AdminBookingsPage() {
             ...(data.booking?.towerTokenGranted ? ['Tower'] : []),
             ...(data.booking?.guess36TokenGranted ? ['Guess 36'] : []),
             ...(data.booking?.balloonTokenGranted ? ['Balloon Pump'] : []),
+            ...(data.booking?.forgeTokenGranted ? ['Forge'] : []),
           ];
           setNotice({ text: games.length ? `Checked in. ${new Intl.ListFormat('en').format(games)} ${games.length === 1 ? 'token' : 'tokens'} added.` : 'Checked in.', success: true });
         }

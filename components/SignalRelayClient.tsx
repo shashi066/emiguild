@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, Check, ExternalLink, Gamepad2, LoaderCircle, Lock, MessageSquare, RotateCcw, X } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { ArrowLeft, Check, ExternalLink, Gamepad2, LoaderCircle, Lock, RotateCcw, X } from 'lucide-react';
+import { Suspense, use, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { getSignalRelayStage, type SignalRelayAction, type SignalRelayState } from '@/lib/signal-relay-rules';
 import BalloonLatex, { balloonInk, balloonTone } from './BalloonLatex';
 import BalloonPedal, { airArrivalMs } from './BalloonPedal';
@@ -11,7 +11,8 @@ import { InfoGuideModal } from './InfoGuideModal';
 import { GamePlayBalance, GamePlayExpiry } from './GamePlayBalance';
 import { RewardTicketCard } from './RewardTicketCard';
 import { getBalloonRewardTicketDisplay } from '@/lib/reward-ticket';
-import { GOOGLE_REVIEW_URL } from '@/lib/tower-review';
+import Psvr2Icon from './Psvr2Icon';
+import { formatCurrency } from '@/lib/utils';
 import styles from './signal-relay.module.css';
 
 const endpoint = '/api/signal-relay';
@@ -59,7 +60,7 @@ function BalloonPumpInfo({ testMode }: { testMode: boolean }) {
   const [open, setOpen] = useState(false);
   const steps = [testMode
     ? { title: 'Unlimited test rounds', description: 'Retry after a pop or start a new balloon after collecting.' }
-    : { title: '1 token per balloon', description: 'Get one token per booking check-in and one each day by opening the Google review link. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
+    : { title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Explore PSVR2 opens booking in a new tab. No purchase required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
   ...guide];
   return <>
     <InfoGuideButton ariaLabel="Balloon Pump rules" onClick={() => setOpen(true)} variant="subtle" />
@@ -67,7 +68,35 @@ function BalloonPumpInfo({ testMode }: { testMode: boolean }) {
   </>;
 }
 
-export default function SignalRelayClient({ userId, initialState }: { userId?: string; initialState?: SignalRelayState }) {
+type VrOffer = Promise<{ href: string; price: number; minutes: number } | null>;
+
+function DailyBalloon({ vrOffer, claimable, busy, disabled, claimed, confirmed, onClaim }: {
+  vrOffer?: VrOffer; claimable: boolean; busy: boolean; disabled: boolean;
+  claimed: boolean; confirmed: boolean; onClaim: () => void;
+}) {
+  const offer = vrOffer ? use(vrOffer) : null;
+  if (!offer && !claimable && !claimed) return null;
+  const bonus = claimable && <span className={styles.bonus}>{busy ? <LoaderCircle size={15} className={styles.spinner} aria-hidden /> : '+1 Balloon Token'}</span>;
+  const content = offer && <>
+    <Psvr2Icon size={30} />
+    <span className={styles.vrLabel}><strong>Explore PSVR2 <ExternalLink size={13} aria-hidden /></strong>
+      <span>From {formatCurrency(offer.price)} · {offer.minutes} min</span>
+    </span>
+    {bonus}
+  </>;
+  return <div className={styles.daily}>
+    {offer ? disabled && !busy ? <span className={styles.vrOffer} aria-disabled="true">{content}</span> :
+      <Link className={styles.vrOffer} href={offer.href} target="_blank" rel="noopener noreferrer" prefetch={false}
+        aria-busy={busy} aria-disabled={busy || undefined}
+        onClick={event => { if (disabled || busy) event.preventDefault(); else if (claimable) onClaim(); }}>{content}</Link>
+      : claimable && <button type="button" className={styles.vrOffer} disabled={disabled} onClick={onClaim}>Claim daily token {bonus}</button>}
+    {claimed && <span className={styles.confirmed} data-fresh={confirmed} role="status">
+      <Check size={15} aria-hidden /> Daily Balloon Token claimed
+    </span>}
+  </div>;
+}
+
+export default function SignalRelayClient({ userId, initialState, vrOffer }: { userId?: string; initialState?: SignalRelayState; vrOffer?: VrOffer }) {
   const [state, setState] = useState(initialState);
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [recovery, setRecovery] = useState<SignalRelayAction | null>(null);
@@ -75,7 +104,8 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
   const [replaying, setReplaying] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [error, setError] = useState('');
-  const [reviewBusy, setReviewBusy] = useState(false);
+  const [confirmedDay, setConfirmedDay] = useState<string>();
+  const [claimBusy, setClaimBusy] = useState(false);
   const [stroke, setStroke] = useState(0);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const [impact, setImpact] = useState({ key: 0, kind: '', bonus: 0 });
@@ -179,10 +209,10 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
   const olderTickets = [...savedTickets.values()].filter(ticket => ticket.status === 'UNUSED'
     && ticket.id !== run?.ticket?.id && Date.parse(ticket.expiresAt) > Date.parse(state?.serverNow ?? ''));
 
-  async function claimReviewToken() {
-    if (!userId || !state || state.review.claimed || inFlight.current) return;
+  async function claimDailyToken() {
+    if (!userId || !state || active || unavailable || state.review.claimed || inFlight.current) return;
     inFlight.current = true;
-    setReviewBusy(true);
+    setClaimBusy(true);
     setPending(true);
     setError('');
     try {
@@ -195,6 +225,7 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
       const next = await response.json();
       if (!response.ok) throw new Error(next.error ?? 'Could not confirm your Balloon Token.');
       setState(current => preserveRewardTickets(next as SignalRelayState, current));
+      if (next.review.claimed) setConfirmedDay(next.review.date);
       if (done && run && next.tokenCount > 0) {
         setDismissedRunId(run.id);
         setImpact(current => ({ ...current, kind: '', bonus: 0 }));
@@ -204,7 +235,7 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
       setError(cause instanceof Error ? cause.message : 'Could not confirm your Balloon Token.');
     } finally {
       inFlight.current = false;
-      setReviewBusy(false);
+      setClaimBusy(false);
       setPending(false);
     }
   }
@@ -406,24 +437,17 @@ export default function SignalRelayClient({ userId, initialState }: { userId?: s
           {olderTickets.map(ticket => <RewardTicketCard inVault key={ticket.id} ticket={getBalloonRewardTicketDisplay(ticket)} />)}
         </section>}
 
-        {!testMode && <div className={styles.review}>
-          {userId && state && <div className={styles.reviewCopy}>
-            <strong>{state.review.claimed ? 'Review token claimed' : 'Get a review token'}</strong>
-            <span>1 per day · Resets at midnight IST</span>
-          </div>}
-          <a href={GOOGLE_REVIEW_URL} target="_blank" rel="noopener noreferrer" aria-busy={reviewBusy || undefined}
-            aria-disabled={unavailable || undefined} onClick={event => {
-              if (unavailable) event.preventDefault();
-              else if (userId && state && !state.review.claimed) void claimReviewToken();
-            }}>
-            {reviewBusy ? <LoaderCircle size={16} className={styles.spinner} aria-hidden="true" /> : <MessageSquare size={16} aria-hidden="true" />}
-            {reviewBusy ? 'Claiming token…' : userId && state && !state.review.claimed ? 'Leave a review' : 'Review EmiGuild'}
-            <ExternalLink size={13} aria-hidden="true" />
-          </a>
+        {!testMode && <>
+          <Suspense fallback={null}>
+            <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !state.review.claimed}
+              claimed={!!state?.review.claimed} confirmed={!!confirmedDay && confirmedDay === state?.review.date}
+              busy={claimBusy} disabled={active || (!!userId && (unavailable || !state))}
+              onClaim={() => void claimDailyToken()} />
+          </Suspense>
           {state?.nextTokenExpiresAt && <p className={styles.tokenExpiry}><GamePlayExpiry expiresAt={state.nextTokenExpiresAt} /></p>}
-        </div>}
+        </>}
 
-        <span className="emi-sr-only" role="status">{reviewBusy ? 'Claiming your Balloon Token.' : pending ? 'Checking your round.'
+        <span className="emi-sr-only" role="status">{claimBusy ? 'Claiming your Balloon Token.' : pending ? 'Checking your round.'
           : active ? `${minutes} min to collect.`
           : kept ? `${minutes} min collected.`
           : popped ? `Balloon popped. ${lossMessage}` : ''}</span>

@@ -41,6 +41,7 @@ import {
   Phone,
   MapPin,
   Instagram,
+  Hammer,
   Castle,
   Target,
 } from 'lucide-react';
@@ -136,7 +137,7 @@ export default async function HomePage() {
   const homeSettingsPromise = prisma.setting.findMany({
     where: { key: { in: [
       'show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled',
-      'tower_enabled', 'guess_36_mines_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
+      'tower_enabled', 'armory_enabled', 'guess_36_mines_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
     ] } },
     select: { key: true, value: true },
   }).then(rows => Object.fromEntries(rows.map(({ key, value }) => [key, value])));
@@ -149,6 +150,7 @@ export default async function HomePage() {
   const extraPromptsPromise = sessionPromise.then((currentSession) => (
     currentSession?.user?.id ? getExtraGamePrompts(
       currentSession.user.id, now, homeSettingsPromise.then(settings => settings.guess_36_mines_enabled === 'true'),
+      homeSettingsPromise.then(settings => settings.armory_enabled !== 'false'),
     ) : null
   )).catch((error) => {
     console.error('Game homepage prompts failed:', error);
@@ -196,6 +198,7 @@ export default async function HomePage() {
     { show: towerPrompt, active: towerActive, href: '/tower', Icon: Castle, name: 'Tower', hint: 'How high can you climb?', action: 'Climb Now' },
     { show: extraPrompts?.guess36, active: !!extraPrompts?.guess36Active, href: '/guess-36', Icon: Target, name: 'Guess 36', hint: 'Find the hidden loot.', action: 'Play Now' },
     { show: extraPrompts?.balloon, active: !!extraPrompts?.balloonActive, href: '/balloon-pump', Icon: BalloonIcon, name: 'Balloon', hint: 'Collect before it pops.', action: 'Play Now' },
+    { show: extraPrompts?.forge, active: false, href: '/armory', Icon: Hammer, name: 'Forge', hint: 'Draw an artifact for your set.', action: 'Open Forge' },
   ].filter(prompt => prompt.show).sort((a, b) => Number(b.active) - Number(a.active));
   const single = prompts.length === 1 ? prompts[0] : null;
 

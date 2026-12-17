@@ -33,7 +33,7 @@ function parsePick(value: string | undefined): DealPick | null {
 }
 
 /** Reads the day's pinned deal, creating it on the first request of the day. The first writer wins. */
-async function todaysDeal(db: Prisma.TransactionClient, settings: Record<string, string | undefined>, offers: PassOffer[], rates: PayAsYouGoRates, now: Date) {
+async function todaysDeal(db: Prisma.TransactionClient, settings: Record<string, string | undefined>, offers: PassOffer[], rates: PayAsYouGoRates, now: Date, readOnly: boolean) {
   if (!parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY])) return null;
   const key = `${PASS_DEAL_DAY_PREFIX}${getIstDateKey(now)}`;
   const stored = await db.setting.findUnique({ where: { key }, select: { value: true } });
@@ -41,7 +41,7 @@ async function todaysDeal(db: Prisma.TransactionClient, settings: Record<string,
   if (!stored) {
     const random = dayRandom(getIstDateKey(now));
     pick = random && pickDailyDeal(eligibleDealOffers(parseDealPool(settings[PASS_DEAL_POOL_KEY]), offers, rates), random, rates);
-    if (pick) {
+    if (pick && !readOnly) {
       const offer = offers.find(candidate => candidate.id === pick!.id)!;
       const value = JSON.stringify({ ...pick, listPrice: offer.listPrice, everydayPrice: offer.everydayPrice });
       try {
@@ -66,16 +66,18 @@ export type PassPricing = {
 };
 
 /** The one place the home page, /passes, admin and checkout read prices and today's deal from. */
-export async function loadPassPricing({ db, plans, rates, now = new Date() }: {
+export async function loadPassPricing({ db, plans, rates, now = new Date(), readOnly = false }: {
   db: Prisma.TransactionClient;
   plans: GuildMembershipPlan[];
   rates: PayAsYouGoRates;
   now?: Date;
+  /** Game links can preview today's promotion without pinning a price. */
+  readOnly?: boolean;
 }): Promise<PassPricing> {
   const rows = await db.setting.findMany({ where: { key: { in: PRICING_KEYS } }, select: { key: true, value: true } });
   const settings: Record<string, string | undefined> = Object.fromEntries(rows.map(({ key, value }) => [key, value]));
   const everyday = buildPassOffers(plans, rates, settings);
-  const deal = await todaysDeal(db, settings, everyday, rates, now);
+  const deal = await todaysDeal(db, settings, everyday, rates, now, readOnly);
   return {
     settings,
     popup: parseHomePopup(settings[HOME_POPUP_SETTING_KEY]),

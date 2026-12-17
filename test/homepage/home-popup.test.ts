@@ -250,6 +250,17 @@ function memoryDb(initial: Record<string, string>) {
   return { db: db as never, rows };
 }
 
+test('Guess 36 previews the same pass deal without pinning it', async () => {
+  const store = memoryDb({});
+  const input = { db: store.db, plans, rates, now: new Date('2026-12-02T03:00:00Z') };
+  const preview = await loadPassPricing({ ...input, readOnly: true });
+  assert.ok(preview.deal);
+  assert.equal(store.rows.size, 0);
+  const pinned = await loadPassPricing(input);
+  assert.deepEqual(preview.deal, pinned.deal);
+  assert.equal(store.rows.size, 1);
+});
+
 test('the day\'s deal is stored once with its price, survives staff edits, and keeps a history', async () => {
   const store = memoryDb({});
   const first = await loadPassPricing({ db: store.db, plans, rates, now: new Date('2026-12-02T03:00:00Z') });

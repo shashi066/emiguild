@@ -2,7 +2,7 @@ const test=require('node:test');const assert=require('node:assert/strict');const
 function renderToStaticMarkup(node){const session=node.props.initialState?.authenticated?{user:{id:'fixture'},expires:'2099-01-01T00:00:00Z'}:null;return renderMarkup(React.createElement(SessionProvider,{session},node));}
 async function client(){const output=await build({entryPoints:['components/Guess36MinesClient.tsx'],bundle:true,platform:'node',format:'cjs',packages:'external',write:false,jsx:'automatic',plugins:[{name:'styles',setup(b){b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export default new Proxy({}, {get:(_,key)=>String(key)});',loader:'js'}));}}]});const filename=path.join(process.cwd(),'mines-render.cjs');const mod=new Module(filename,module);mod.filename=filename;mod.paths=module.paths;mod._compile(output.outputFiles[0].text,filename);assert.equal(typeof mod.exports.default,'function','page client boundary must resolve to a default component');assert.equal(mod.exports.Guess36MinesClient,mod.exports.default,'existing named client references must resolve to the same component');return mod.exports.default;}
 const rules={version:'mine-run-v1',tiles:36,greens:5,reds:5,durationSeconds:90,rewards:[]};
-const base={mode:'MINES',enabled:true,authenticated:true,serverNow:'2026-11-06T06:30:00Z',date:'2026-11-06',nextDayAt:'2026-11-06T18:30:00Z',rules,run:null,rewardTickets:[]};
+const base={recoveryKey:'test-key',mode:'MINES',enabled:true,authenticated:true,serverNow:'2026-11-06T06:30:00Z',date:'2026-11-06',nextDayAt:'2026-11-06T18:30:00Z',rules,run:null,rewardTickets:[]};
 base.eligibility={tokenCount:0,nextTokenExpiresAt:null,review:{claimed:false,date:base.date,nextResetAt:base.nextDayAt,serverNow:base.serverNow}};
 
 test('collected gaming time creates an individual counter ticket beside the result', async () => {
@@ -35,7 +35,7 @@ test('new attempts are token-only, including after a historical practice result'
   expiresAt: '2026-11-06T06:31:30Z', settledAt: base.serverNow, tiles: [{ index: 0, color: 'RED' }], greens: 0,
   reward: null, nextReward: null, ticketId: null, practice: true,
  };
- const render = (current, balance = base.eligibility) => renderToStaticMarkup(React.createElement(Client, { initialState: { ...base, eligibility: balance, run: current } }));
+ const render = (current, balance = base.eligibility, destination = 'token') => renderToStaticMarkup(React.createElement(Client, { destination, initialState: { ...base, eligibility: balance, run: current } }));
  const readyBalance = { ...base.eligibility, tokenCount: 2, nextTokenExpiresAt: base.nextDayAt };
  const tokenCount = number => new RegExp(`role="status" aria-label="Guess 36 token balance"[^>]*>.*<strong>${number}</strong>`);
  const depleted = render(null);
@@ -44,8 +44,12 @@ test('new attempts are token-only, including after a historical practice result'
  const finished = render(run, readyBalance);
  assert.match(depleted, /Get a token to play/);
  assert.match(depleted, tokenCount(0));
- assert.match(depleted, /1 token from today’s review/);
- assert.match(depleted, /Leave a review/);
+ assert.match(depleted, /Claim daily token/);
+ const promo = render(null, base.eligibility, 'deal');
+ assert.match(promo, /Exclusive Pass Deal/);
+ assert.match(promo, /href="\/passes#today-pass-title"/);
+ assert.match(render(null, base.eligibility, 'passes'), /Explore Passes/);
+ assert.doesNotMatch(promo + depleted, /g\.page|Leave a review/);
  assert.doesNotMatch(depleted, /Play with 1 token|Next expiry/);
  assert.match(single, tokenCount(1));
  assert.equal((single.match(/Play with 1 token/g) ?? []).length, 1);

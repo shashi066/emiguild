@@ -24,11 +24,11 @@ export function ForgeReveal({ cards, artifact, saving, onEquip, onKeep, embedded
   }, [artifactId, cards]);
 
   return (
-    <div className={`forge-reveal-layer ${revealReady ? 'reveal-ready' : ''} ${embedded ? 'forge-embedded' : ''}`} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : revealReady ? 'Artifact acquired' : 'Daily Forge'} style={{ ['--reveal-color' as any]: theme.color, ['--reveal-soft' as any]: theme.soft }}>
+    <div className={`forge-reveal-layer ${revealReady ? 'reveal-ready' : ''} ${embedded ? 'forge-embedded' : ''}`} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : revealReady ? 'Artifact acquired' : 'Artifact Forge'} style={{ ['--reveal-color' as any]: theme.color, ['--reveal-soft' as any]: theme.soft }}>
       <section className="forge-reveal-scene">
         {(cards || !artifact) && <ForgeCards cards={cards} />}
         <div className="reveal-rarity" aria-live="polite">
-          {revealReady ? (cards ? `Lowest rarity - ${theme.label}` : `${theme.label} Artifact`) : 'Daily Forge'}
+          {revealReady ? (cards ? `Lowest rarity - ${theme.label}` : `${theme.label} Artifact`) : 'Artifact Forge'}
         </div>
         {revealReady && artifact && (
           <div className="reveal-art-wrap">

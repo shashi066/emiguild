@@ -239,44 +239,44 @@ async function reviewChecks(accountOnly = false) {
   await exhausted.page.waitForURL(base+'/guess-36');
   await waitForGameIdle(exhausted.page);
   assert.equal(await exhausted.page.getByRole('status',{name:'Guess 36 token balance'}).innerText(),'0');
-  await exhausted.context.route('https://g.page/**',route=>route.fulfill({body:'Review destination stub'}));
+  await exhausted.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
   const popupReady=exhausted.context.waitForEvent('page');
-  await exhausted.page.getByRole('link',{name:'Leave a review',exact:true}).click();await(await popupReady).close();
+  await exhausted.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await popupReady).close();
   await exhausted.page.getByRole('button',{name:/^Play( again)? with 1 token$/}).waitFor();
   assert.equal((await(await exhausted.context.request.get(base+'/api/guess-36/current')).json()).eligibility.tokenCount,1);
-  await exhausted.context.close();ok('My Rewards opens Guess 36 with zero tokens and the review grant enables play');
+  await exhausted.context.close();ok('My Rewards opens Guess 36 with zero tokens and the daily grant enables play');
 
   const stalled=await member({revealed:[5],status:'LOST'});
-  await stalled.context.route('https://g.page/**',route=>route.fulfill({body:'Review destination stub'}));
+  await stalled.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
   let release,committed;const hold=new Promise(resolve=>release=resolve),ready=new Promise(resolve=>committed=resolve);
   await stalled.page.route('**/api/guess-36/review-token',async route=>{
     const actual=await stalled.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base}});
     assert.equal(actual.status(),200);committed();await hold;await route.fulfill({response:actual}).catch(()=>{});
   });
-  const popup=stalled.context.waitForEvent('page');await stalled.page.getByRole('link',{name:'Leave a review',exact:true}).click();await(await popup).close();await ready;
-  await stalled.page.getByRole('button',{name:'Check review token',exact:true}).waitFor({timeout:25000});
+  const popup=stalled.context.waitForEvent('page');await stalled.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await popup).close();await ready;
+  await stalled.page.getByRole('button',{name:'Check token',exact:true}).waitFor({timeout:25000});
   release();await stalled.page.unroute('**/api/guess-36/review-token');
-  await stalled.page.getByRole('button',{name:'Check review token',exact:true}).click();
-  await stalled.page.getByText('Today\u2019s review token claimed',{exact:true}).waitFor();
+  await stalled.page.getByRole('button',{name:'Check token',exact:true}).click();
+  await stalled.page.getByText('Daily token claimed',{exact:true}).waitFor();
   assert.equal(await prisma.rewardReceipt.count({where:{actorId:stalled.user.id,operation:'GUESS36_REVIEW'}}),1);
-  await stalled.context.close();ok('a timed-out review response recovers the single committed grant without a second bonus');
+  await stalled.context.close();ok('a timed-out token response recovers the single committed grant without a second bonus');
 
   const leaving=await member({revealed:[5],status:'LOST'});
-  await leaving.context.route('https://g.page/**',route=>route.fulfill({body:'Review destination stub'}));
+  await leaving.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
   let finish,granted;const parked=new Promise(resolve=>finish=resolve),grantReady=new Promise(resolve=>granted=resolve);
   await leaving.page.route('**/api/guess-36/review-token',async route=>{
     const response=await leaving.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base}});
     assert.equal(response.status(),200);granted();await parked;await route.fulfill({response}).catch(()=>{});
   });
-  const opened=leaving.context.waitForEvent('page');await leaving.page.getByRole('link',{name:'Leave a review',exact:true}).click();await(await opened).close();await grantReady;
+  const opened=leaving.context.waitForEvent('page');await leaving.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await opened).close();await grantReady;
   const beforeLeave=leaving.counts().documents;
   const cancelled=leaving.page.waitForEvent('requestfailed',{predicate:request=>request.url().endsWith('/api/guess-36/review-token'),timeout:6000});
   await leaving.page.getByRole('link',{name:'Back to Home',exact:true}).click();await cancelled;
   assert.equal(leaving.counts().documents,beforeLeave,'client navigation must not reload the document');
   finish();await leaving.page.unroute('**/api/guess-36/review-token');
-  await leaving.page.goto(base+'/guess-36');await leaving.page.getByText('Today\u2019s review token claimed',{exact:true}).waitFor({timeout:30000});
+  await leaving.page.goto(base+'/guess-36');await leaving.page.getByText('Daily token claimed',{exact:true}).waitFor({timeout:30000});
   assert.equal(await prisma.rewardReceipt.count({where:{actorId:leaving.user.id,operation:'GUESS36_REVIEW'}}),1);
-  await leaving.context.close();ok('client navigation cancels review UI work while the committed bonus remains recoverable');
+  await leaving.context.close();ok('client navigation cancels daily token UI work while the committed bonus remains recoverable');
 }
 async function noReload(game,action) {
  const before=game.counts();
@@ -480,11 +480,11 @@ async function finishWithInfo(game,endpoint,action,result) {
   await refreshing.page.evaluate(()=>delete document.hidden);await refreshing.context.close();ok('simulated browser visibility/focus events coalesce to one refresh');
   }
   const bonusGame=await member({revealed:[5],status:'LOST'});
-  await bonusGame.context.route('https://g.page/**',route=>route.fulfill({body:'Review-link destination stub',contentType:'text/plain'}));
+  await bonusGame.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub',contentType:'text/plain'}));
   const popupReady=bonusGame.context.waitForEvent('page');
-  await bonusGame.page.getByRole('link',{name:'Leave a review',exact:true}).click();
+  await bonusGame.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();
   const reviewPopup=await popupReady;await reviewPopup.close();
-  await bonusGame.page.getByText('Today\u2019s review token claimed',{exact:true}).waitFor();
+  await bonusGame.page.getByText('Daily token claimed',{exact:true}).waitFor();
   const granted=await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json();assert.equal(granted.eligibility.tokenCount,1);
   assert.equal(await prisma.towerToken.count({where:{userId:bonusGame.user.id}}),0);
   await noReload(bonusGame,async()=>{await bonusGame.page.getByRole('button',{name:'Play again with 1 token',exact:true}).click();});
@@ -494,7 +494,7 @@ async function finishWithInfo(game,endpoint,action,result) {
   await bonusGame.page.getByRole('button',{name:/^Tile 1:/}).waitFor({timeout:30000});
   assert.equal(bonusGame.counts().posts,1);assert.equal(await prisma.guess36Entry.count({where:{userId:bonusGame.user.id}}),2);
   assert.equal((await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json()).eligibility.tokenCount,0);
-  await bonusGame.context.close();ok('actual review-link bonus, separate Tower wallet and reload recovery of a committed first reveal');
+  await bonusGame.context.close();ok('actual pass-link bonus, separate Tower wallet and reload recovery of a committed first reveal');
   for(const width of [320,375,430,1280]) {
    const vault=await member({revealed:[0]},{width,height:900},true);
    const grant=await vault.context.request.post(base+'/api/guess-36/review-token',{data:{date:today()},headers:{origin:base}});assert.equal(grant.status(),200);

@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { CheckCircle, Shield, Save, AlertCircle, RefreshCw, History, Package, Search, Gift, X, Pencil } from 'lucide-react';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { decryptNumber } from '@/lib/crypto';
+import { ForgeTokenGrants } from './Guess36TokenGrants';
 import { DIFFICULTIES, validAscension, type AscensionSettings, type Difficulty } from '@/lib/ascension-rules';
 
 const REWARD_TYPES = ['PERCENT_DISCOUNT', 'FIXED_DISCOUNT', 'GAMING_MINUTES', 'RACING_MINUTES', 'SQUAD_NIGHT', 'BRONZE_PASS'];
@@ -50,7 +51,7 @@ function AscensionEditor({ value, change, defaults }: { defaults: AscensionSetti
   };
   const tiers = ['Bronze', 'Silver', 'Gold', 'Platinum'];
   return <>
-    <label><span className="form-label">Daily Forge mode</span>
+    <label><span className="form-label">Forge mode</span>
       <select className="form-input" value={value.enabled ? 'ascension' : 'classic'}
         onChange={event => change({ ...value, enabled: event.target.value === 'ascension' })}>
         <option value="ascension">Artifact Ascension</option><option value="classic">Classic Forge</option>
@@ -493,7 +494,7 @@ export function AdminArmory({ defaults, initialConfig, initialError = '' }: { de
       <div style={{ display: 'grid', gap: 'var(--space-xl)' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 'var(--space-md)' }}>
           <ArmorySummaryCard title="Forge Settings" onEdit={() => openEditor('forge')}>
-            <span>Daily Forge</span>
+            <span>Forge</span>
             <strong style={{ color: settings.armory_enabled !== 'false' ? 'var(--color-accent-success)' : 'var(--color-text-muted)' }}>
               {settings.armory_enabled !== 'false' ? 'Enabled' : 'Disabled'}
             </strong>
@@ -556,7 +557,7 @@ export function AdminArmory({ defaults, initialConfig, initialError = '' }: { de
             onSave={() => saveEditor({ settings: settingsDraft })}
           >
             <label>
-              <span className="form-label">Daily Forge Enabled</span>
+              <span className="form-label">Forge Enabled</span>
               <select
                 className="form-input"
                 value={settingsDraft.armory_enabled ?? 'true'}
@@ -572,7 +573,7 @@ export function AdminArmory({ defaults, initialConfig, initialError = '' }: { de
                 <option value="false">Disabled</option>
                 <option value="true">Enabled</option>
               </select>
-              <small>Disabling hides Lucky Fusion and stops new fusions. Daily Forge and crafting stay available.</small>
+              <small>Disabling hides Lucky Fusion and stops new fusions. Forge and crafting stay available.</small>
             </label>
           </ArmoryConfigModal>
         )}
@@ -738,6 +739,8 @@ export function AdminArmory({ defaults, initialConfig, initialError = '' }: { de
           </div>
           </ArmoryConfigModal>
         )}
+
+        <ForgeTokenGrants enabled={settings.armory_enabled !== 'false'} />
 
         <div className="card" style={tableCardStyle}>
           <h2 style={{ fontSize: '1.2rem', marginBottom: 'var(--space-md)' }}>
@@ -1180,7 +1183,7 @@ function UserInventoryHistory({ sets, artifacts }: { sets: any[]; artifacts: any
               Grant a random {selectedSet.rarity.charAt(0) + selectedSet.rarity.slice(1).toLowerCase()} artifact?
             </h3>
             <p id="armory-grant-description">
-              One artifact will be added to <strong>{inventory.name}</strong>. This does not use their Daily Forge.
+              One artifact will be added to <strong>{inventory.name}</strong>. This does not spend a Forge Token.
             </p>
             <div className="armory-grant-odds" aria-label="Random artifact slot odds">
               <span>Boots <strong>40%</strong></span>

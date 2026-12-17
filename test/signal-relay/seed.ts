@@ -26,6 +26,11 @@ async function seed() {
     data: { name: 'Signal Relay Pilot Player', email, password: await bcrypt.hash(password, 12) },
   });
   if (process.env.SIGNAL_RELAY_BROWSER_TEST === '1') {
+    await prisma.station.create({ data: {
+      id: 'vr-test', name: 'PSVR2', bookingProfile: 'PSVR2', hourlyRate: 600,
+      description: 'VR fixture', specs: 'PSVR2',
+      psvr2Rates: JSON.stringify({ trial: 150, standard: 300, extended: 600 }),
+    } });
     const expiresAt = new Date(Date.now() + 3600000);
     await prisma.setting.upsert({ where: { key: 'guess_36_mines_enabled' }, create: { key: 'guess_36_mines_enabled', value: 'true' }, update: { value: 'true' } });
     await prisma.towerToken.create({ data: { userId: player.id, expiresAt } });

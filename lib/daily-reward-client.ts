@@ -87,18 +87,30 @@ async function runDailyReward(kind: DailyRewardKind, ownerId: string, options: {
   const state = await readDailyReward(kind, fetcher);
   const reset = String(period(kind, state) ?? 'unknown');
   const pending = storage?.getItem(key);
-  if (pending && pending !== reset) storage?.removeItem(key);
-  if (pending === reset) {
+  const prefix = reset + '|';
+  if (pending && pending !== reset && !pending.startsWith(prefix)) storage?.removeItem(key);
+  if (pending && (pending === reset || pending.startsWith(prefix))) {
     const reward = existing(kind, state);
-    if (reward) { options.prepared?.(state); storage?.removeItem(key); return normalized(kind, reward, state); }
-    throw new DailyRewardError('Your previous request may still be processing. Check status again before trying another action.', true);
+    if (reward && (!state.forge.lastRequestId || pending === prefix + state.forge.lastRequestId)) {
+      options.prepared?.(state);
+      storage?.removeItem(key);
+      return normalized(kind, reward, state);
+    }
+    throw new DailyRewardError('Check your last draw in Artifacts before trying again.', true);
+  }
+  if (state.forge?.ascensionEnabled || state.forge?.thunderEnabled) {
+    throw new DailyRewardError('Open Artifacts to choose your draw.');
   }
   const available = state.forge?.canForge;
-  if (!available) throw new DailyRewardError('Your daily forge is not available. It may already be used or paused.');
+  if (!available) throw new DailyRewardError('Check your Forge Token balance in Artifacts.');
   options.prepared?.(state);
-  storage?.setItem(key, reset);
+  const requestId = crypto.randomUUID();
+  storage?.setItem(key, prefix + requestId);
   try {
-    const { response, data } = await request('/api/armory/forge', { method: 'POST' }, fetcher);
+    const { response, data } = await request('/api/armory/forge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'draw', requestId, forgeDate: state.today }),
+    }, fetcher);
     if (!response.ok) {
       if (response.status < 500) {
         storage?.removeItem(key);
@@ -114,7 +126,7 @@ async function runDailyReward(kind: DailyRewardKind, ownerId: string, options: {
     try {
       const fresh = await readDailyReward(kind, fetcher);
       const reward = existing(kind, fresh);
-      if (String(period(kind, fresh) ?? 'unknown') === reset && reward) {
+      if (String(period(kind, fresh) ?? 'unknown') === reset && reward && (!fresh.forge.lastRequestId || fresh.forge.lastRequestId === requestId)) {
         storage?.removeItem(key);
         return normalized(kind, reward, fresh);
       }

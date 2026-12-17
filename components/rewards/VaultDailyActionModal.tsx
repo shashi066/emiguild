@@ -10,7 +10,7 @@ import styles from './vault-daily-action.module.css';
 export function VaultDailyActionModal({ action, close, retry }: { action: VaultDailyActionState; close: () => void; retry: () => void }) {
   return <div data-kind={action.kind} className={`${styles.root} ${action.closing ? styles.closing : ''}`}>
     <AdminModalShell onClose={close} labelledBy="vault-daily-title" describedBy="vault-daily-status" lightweight>
-      <div className={styles.header}><h2 id="vault-daily-title" className={styles.title}>{action.kind === 'spin' ? 'Guild Spin' : 'Daily Forge'}</h2><button type="button" className={styles.dismiss} aria-label="Close reward popup" disabled={action.busy || action.closing} onClick={close}>×</button></div>
+      <div className={styles.header}><h2 id="vault-daily-title" className={styles.title}>{action.kind === 'spin' ? 'Guild Spin' : 'Artifact Forge'}</h2><button type="button" className={styles.dismiss} aria-label="Close reward popup" disabled={action.busy || action.closing} onClick={close}>×</button></div>
       <p id="vault-daily-status" className={styles.status} role="status">
         {action.busy ? 'Confirming your reward…' : action.result ? 'Your reward is saved to your account.' : 'Your game status is shown below.'}
       </p>

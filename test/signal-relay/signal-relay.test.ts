@@ -108,6 +108,8 @@ test('check-in grants once per booking, funds a Vault ticket and stacks with the
   const check = () => checkInBooking(booking.id, admin.id);
   const results = await Promise.all([check(), check()]);
   assert.equal(results.filter(result => result.balloonTokenGranted).length, 1);
+  assert.equal(results.filter(result => result.forgeTokenGranted).length, 1);
+  assert.equal(await prisma.rewardReceipt.count({ where: { actorId: player.id, operation: 'FORGE_TOKEN_GRANT' } }), 1);
   const at = new Date();
   const ready = await getSignalRelayState(player.id, at);
   assert.equal(ready.tokenCount, 1);

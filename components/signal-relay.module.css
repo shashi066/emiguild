@@ -206,17 +206,28 @@
 .reset { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; margin: 0; color: var(--bp-muted); font-size: .8rem; }
 .checkInHint { text-align: center; color: var(--bp-muted); font-size: .8rem; }
 .error { margin: 0; color: #ffd1d6; font-size: .8rem; border: 1px solid #a05e68; border-radius: 8px; padding: 10px; }
-.review { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--bp-line); padding-top: 12px; }
-.reviewCopy { display: grid; gap: 4px; min-width: 0; }
-.reviewCopy strong { color: var(--bp-cyan); font-size: .82rem; }
-.reviewCopy span, .tokenExpiry { color: var(--bp-muted); font-size: .72rem; }
-.review a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 8px 10px; border: 1px solid #426878; border-radius: 7px; color: var(--bp-cyan); font-size: .8rem; font-weight: 750; text-decoration: none; }
-.review a[aria-disabled='true'] { opacity: .6; cursor: default; }
-.tokenExpiry { flex-basis: 100%; margin: 0; }
+.daily { display: grid; gap: 7px; border-top: 1px solid var(--bp-line); padding-top: 12px; }
+.vrOffer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px;
+  background: #161b32; border: 1px solid #534984; border-radius: 9px; padding: 10px;
+  font: inherit; font-weight: 700; font-size: .86rem; color: #e0d8ff; text-decoration: none;
+  cursor: pointer; text-align: left;
+}
+.vrOffer:is(a,button):hover { border-color: #998ada; color: #f0eaff; }
+.vrOffer:focus-visible { outline: 2px solid var(--bp-cyan); outline-offset: 2px; }
+.vrOffer:is(:disabled,[aria-disabled=true]) { opacity: .65; cursor: default; }
+.vrLabel { display: grid; gap: 3px; }
+.vrLabel strong { display: flex; gap: 5px; align-items: center; }
+.vrLabel span { font-size: .76rem; font-weight: 500; color: #c2cbe2; }
+.bonus { color: var(--bp-cyan); font-size: .78rem; margin-left: auto; }
+.confirmed { color: var(--bp-mint); display: flex; gap: 4px; align-items: center; font-size: .8rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .confirmed[data-fresh=true] { animation: tokenSaved .24s ease-out; }
+  @keyframes tokenSaved { from { transform: translateY(3px); opacity: 0; } }
+}
+.tokenExpiry { margin: 0; color: var(--bp-muted); font-size: .72rem; }
 .tickets { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--bp-line); }
 .tickets h2 { margin: 0; color: var(--bp-text); font-size: 1rem; }
-.review a:hover { color: var(--bp-cyan); }
-.review a:focus-visible { outline: 2px solid var(--bp-cyan); outline-offset: 2px; border-radius: 6px; }
 
 /* Guest */
 .signIn { display: grid; justify-items: center; gap: 10px; padding: 4px 0 0; text-align: center; }
@@ -252,7 +263,6 @@
   .buttons { gap: 8px; }
   /* One line at every width, so Pump and Collect never change size mid-round. */
   .buttons :is(.cta, .collect) { gap: 6px; padding-inline: 6px; font-size: .88rem; white-space: nowrap; }
-  .review a { width: 100%; }
 }
 @media (max-width: 480px) and (max-height: 620px) {
   .page { padding-top: 1px; }

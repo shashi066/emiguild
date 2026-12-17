@@ -1,3 +1,4 @@
+import { readForgeTokens, spendForgeToken, grantForgeCheckInToken } from './forge-tokens';
 import { validAscension, ASCENSION_TIERS, ASCENSION_SLOTS, ASCENSION_KEY, OLD_ASCENSION_KEY, DIFFICULTIES, parseAscension, type Difficulty } from './ascension-settings';
 import { drawAscension, pickAscensionArtifact, pickReforgeSlot } from './ascension';
 import { getSignalRelayPilotSecret } from './signal-relay-pilot';
@@ -531,7 +532,7 @@ export async function getArmoryState(userId: string) {
   const [, listing] = await Promise.all([ensureArmoryDefaults(), currentListing(userId)]);
   const serverNow = new Date();
   const today = getArmoryToday(serverNow);
-  const [settings, user, sets, artifacts, inventory, loadout, todayClaim, tickets, receipts] = await Promise.all([
+  const [settings, user, sets, artifacts, inventory, loadout, legacyClaim, tickets, receipts, balance] = await Promise.all([
     getSettingsMap([...ARMORY_SETTING_KEYS, MARKETPLACE_SETTING_KEYS.enabled, ASCENSION_KEY, OLD_ASCENSION_KEY]),
     prisma.user.findUnique({
       where: { id: userId },
@@ -576,6 +577,7 @@ export async function getArmoryState(userId: string) {
       ] },
       select: { operation: true, response: true, requestId: true },
     }),
+    readForgeTokens(prisma, userId, serverNow),
   ]);
 
   const saved = readThunder(receipts.find(row => row.operation === 'THUNDER_FORGE') ?? null);
@@ -587,6 +589,7 @@ export async function getArmoryState(userId: string) {
   }));
   const mode = forgeMode(ascension, activeTiers);
   const pending = saved?.round.phase === 'pending';
+  const todayClaim = saved ? saved.round.todayClaim : legacyClaim;
   const claimed = Boolean(todayClaim || saved?.round.phase === 'resolved');
   const enabled = settings.armory_enabled !== 'false';
   const equipped = {
@@ -620,13 +623,15 @@ export async function getArmoryState(userId: string) {
     forge: {
       enabled,
       unlimited,
-      thunderEnabled: pending || Boolean(!unlimited && saved && saved.version !== 2),
-      ascensionEnabled: saved && !unlimited ? saved.version === 2 : !pending && ascension.enabled,
+      ...balance,
+      lastRequestId: saved?.tokenDraw ? saved.requestId : null,
+      thunderEnabled: pending,
+      ascensionEnabled: !pending && ascension.enabled,
       round: saved?.round ?? null,
-      canForge: enabled && !pending && mode !== 'invalid' && (unlimited || !claimed),
+      canForge: enabled && !pending && mode !== 'invalid' && (unlimited || balance.tokenCount > 0),
       claimedToday: claimed,
       todayClaim,
-      reason: !enabled ? 'disabled' : pending ? 'pending' : claimed && !unlimited ? 'claimed' : mode === 'invalid' ? 'disabled' : 'ready',
+      reason: !enabled ? 'disabled' : pending ? 'pending' : mode === 'invalid' ? 'disabled' : unlimited || balance.tokenCount > 0 ? 'ready' : 'empty',
       nextResetAt: getNextIstMidnight(serverNow).toISOString(),
     },
     sets,
@@ -651,7 +656,7 @@ export function getForgeConfigurationError(config: { enabled: boolean; sets: Arr
 
 export async function getForgeAvailability(userId: string, now: Date = new Date()) {
   const today = getArmoryToday(now);
-  const [unlimited, settings, claim, sets, receipt] = await Promise.all([
+  const [unlimited, settings, claim, sets, receipt, balance] = await Promise.all([
     localForgeTesting(userId),
     getSettingsMap(['armory_enabled', ASCENSION_KEY, OLD_ASCENSION_KEY]),
     prisma.armoryDailyClaim.findUnique({ where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true } }),
@@ -660,6 +665,7 @@ export async function getForgeAvailability(userId: string, now: Date = new Date(
       select: { rarity: true, dropPercentage: true, artifacts: { where: { active: true, slotDropPercentage: { gt: 0 } }, select: { setId: true, slotType: true, slotDropPercentage: true } } },
     }),
     prisma.rewardReceipt.findUnique(thunderQuery(userId, today)),
+    readForgeTokens(prisma, userId, now),
   ]);
   const enabled = settings.armory_enabled !== 'false';
   const error = getForgeConfigurationError({ enabled, sets });
@@ -669,8 +675,8 @@ export async function getForgeAvailability(userId: string, now: Date = new Date(
   const claimed = Boolean(claim || round?.phase === 'resolved');
   const valid = forgeMode(ascension, sets) !== 'invalid';
   return {
-    canForge: !error && valid && !pending && (unlimited || !claimed),
-    pending: pending && !error, missed: round?.phase === 'resolved' && !round.selected,
+    canForge: !error && valid && !pending && (unlimited || balance.tokenCount > 0),
+    ...balance, pending: pending && !error, missed: round?.phase === 'resolved' && !round.selected,
     claimedToday: claimed, enabled, today, nextResetAt: getNextIstMidnight(now).toISOString(),
   };
 }
@@ -683,7 +689,7 @@ type ThunderRound = {
   selected: ForgeArtifact | null;
   todayClaim: { userId: string; claimDate: string; artifactId: string; artifact: ForgeArtifact } | null;
 };
-type ThunderReceipt = { round: ThunderRound; requestId?: string } & (
+type ThunderReceipt = { round: ThunderRound; requestId?: string; tokenDraw?: boolean } & (
   { version?: 1; settings: ThunderSettings; initialCards: string[] }
   | { version: 2 }
 );
@@ -718,7 +724,8 @@ function forgeMode(settings: { enabled: boolean }, sets: { rarity: string; artif
 }
 
 export async function forgeArtifact(userId: string, input: ForgeInput = { action: 'draw' }) {
-  const today = getArmoryToday();
+  const now = new Date();
+  const today = getArmoryToday(now);
   // Bind retries to the IST day shown when the player tapped Draw. The server still owns the day key.
   if (input.action === 'draw' && input.forgeDate !== undefined && input.forgeDate !== today) {
     throw new Error('FORGE_DAY_CHANGED');
@@ -729,19 +736,28 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
   const query = thunderQuery(userId, today);
 
   return armoryTransaction(async tx => {
-    const row = await tx.rewardReceipt.findUnique(query);
-    const saved = readThunder(row);
     const drawing = input.action === 'draw';
+    const requestId = input.requestId;
+    const replayKey = drawing && requestId && /^[a-zA-Z0-9_-]{1,80}$/.test(requestId)
+      ? { actorId: userId, operation: 'FORGE_DRAW', requestId } : null;
+    const [row, prior] = await Promise.all([
+      tx.rewardReceipt.findUnique(query),
+      replayKey ? tx.rewardReceipt.findUnique({
+        where: { actorId_operation_requestId: replayKey }, select: { response: true },
+      }) : null,
+    ]);
+    const result = async (round: ThunderRound, replayed: boolean) => ({
+      ...round, replayed, ...await readForgeTokens(tx, userId, now),
+    });
+    // An older retry must return its original result even after a later draw.
+    if (prior) return result(JSON.parse(prior.response), true);
+    const saved = readThunder(row);
     if (!drawing && (!saved || saved.round.roundId !== input.roundId)) throw new Error('INVALID_FORGE_ROUND');
     if (saved && (drawing
-      ? !unlimited || saved.round.phase === 'pending' || (input.requestId && input.requestId === saved.requestId)
-      : saved.round.phase === 'resolved')) return saved.round;
+      ? saved.round.phase === 'pending' || requestId === saved.requestId
+      : saved.round.phase === 'resolved')) return result(saved.round, true);
 
-    if (!unlimited && await tx.armoryDailyClaim.findUnique({
-      where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true },
-    })) throw new Error('ALREADY_FORGED');
-
-    // Keep the prior daily key so upgrades cannot grant a second draw.
+    // Legacy decisions resolve a previously committed hand without charging a token.
     const legacyHand = !drawing && saved && saved.version !== 2 ? saved : null;
     const settings = readAscension(drawing ? await tx.setting.findMany({
       where: { key: { in: [ASCENSION_KEY, OLD_ASCENSION_KEY] } }, select: { key: true, value: true },
@@ -750,13 +766,15 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
     if (mode === 'invalid') throw new Error('BAD_ASCENSION_SETTINGS');
     if (mode === 'legacy' && input.difficulty) throw new Error('INVALID_FORGE_ROUND');
     if (mode === 'ascension' && (!input.difficulty || !DIFFICULTIES.includes(input.difficulty))) throw new Error('INVALID_DIFFICULTY');
+    if (drawing && !replayKey) throw new Error('INVALID_FORGE_REQUEST');
+    const roundId = drawing ? crypto.randomUUID() : saved!.round.roundId;
+    const balance = drawing && !unlimited ? await spendForgeToken(tx, userId, now, roundId) : null;
     const outcome = legacyHand
       ? input.action === 'strike' ? strikeThunder(legacyHand.round.cards as string[], legacyHand.settings)
         : { cards: legacyHand.round.cards, rarity: legacyHand.round.rarity }
       : mode === 'legacy' ? drawForgeCards(config.sets) : drawAscension(settings, input.difficulty!);
     const { cards, rarity } = outcome;
-    const roundId = drawing ? crypto.randomUUID() : saved!.round.roundId;
-    const claimDate = unlimited ? today + ':test:' + roundId : today;
+    const claimDate = drawing ? today + (unlimited ? ':test:' : ':token:') + roundId : today;
     let selected: ForgeArtifact | null = null;
     if (rarity !== 'NONE' && rarity !== 'SHATTERED') {
       const candidates = config.sets.filter(set => set.rarity.toUpperCase() === rarity);
@@ -776,10 +794,14 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
       phase: 'resolved', canStrike: false,
       ...('multiplier' in outcome ? { targeted: true as const, difficulty: input.difficulty, multiplier: outcome.multiplier } : {}),
     };
-    if (mode === 'legacy') return round;
+    if (replayKey) {
+      await tx.rewardReceipt.create({ data: {
+        ...replayKey, fingerprint: roundId, response: JSON.stringify(round), createdAt: now,
+      } });
+    }
 
     const snapshot: ThunderReceipt = legacyHand ? { ...legacyHand, round }
-      : { version: 2, round, requestId: input.requestId };
+      : { version: 2, tokenDraw: true, round, requestId: input.requestId };
     const response = JSON.stringify(snapshot);
     if (row) {
       const updated = await tx.rewardReceipt.updateMany({ where: { id: row.id, response: row.response }, data: { response, fingerprint: roundId } });
@@ -787,7 +809,7 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
     } else {
       await tx.rewardReceipt.create({ data: { ...query.where.actorId_operation_requestId, response, fingerprint: roundId } });
     }
-    return round;
+    return balance ? { ...round, replayed: false, ...balance } : result(round, false);
   });
 }
 
@@ -922,7 +944,7 @@ export async function checkInBooking(bookingId: string, actorId?: string) {
     const updated = alreadyCheckedIn ? booking : await tx.booking.update({
       where: { id: bookingId }, data: { status: 'CHECKED_IN', checkedInAt }, include: checkInBookingInclude,
     });
-    if (!updated.userId) return { ...updated, guess36TokenGranted: false, towerTokenGranted: false, balloonTokenGranted: false };
+    if (!updated.userId) return { ...updated, guess36TokenGranted: false, towerTokenGranted: false, balloonTokenGranted: false, forgeTokenGranted: false };
 
     if (firstCheckIn) {
       await tx.guess36Token.create({ data: {
@@ -938,7 +960,8 @@ export async function checkInBooking(bookingId: string, actorId?: string) {
     if (canGrantTowerToken) await tx.towerToken.create({ data: towerToken });
 
     const balloonTokenGranted = firstCheckIn && await grantBalloonCheckInToken(tx, updated.userId, updated.id, checkedInAt);
-    return { ...updated, guess36TokenGranted: firstCheckIn, towerTokenGranted: canGrantTowerToken, balloonTokenGranted };
+    const forgeTokenGranted = firstCheckIn && await grantForgeCheckInToken(tx, updated.userId, updated.id, checkedInAt);
+    return { ...updated, guess36TokenGranted: firstCheckIn, towerTokenGranted: canGrantTowerToken, balloonTokenGranted, forgeTokenGranted };
   });
 }
 
@@ -1399,8 +1422,10 @@ export function friendlyArmoryError(error: unknown) {
     ARMORY_DISABLED: { error: 'The Armory is closed right now.', status: 403 },
     BOOKING_NOT_FOUND: { error: 'Booking not found.', status: 404 },
     ARMORY_PRISMA_CLIENT_STALE: { error: 'Artifacts needs a dev server restart after Prisma generation.', status: 500 },
+    NO_FORGE_TOKEN: { error: 'You need a Forge Token to draw.', status: 409, code: 'NO_FORGE_TOKEN' },
+    INVALID_FORGE_REQUEST: { error: 'Refresh the Forge to start a new draw.', status: 400, code: 'INVALID_FORGE_REQUEST' },
     INVALID_FORGE_ROUND: { error: 'This round has changed. Refresh your Forge.', status: 409 },
-    FORGE_DAY_CHANGED: { error: 'The daily draw reset at midnight IST. Refresh to see today’s cards.', status: 409, code: 'FORGE_DAY_CHANGED' },
+    FORGE_DAY_CHANGED: { error: 'The date changed at midnight IST. Refresh to check your Forge Tokens.', status: 409, code: 'FORGE_DAY_CHANGED' },
     ALREADY_FORGED: { error: 'You already forged an artifact today.', status: 429 },
     BAD_DROP_TOTAL: { error: 'Active drop percentages must total 100%.', status: 400 },
     BAD_ASCENSION_SETTINGS: { error: 'Check equipment probabilities and draw totals for each target.', status: 400 },
