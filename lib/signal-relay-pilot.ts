@@ -53,7 +53,3 @@ export function isSignalRelaySettlementEnabled(): boolean {
   // Existing rounds settle from their persisted state without generating a new seed.
   return hasGameDatabase();
 }
-
-export function isSignalRelayLocalAdminUnlimitedEnabled(): boolean {
-  return process.env.SIGNAL_RELAY_ADMIN_UNLIMITED === '1' && getSignalRelayPilotSecret() !== null;
-}

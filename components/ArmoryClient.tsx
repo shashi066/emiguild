@@ -480,7 +480,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           if (isForge && data.roundId) {
             const resolved = data.phase === 'resolved';
             const artifact = data.selected && (artifacts.find((item: any) => item.id === data.selected.id) ?? data.selected);
-            const canForge = resolved && (current.forge.unlimited || data.tokenCount > 0);
+            const canForge = resolved && data.tokenCount > 0;
             return {
               ...current,
               forge: {
@@ -660,7 +660,6 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           showActions={dailyActions}
           onKeep={() => {
             setDailyActions(false);
-            if (state?.forge?.unlimited) setDailyHand(undefined);
           }}
           onEquip={equipArtifact}
           thunderAction={thunderAction}
@@ -994,7 +993,6 @@ function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forgi
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   const result = useRef<HTMLDivElement>(null);
-  const unlimited = state?.forge?.unlimited;
   const claimedToday = state?.forge?.claimedToday;
   const thunder = state?.forge?.thunderEnabled;
   const round = thunder ? state.forge.round : null;
@@ -1075,7 +1073,7 @@ function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forgi
         </button>}
       </div>
       {!choosing && <small style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#aebdd6' }}>
-        {unlimited ? 'Unlimited local testing' : state.forge.nextTokenExpiresAt
+        {state.forge.nextTokenExpiresAt
           ? <>1 token per draw · <GamePlayExpiry expiresAt={state.forge.nextTokenExpiresAt} /></>
           : 'Earn a Forge Token at booking check-in.'}
       </small>}

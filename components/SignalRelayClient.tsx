@@ -56,11 +56,9 @@ const guide = [
   { title: 'Redeem your Reward Ticket', description: 'Collect to receive a Reward Ticket. Show it at the café counter before its redemption deadline.' },
 ];
 
-function BalloonPumpInfo({ testMode }: { testMode: boolean }) {
+function BalloonPumpInfo() {
   const [open, setOpen] = useState(false);
-  const steps = [testMode
-    ? { title: 'Unlimited test rounds', description: 'Retry after a pop or start a new balloon after collecting.' }
-    : { title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Explore PSVR2 opens booking in a new tab. No purchase required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
+  const steps = [{ title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Explore PSVR2 opens booking in a new tab. No purchase required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
   ...guide];
   return <>
     <InfoGuideButton ariaLabel="Balloon Pump rules" onClick={() => setOpen(true)} variant="subtle" />
@@ -179,8 +177,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
   const nextStage = state?.nextStage;
   const cleared = run?.stage ?? 0;
   const minutes = run?.returnMinutes ?? 0;
-  const testMode = state?.unlimitedAttempts === true;
-  const canStart = testMode || (state?.tokenCount ?? 0) > 0;
+  const canStart = (state?.tokenCount ?? 0) > 0;
   const unavailable = pending || !!recovery || !recoveryReady || needsRefresh;
   const lastBalanceRead = useRef(-Infinity);
   useEffect(() => {
@@ -344,9 +341,8 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
             <h1 id="balloon-title" className={`${styles.title} font-orbitron`}>Balloon Pump</h1>
           </div>
           <div className={styles.controls}>
-            {userId && state && !testMode && <GamePlayBalance game="Balloon Pump" count={state.tokenCount} />}
-            {testMode && <span className={styles.testMode} data-test-mode title="Local admin test mode allows unlimited rounds">Test</span>}
-            <BalloonPumpInfo testMode={testMode} />
+            {userId && state && <GamePlayBalance game="Balloon Pump" count={state.tokenCount} />}
+            <BalloonPumpInfo />
           </div>
         </header>
 
@@ -437,15 +433,13 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
           {olderTickets.map(ticket => <RewardTicketCard inVault key={ticket.id} ticket={getBalloonRewardTicketDisplay(ticket)} />)}
         </section>}
 
-        {!testMode && <>
-          <Suspense fallback={null}>
-            <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !state.review.claimed}
-              claimed={!!state?.review.claimed} confirmed={!!confirmedDay && confirmedDay === state?.review.date}
-              busy={claimBusy} disabled={active || (!!userId && (unavailable || !state))}
-              onClaim={() => void claimDailyToken()} />
-          </Suspense>
-          {state?.nextTokenExpiresAt && <p className={styles.tokenExpiry}><GamePlayExpiry expiresAt={state.nextTokenExpiresAt} /></p>}
-        </>}
+        <Suspense fallback={null}>
+          <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !state.review.claimed}
+            claimed={!!state?.review.claimed} confirmed={!!confirmedDay && confirmedDay === state?.review.date}
+            busy={claimBusy} disabled={active || (!!userId && (unavailable || !state))}
+            onClaim={() => void claimDailyToken()} />
+        </Suspense>
+        {state?.nextTokenExpiresAt && <p className={styles.tokenExpiry}><GamePlayExpiry expiresAt={state.nextTokenExpiresAt} /></p>}
 
         <span className="emi-sr-only" role="status">{claimBusy ? 'Claiming your Balloon Token.' : pending ? 'Checking your round.'
           : active ? `${minutes} min to collect.`

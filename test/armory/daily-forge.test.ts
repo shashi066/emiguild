@@ -255,6 +255,11 @@ test('Ascension token draws and Reforge are independent, private and replay-safe
       assert.equal((await promotion()).created, true);
       assert.equal((await promotion()).created, false);
       assert.equal((await getArmoryState(admin)).forge.tokenCount, 1);
+      await draw(admin, 'hard');
+      const spent = (await getArmoryState(admin)).forge;
+      assert.equal(spent.tokenCount, 0);
+      assert.equal(spent.canForge, false);
+      await assert.rejects(draw(admin, 'hard'), /NO_FORGE_TOKEN/);
       const before = await getArmoryState(id);
       assert.equal(before.forge.tokenCount, 5);
       assert.equal(before.forge.nextTokenExpiresAt, midnight.toISOString());

@@ -185,7 +185,6 @@ export type SignalRelayState = {
   serverNow: string;
   day: string;
   nextResetAt: string;
-  unlimitedAttempts: boolean;
   tokenCount: number;
   nextTokenExpiresAt: string | null;
   review: { claimed: boolean; date: string; nextResetAt: string; serverNow: string };

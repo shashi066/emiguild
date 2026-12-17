@@ -33,7 +33,6 @@ const env = {
   DIRECT_URL: databaseUrl,
   SIGNAL_RELAY_TEST_DATABASE_URL: databaseUrl,
   SIGNAL_RELAY_LOCAL_PILOT: '1',
-  SIGNAL_RELAY_ADMIN_UNLIMITED: (serve || browser) && process.argv.includes('--admin-unlimited') ? '1' : '0',
   SIGNAL_RELAY_PILOT_SECRET: randomBytes(32).toString('hex'),
   SIGNAL_RELAY_PLAYER_EMAIL: 'signal-player@example.test',
   SIGNAL_RELAY_PLAYER_PASSWORD: `Pilot-${randomBytes(10).toString('hex')}`,

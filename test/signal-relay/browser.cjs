@@ -394,56 +394,26 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   const start = await signIn(admin, process.env.SIGNAL_RELAY_ADMIN_EMAIL, process.env.SIGNAL_RELAY_ADMIN_PASSWORD);
   const endpoint = `${base}/api/signal-relay`;
   const preview = await (await admin.request.get(endpoint)).json();
-  assert.equal(preview.unlimitedAttempts, process.env.SIGNAL_RELAY_ADMIN_UNLIMITED === '1');
-  if (preview.unlimitedAttempts) {
-
-    await controlPumps(admin, [true, false]);
-    await start.click();
-    await admin.getByRole('button', { name: 'Collect 1 min', exact: true }).waitFor();
-    await start.click();
-    await assertStaticFocusWithoutOutline(admin, admin.getByRole('heading', { name: 'Balloon popped', exact: true }));
-    const lost = (await (await admin.request.get(endpoint)).json()).run;
-    assert.equal(lost.status, 'LOST');
-    const art = admin.locator('[data-balloon-art]');
-    assert.equal(await paintedBalloonWidth(art.locator('canvas')), 0);
-    assert.equal(await start.count(), 0);
-    await admin.getByRole('button', { name: 'Retry', exact: true }).click();
-    await admin.locator('#balloon-next-pump').filter({ hasText: /Pump for\s*1 min/ }).waitFor();
-    assert.ok(await hasIdleBalloon(art));
-    assert.ok(await paintedBalloonWidth(art.locator('canvas')) > 0);
-    assert.equal(await art.getAttribute('data-popped'), null);
-    assert.equal((await (await admin.request.get(endpoint)).json()).run.id, lost.id, 'Retry should reset the illustration before starting another round.');
-    await controlPumps(admin, [true]);
-    await start.click();
-    await admin.getByRole('button', { name: 'Collect 1 min', exact: true }).waitFor();
-    const restarted = (await (await admin.request.get(endpoint)).json()).run;
-    assert.notEqual(restarted.id, lost.id);
-    assert.equal(restarted.stage, 1);
-    console.log('Chrome verified unlimited local admin can pop, reset the balloon, and start a second round.');
-  } else {
-    assert.equal(preview.tokenCount, 0);
-    assert.equal(await start.count(), 0);
-    await checkVrLink(admin, endpoint);
-    assert.equal(await admin.locator('[data-test-mode]').count(), 0);
-    await controlPumps(admin, [true]);
-    await start.click();
-  }
+  assert.equal(preview.tokenCount, 0);
+  assert.equal(await start.count(), 0);
+  await checkVrLink(admin, endpoint);
+  assert.equal(await admin.locator('[data-test-mode]').count(), 0);
+  await controlPumps(admin, [true]);
+  await start.click();
   await admin.getByRole('button', { name: 'Collect 1 min', exact: true }).click();
   await admin.getByRole('heading', { name: '1 min collected' }).waitFor();
   assert.equal(await admin.locator('[data-sealed]').count(), 1);
-  if (!preview.unlimitedAttempts) {
-    const used = await (await admin.request.get(endpoint)).json();
-    assert.equal(used.dailyAttempt, 'used');
-    assert.equal(await admin.getByRole('button', { name: /^(Retry|New balloon)$/ }).count(), 0);
+  const used = await (await admin.request.get(endpoint)).json();
+  assert.equal(used.dailyAttempt, 'used');
+  assert.equal(await admin.getByRole('button', { name: /^(Retry|New balloon)$/ }).count(), 0);
 
-    const secondAttempt = await admin.request.post(endpoint, {
-      data: { action: 'start', requestId: randomUUID(), commitment: used.commitment, clientSeed: 'b'.repeat(64) },
-      headers: { Origin: base },
-    });
-    assert.equal(secondAttempt.status(), 409);
-    assert.equal((await secondAttempt.json()).code, 'NO_TOKEN');
-    console.log('Chrome verified standard admin needs a daily token and cannot reuse it after collecting.');
-  }
+  const secondAttempt = await admin.request.post(endpoint, {
+    data: { action: 'start', requestId: randomUUID(), commitment: used.commitment, clientSeed: 'b'.repeat(64) },
+    headers: { Origin: base },
+  });
+  assert.equal(secondAttempt.status(), 409);
+  assert.equal((await secondAttempt.json()).code, 'NO_TOKEN');
+  console.log('Chrome verified standard admin needs a daily token and cannot reuse it after collecting.');
 
   const email = 'signal-zero-balance@example.test';
   const lookup = `${base}/api/admin/armory/tickets?q=${encodeURIComponent(email)}`;

@@ -71,7 +71,7 @@ function Hand({ round, moving }: { round?: Deal; moving: boolean }) {
 
 type PanelProps = {
   inventory: { quantity: number; artifact: { slotType: string; set: { rarity: string } } }[];
-  forge: { round?: Deal; unlimited: boolean; canForge: boolean; tokenCount: number; nextTokenExpiresAt: string | null };
+  forge: { round?: Deal; canForge: boolean; tokenCount: number; nextTokenExpiresAt: string | null };
   deal?: Deal; saving: boolean; forging: boolean; showActions: boolean;
   fusion: ReactNode; onForge: (difficulty: Difficulty) => void;
   onKeep: () => void; onEquip: (artifact: any) => Promise<boolean>; onGuide: () => void;
@@ -139,7 +139,7 @@ export function Ascension({ forge, inventory, deal, saving, forging, showActions
         </button>}
     </div>
     <small className={s.tokenHint}>
-      {forge.unlimited ? 'Unlimited local testing' : forge.nextTokenExpiresAt
+      {forge.nextTokenExpiresAt
         ? <>1 token per draw · <GamePlayExpiry expiresAt={forge.nextTokenExpiresAt} /></>
         : 'Earn a Forge Token at booking check-in.'}
     </small>

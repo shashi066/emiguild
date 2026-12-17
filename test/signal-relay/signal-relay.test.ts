@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { getSignalRelayState, playSignalRelay, grantSignalRelayReviewToken, signalRelayActionSchema, SIGNAL_RELAY_TICKET_SOURCE } from '../../lib/signal-relay';
 import {
   getSignalRelayPilotSecret, getSignalRelaySecret, isSignalRelayEnabled,
-  isSignalRelayLocalAdminUnlimitedEnabled, isSignalRelaySettlementEnabled,
+  isSignalRelaySettlementEnabled,
 } from '../../lib/signal-relay-pilot';
 import {
   SIGNAL_RELAY_MAX_VERSION, SIGNAL_RELAY_RULES, SIGNAL_RELAY_RULES_V1, SIGNAL_RELAY_RULES_V2,
@@ -83,10 +83,9 @@ test('production uses the existing app secret without Balloon settings or unlimi
   const original = process.env;
   try {
     const key = randomUUID();
-    process.env = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/game', AUTH_SECRET: key, SIGNAL_RELAY_ADMIN_UNLIMITED: '1' };
+    process.env = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/game', AUTH_SECRET: key };
     assert.equal(getSignalRelayPilotSecret(), null);
     assert.equal(isSignalRelayEnabled(), true);
-    assert.equal(isSignalRelayLocalAdminUnlimitedEnabled(), false);
     const derived = getSignalRelaySecret();
     assert.match(derived ?? '', /^[a-f0-9]{64}$/);
     assert.equal(getSignalRelaySecret(), derived);
@@ -394,24 +393,20 @@ test('obsolete private feedback retries do not grant tokens', async () => {
   assert.equal(await prisma.rewardReceipt.count({ where: { actorId: player.id } }), 0);
 });
 
-test('unlimited test rounds remain isolated to opted-in local administrators', async () => {
-  const original = process.env.SIGNAL_RELAY_ADMIN_UNLIMITED;
+test('local admins spend a real Balloon token even with the obsolete test flag', async () => {
+  const original = process.env;
   try {
-    process.env.SIGNAL_RELAY_ADMIN_UNLIMITED = '1';
+    process.env = { ...original, SIGNAL_RELAY_ADMIN_UNLIMITED: '1' };
     const admin = await member('ADMIN');
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const state = await playSignalRelay(admin.id, await firstAction(admin.id, [true]), clock);
-      assert.equal(state.unlimitedAttempts, true);
-      assert.ok(state.run);
-      await playSignalRelay(admin.id, step(state.run, 'collect'), clock);
-    }
-    const player = await member();
-    await assert.rejects(playSignalRelay(player.id, await firstAction(player.id, [true]), clock), { code: 'NO_TOKEN' });
-    assert.equal(await prisma.rewardReceipt.count({ where: { actorId: admin.id, operation: 'SIGNAL_RELAY_REVIEW' } }), 0);
-  } finally {
-    if (original === undefined) delete process.env.SIGNAL_RELAY_ADMIN_UNLIMITED;
-    else process.env.SIGNAL_RELAY_ADMIN_UNLIMITED = original;
-  }
+    const start = async () => playSignalRelay(admin.id, await firstAction(admin.id, [true]), clock);
+    await assert.rejects(start(), { code: 'NO_TOKEN' });
+    assert.equal((await unlock(admin.id)).tokenCount, 1);
+    const state = await start();
+    assert.ok(state.run);
+    assert.equal(state.tokenCount, 0);
+    await playSignalRelay(admin.id, step(state.run, 'collect'), clock);
+    await assert.rejects(start(), { code: 'NO_TOKEN' });
+  } finally { process.env = original; }
 });
 
 test('current odds and incremental totals remain exact with safe integer bounds', () => {
