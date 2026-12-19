@@ -30,10 +30,15 @@ export function ForgeTokenGrants({ enabled }: { enabled: boolean }) {
   return <TokenGrants game="Forge" enabled={enabled} />;
 }
 
-function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge'; enabled: boolean }) {
+export function BalloonPromotion() {
+  return <TokenGrants game="Balloon Pump" enabled />;
+}
+
+function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge' | 'Balloon Pump'; enabled: boolean }) {
   const forge = game === 'Forge';
-  const grantUrl = forge ? forgeUrl : '/api/admin/guess-36/tokens';
-  const scope = forge ? 'forge' : 'guess36';
+  const balloon = game === 'Balloon Pump';
+  const grantUrl = balloon ? '/api/admin/balloon-pump/tokens' : forge ? forgeUrl : '/api/admin/guess-36/tokens';
+  const scope = balloon ? 'balloon' : forge ? 'forge' : 'guess36';
   const [query, setQuery] = useState('');
   const [recipient, setRecipient] = useState<Guess36TokenRecipient | null>(null);
   const [quantity, setQuantity] = useState('1');
@@ -160,7 +165,7 @@ function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge'; enabled: b
   return <section className={styles.grants} aria-labelledby={`${scope}-grants-title`}>
     <h2 id={`${scope}-grants-title`}><Coins size={18} aria-hidden="true" /> {game} tokens</h2>
     <p>Each token starts one {forge ? 'draw' : 'run'} and is valid through the end of the next IST day.</p>
-    <form className={styles.grantForm} onSubmit={event => { event.preventDefault(); void grantManual(); }}>
+    {!balloon && <form className={styles.grantForm} onSubmit={event => { event.preventDefault(); void grantManual(); }}>
       <div className={styles.recipientField}>
         {recipient ? <span className={styles.fieldLabel}>Account</span> : <label htmlFor={`${scope}-token-recipient`}>Account</label>}
         {recipient ? <div className={styles.selectedRecipient}>
@@ -188,7 +193,7 @@ function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge'; enabled: b
       <button type="submit" className="btn btn-primary" disabled={!recipient || !validQuantity || !!action}>
         {action === 'manual' ? 'Granting…' : validQuantity ? `Grant ${tokenCount(amount)}` : 'Grant tokens'}
       </button>
-    </form>
+    </form>}
     {forge && recipient && <ForgeHistory key={recipient.id + ':' + historyRevision} userId={recipient.id} />}
     <div className={styles.promotion}>
       <Megaphone size={18} aria-hidden="true" />

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { BalloonPromotion } from '@/components/admin/Guess36TokenGrants';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { formatRewardTicketExpiry, getArtifactRewardTicketDisplay } from '@/lib/reward-ticket';
 
@@ -75,7 +76,9 @@ export default function BalloonTickets() {
   }
 
   return <section style={{ maxWidth: 560, display: 'grid', gap: 18, overflowWrap: 'anywhere' }}>
-    <h1>Balloon Pump tickets</h1>
+    <h1>Balloon Pump</h1>
+    <BalloonPromotion />
+    <h2>Redeem tickets</h2>
     <form onSubmit={lookup} style={{ display: 'grid', gap: 10, minWidth: 0 }}>
       <label htmlFor="pump-player">Player name or email</label>
       <input id="pump-player" className="form-input" placeholder="Enter at least 2 characters" autoComplete="off" spellCheck={false}

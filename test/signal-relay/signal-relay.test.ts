@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
-import { getSignalRelayState, playSignalRelay, grantSignalRelayReviewToken, signalRelayActionSchema, SIGNAL_RELAY_TICKET_SOURCE } from '../../lib/signal-relay';
+import { getBalloonPromotionPreview, grantPromotionalBalloonTokens, getSignalRelayState, playSignalRelay, grantSignalRelayReviewToken, signalRelayActionSchema, SIGNAL_RELAY_TICKET_SOURCE } from '../../lib/signal-relay';
 import {
   getSignalRelayPilotSecret, getSignalRelaySecret, isSignalRelayEnabled,
   isSignalRelaySettlementEnabled,
@@ -438,3 +438,29 @@ for (const rules of [SIGNAL_RELAY_RULES_V1, SIGNAL_RELAY_RULES_V2, SIGNAL_RELAY_
     assert.equal(collected.run.proof.version, rules.version);
   });
 }
+
+test('Balloon promotion reaches players once, shows on Home and spends before later bonuses', async () => {
+  const player = await member();
+  const other = await member();
+  const admin = await member('ADMIN');
+  const id = randomUUID();
+  const preview = await getBalloonPromotionPreview(now);
+  assert.ok(preview.enabled);
+  assert.equal(preview.expiresAt, expiresAt);
+  await assert.rejects(grantPromotionalBalloonTokens(id, player.id, now), /Forbidden/);
+  const grant = () => grantPromotionalBalloonTokens(id, admin.id, now);
+  const results = await Promise.all([grant(), grant()]);
+  assert.equal(results.filter(r => r.created).length, 1);
+  assert.equal(results[0].recipientCount, preview.recipientCount);
+  assert.equal((await getSignalRelayState(admin.id, now)).tokenCount, 0);
+  assert.equal((await getSignalRelayState(other.id, now)).tokenCount, 1);
+  assert.equal((await getBalloonPrompt(player.id, now)).balloon, true);
+  assert.equal((await getBalloonPrompt(other.id, new Date(expiresAt))).balloon, false);
+  const tomorrow = new Date(settlesAt);
+  assert.equal((await unlock(player.id, tomorrow)).tokenCount, 2);
+  const result = await playSignalRelay(player.id, await firstAction(player.id, [false], tomorrow), () => tomorrow);
+  assert.equal(result.tokenCount, 1);
+  assert.equal((await getSignalRelayState(player.id, new Date(expiresAt))).tokenCount, 1);
+  assert.equal((await grant()).created, false);
+  assert.equal((await getSignalRelayState(player.id, tomorrow)).tokenCount, 1);
+});

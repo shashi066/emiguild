@@ -1153,6 +1153,10 @@ input.form-input[type="time"]:focus {
 
 .home-game-prompts a[href="/tower"] { --game-accent: #c5a5ff; }
 .home-game-prompts a[href="/balloon-pump"] { --game-accent: #ff8886; }
+.home-game-prompts a[href="/armory"] { --game-accent: #ffd166; }
+@media (max-width: 380px) {
+  .home-game-prompts:has(> a:nth-of-type(4)) > a { flex-basis: calc(50% - 4px); }
+}
 .home-game-prompts svg { color: var(--game-accent); }
 .home-game-prompts a[data-resume] { border-color: #56e5fc; }
 .home-game-prompts small {

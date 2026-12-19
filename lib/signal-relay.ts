@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { Prisma, SignalRelayRun } from '@prisma/client';
 import { z } from 'zod';
 import { getIstDateKey, getNextIstMidnight } from './armory-clock';
-import { receiptResult, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
+import { fingerprint, receipt, receiptResult, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
 import { prisma } from './prisma';
 import { getSignalRelaySecret, isSignalRelayEnabled, isSignalRelaySettlementEnabled } from './signal-relay-pilot';
 import {
@@ -16,6 +16,9 @@ const PLAY_OPERATION = 'SIGNAL_RELAY';
 const ATTEMPT_OPERATION = 'SIGNAL_RELAY_ATTEMPT';
 const REVIEW_OPERATION = 'SIGNAL_RELAY_REVIEW';
 const CHECK_IN_OPERATION = 'SIGNAL_RELAY_CHECK_IN';
+const PROMOTION = 'BALLOON_PROMOTION';
+const PROMO_GRANT = 'BALLOON_PROMO_GRANT';
+const promoPrefix = (day: string) => 'balloon-promo-' + day + '-';
 const TOKEN_OPERATION = 'SIGNAL_RELAY_TOKEN';
 const dailyAttemptKey = (day: string) => `balloon_bonus_${day}`;
 const reviewKey = (day: string) => `balloon_review_${day}`;
@@ -30,6 +33,34 @@ export async function grantBalloonCheckInToken(tx: Prisma.TransactionClient, use
   const key = checkInPrefix(getIstDateKey(checkedInAt)) + bookingId;
   await saveReceipt(tx, userId, CHECK_IN_OPERATION, key, { bookingId }, { expiresAt: rewardExpiry(checkedInAt).toISOString() });
   return true;
+}
+
+export async function getBalloonPromotionPreview(now = new Date()) {
+  const recipientCount = await prisma.user.count({ where: { role: 'USER' } });
+  return { enabled: isSignalRelayEnabled(), recipientCount, expiresAt: rewardExpiry(now).toISOString() };
+}
+
+export async function grantPromotionalBalloonTokens(requestId: string, adminId: string, now = new Date()) {
+  return rewardTransaction(async tx => {
+    await requireCurrentUser(adminId, tx, true);
+    const previous = await receipt<{ recipientCount: number; expiresAt: string }>(tx, adminId, PROMOTION, requestId, {});
+    if (previous) return { ...previous, created: false };
+    if (!isSignalRelayEnabled()) throw new RewardError('PAUSED', 'Balloon Pump is unavailable.', 403);
+    const users = await tx.user.findMany({ where: { role: 'USER' }, select: { id: true } });
+    if (!users.length) throw new RewardError('NO_RECIPIENTS', 'No eligible players.', 409);
+    const expiresAt = rewardExpiry(now).toISOString();
+    const ref = fingerprint([adminId, requestId]);
+    const grant = {
+      operation: PROMO_GRANT, requestId: promoPrefix(getIstDateKey(now)) + ref,
+      fingerprint: ref, response: JSON.stringify({ expiresAt, adminId }), createdAt: now,
+    };
+    const { count: recipientCount } = await tx.rewardReceipt.createMany({
+      data: users.map(({ id }) => ({ ...grant, actorId: id })),
+    });
+    const result = { recipientCount, expiresAt };
+    await saveReceipt(tx, adminId, PROMOTION, requestId, {}, result);
+    return { ...result, created: true };
+  });
 }
 
 const actionFields = {
@@ -84,6 +115,9 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
       ...[previousDay, day].map(date => ({
         operation: { in: [CHECK_IN_OPERATION, TOKEN_OPERATION] }, requestId: { startsWith: checkInPrefix(date) },
       })),
+      ...[previousDay, day].map(date => ({
+        operation: { in: [PROMO_GRANT, TOKEN_OPERATION] }, requestId: { startsWith: promoPrefix(date) },
+      })),
       // The action receipt and token ledger share the same actor and transaction snapshot.
       ...(action ? [{ operation: PLAY_OPERATION, requestId: requestIdSchema.parse(action.requestId) }] : []),
       { operation: ATTEMPT_OPERATION, requestId: { in: attemptsToday } },
@@ -93,7 +127,7 @@ async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, u
   const replay = action ? receiptResult<{ runId: string | null }>(rows.find(row => row.operation === PLAY_OPERATION), action) : null;
   const hasDailyAttempt = rows.some(row => row.operation === ATTEMPT_OPERATION && row.requestId === dailyAttemptKey(day));
   const used = new Set(rows.filter(row => row.operation === TOKEN_OPERATION).map(row => row.requestId));
-  const tokens = rows.filter(row => (row.operation === REVIEW_OPERATION || row.operation === CHECK_IN_OPERATION) && !used.has(row.requestId))
+  const tokens = rows.filter(row => (row.operation === REVIEW_OPERATION || row.operation === CHECK_IN_OPERATION || row.operation === PROMO_GRANT) && !used.has(row.requestId))
     .map(row => ({ key: row.requestId, earnedAt: row.createdAt.getTime(), expiresAt: (JSON.parse(row.response) as { expiresAt: string }).expiresAt }))
     .filter(token => Date.parse(token.expiresAt) > now.getTime())
     .sort((left, right) => left.expiresAt.localeCompare(right.expiresAt) || left.earnedAt - right.earnedAt || left.key.localeCompare(right.key));
