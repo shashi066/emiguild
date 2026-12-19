@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
-import { getBalloonPromotionPreview, grantPromotionalBalloonTokens, getSignalRelayState, playSignalRelay, grantSignalRelayReviewToken, signalRelayActionSchema, SIGNAL_RELAY_TICKET_SOURCE } from '../../lib/signal-relay';
+import { getBalloonPromotionPreview, grantBalloonCheckInToken, grantPromotionalBalloonTokens, isBalloonPumpOpen, getSignalRelayState, playSignalRelay, grantSignalRelayReviewToken, signalRelayActionSchema, SIGNAL_RELAY_TICKET_SOURCE } from '../../lib/signal-relay';
 import {
-  getSignalRelayPilotSecret, getSignalRelaySecret, isSignalRelayEnabled,
+  BALLOON_PUMP_ENABLED_KEY, getSignalRelayPilotSecret, getSignalRelaySecret, isSignalRelayEnabled,
   isSignalRelaySettlementEnabled,
 } from '../../lib/signal-relay-pilot';
 import {
@@ -463,4 +463,43 @@ test('Balloon promotion reaches players once, shows on Home and spends before la
   assert.equal((await getSignalRelayState(player.id, new Date(expiresAt))).tokenCount, 1);
   assert.equal((await grant()).created, false);
   assert.equal((await getSignalRelayState(player.id, tomorrow)).tokenCount, 1);
+});
+
+test('an admin pause stops new rounds and token grants while an open round can still be collected', async () => {
+  const setEnabled = (value: string) => prisma.setting.upsert({
+    where: { key: BALLOON_PUMP_ENABLED_KEY }, create: { key: BALLOON_PUMP_ENABLED_KEY, value }, update: { value },
+  });
+  const player = await member();
+  const admin = await member('ADMIN');
+  await unlock(player.id);
+  assert.equal(await prisma.$transaction(tx => grantBalloonCheckInToken(tx, player.id, randomUUID(), now)), true);
+  const started = await playSignalRelay(player.id, await firstAction(player.id, [true]), clock);
+  assert.equal(started.run?.status, 'ACTIVE');
+  assert.equal(started.tokenCount, 1);
+  try {
+    await setEnabled('false');
+    assert.equal(await isBalloonPumpOpen(), false);
+    assert.equal((await getSignalRelayState(player.id, now)).paused, true);
+    assert.equal(await prisma.$transaction(tx => grantBalloonCheckInToken(tx, player.id, randomUUID(), now)), false);
+    assert.equal((await unlock(player.id)).review.claimed, true);
+    const fresh = await member();
+    await assert.rejects(unlock(fresh.id), { code: 'PAUSED' });
+    assert.equal((await getSignalRelayState(fresh.id, now)).tokenCount, 0);
+    await assert.rejects(grantPromotionalBalloonTokens(randomUUID(), admin.id, now), { code: 'PAUSED' });
+    assert.equal((await getBalloonPromotionPreview(now)).enabled, false);
+    assert.deepEqual(await getBalloonPrompt(player.id, now), { balloon: true, balloonActive: true });
+    const kept = await playSignalRelay(player.id, step(started.run, 'collect'), clock);
+    assert.equal(kept.run?.status, 'KEPT');
+    assert.ok(kept.run.ticket);
+    assert.deepEqual(await getBalloonPrompt(player.id, now), { balloon: false, balloonActive: false });
+    await assert.rejects(playSignalRelay(player.id, await firstAction(player.id, [true]), clock), { code: 'PAUSED' });
+    assert.equal((await getSignalRelayState(player.id, now)).tokenCount, 1);
+    await setEnabled('true');
+    assert.equal(await isBalloonPumpOpen(), true);
+  } finally {
+    await prisma.setting.deleteMany({ where: { key: BALLOON_PUMP_ENABLED_KEY } });
+  }
+  const resumed = await getSignalRelayState(player.id, now);
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.tokenCount, 1);
 });

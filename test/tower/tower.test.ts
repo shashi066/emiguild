@@ -867,6 +867,9 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
   } finally {
     await updateTowerAdminConfig({ enabled: true, rewards: DEFAULT_TOWER_REWARDS, runDurationSeconds: 120, redCardsPerFloor: DEFAULT_TOWER_RED_CARDS_PER_FLOOR });
     await prisma.station.delete({ where: { id: station.id } });
-    await prisma.user.deleteMany({ where: { id: { in: [...users.map((user) => user.id), admin.id] } } });
+    const testUserIds = [...users.map((user) => user.id), admin.id];
+    // Check-in now also records Forge and Balloon token grants as receipts, which restrict user deletion.
+    await prisma.rewardReceipt.deleteMany({ where: { actorId: { in: testUserIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: testUserIds } } });
   }
 });

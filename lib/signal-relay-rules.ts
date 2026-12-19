@@ -183,6 +183,8 @@ export type SignalRelayRunView = {
 
 export type SignalRelayState = {
   serverNow: string;
+  /** New rounds and token claims are paused by an admin; an open round can still finish. */
+  paused?: boolean;
   day: string;
   nextResetAt: string;
   tokenCount: number;

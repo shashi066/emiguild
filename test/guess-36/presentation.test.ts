@@ -128,7 +128,7 @@ test('Guess 36 and Tower share reward presentation without changing Tower origin
     assert.equal(tower.origin, 'Tower of Rewards');
     assert.equal(guess.kind, kind);
     assert.equal(guess.description, 'Stored reward name');
-    assert.match(guess.expiry, /7 Sept?, 12:00 am/);
+    assert.match(guess.expiry, /6 Sept?, 11:59 pm/);
   }
   const pass = getGuess36RewardTicketDisplay({ ...common, reward: { type: 'PASS', name: 'Weekend Hero Pass' } });
   assert.equal(pass.kind, 'pass');

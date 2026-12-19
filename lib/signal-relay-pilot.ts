@@ -4,6 +4,9 @@ import { basename, dirname, isAbsolute, resolve } from 'node:path';
 
 const secretPattern = /^[a-f0-9]{64}$/;
 
+/** Admin pause switch. A missing value keeps Balloon Pump open; only 'false' pauses it. */
+export const BALLOON_PUMP_ENABLED_KEY = 'balloon_pump_enabled';
+
 export function getSignalRelayPilotSecret(): string | null {
   if (process.env.NODE_ENV !== 'development' || process.env.SIGNAL_RELAY_LOCAL_PILOT !== '1') return null;
 

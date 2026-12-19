@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { BalloonPromotion } from '@/components/admin/Guess36TokenGrants';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { formatRewardTicketExpiry, getArtifactRewardTicketDisplay } from '@/lib/reward-ticket';
@@ -16,6 +16,53 @@ type Ticket = {
 };
 
 const endpoint = '/api/admin/armory/tickets';
+
+function BalloonPumpSwitch() {
+  const [status, setStatus] = useState<{ configured: boolean; enabled: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetch('/api/admin/balloon-pump', { cache: 'no-store', signal: AbortSignal.timeout(20_000) })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        setStatus(data);
+      })
+      .catch(() => setError('Could not load Balloon Pump status.'));
+  }, []);
+
+  async function toggle() {
+    if (!status || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/admin/balloon-pump', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !status.enabled }), signal: AbortSignal.timeout(20_000),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setStatus(data);
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : 'Could not change Balloon Pump. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!status) return error ? <p role="alert" className="alert alert-error">{error}</p> : null;
+  if (!status.configured) return <p>Balloon Pump is not configured on this server.</p>;
+  return <div className="card" style={{ padding: 18, display: 'grid', gap: 10 }}>
+    <p role="status"><strong>{status.enabled ? 'Open' : 'Paused'}</strong> · {status.enabled
+      ? 'Players can start rounds, claim the daily token and earn check-in tokens.'
+      : 'No new rounds, daily tokens, check-in tokens or promotional grants. Open rounds can still be collected.'}</p>
+    <button className={status.enabled ? 'btn btn-secondary' : 'btn btn-primary'} disabled={busy} onClick={toggle}>
+      {busy ? 'Saving…' : status.enabled ? 'Pause Balloon Pump' : 'Resume Balloon Pump'}
+    </button>
+    {error && <p role="alert" className="alert alert-error">{error}</p>}
+  </div>;
+}
 
 export default function BalloonTickets() {
   const [query, setQuery] = useState('');
@@ -77,6 +124,7 @@ export default function BalloonTickets() {
 
   return <section style={{ maxWidth: 560, display: 'grid', gap: 18, overflowWrap: 'anywhere' }}>
     <h1>Balloon Pump</h1>
+    <BalloonPumpSwitch />
     <BalloonPromotion />
     <h2>Redeem tickets</h2>
     <form onSubmit={lookup} style={{ display: 'grid', gap: 10, minWidth: 0 }}>

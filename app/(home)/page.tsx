@@ -11,7 +11,7 @@ import { passSalesAvailable } from '@/lib/pass-payments/checkout';
 import { HOME_POPUP_SETTING_KEY, parseHomePopup, popupActionHref, resolveHomePopup } from '@/lib/home-popup';
 import { customerFeatureForHref } from '@/lib/customer-feature-visibility';
 import { getCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
-import { isSignalRelayEnabled } from '@/lib/signal-relay-pilot';
+import { BALLOON_PUMP_ENABLED_KEY, isSignalRelayEnabled } from '@/lib/signal-relay-pilot';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { walkInRateFor } from '@/lib/pass-offers';
 import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
@@ -137,10 +137,11 @@ export default async function HomePage() {
   const homeSettingsPromise = prisma.setting.findMany({
     where: { key: { in: [
       'show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled',
-      'tower_enabled', 'armory_enabled', 'guess_36_mines_enabled', HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
+      'tower_enabled', 'armory_enabled', 'guess_36_mines_enabled', BALLOON_PUMP_ENABLED_KEY, HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
     ] } },
     select: { key: true, value: true },
   }).then(rows => Object.fromEntries(rows.map(({ key, value }) => [key, value])));
+  const balloonListedPromise = homeSettingsPromise.then(settings => isSignalRelayEnabled() && settings[BALLOON_PUMP_ENABLED_KEY] !== 'false');
   const towerPromptPromise = sessionPromise.then((currentSession) => (
     currentSession?.user?.id ? getTowerHomePrompt(currentSession.user.id, now) : null
   )).catch((error) => {
@@ -151,6 +152,7 @@ export default async function HomePage() {
     currentSession?.user?.id ? getExtraGamePrompts(
       currentSession.user.id, now, homeSettingsPromise.then(settings => settings.guess_36_mines_enabled === 'true'),
       homeSettingsPromise.then(settings => settings.armory_enabled !== 'false'),
+      balloonListedPromise,
     ) : null
   )).catch((error) => {
     console.error('Game homepage prompts failed:', error);
@@ -176,6 +178,7 @@ export default async function HomePage() {
     getCustomerFeatureVisibility(),
   ]);
   const towerPrompt = homeSettingsMap.tower_enabled === 'false' ? null : availableTowerPrompt;
+  const balloonListed = await balloonListedPromise;
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);
   const dailyDeal = pricing?.deal ?? null;
@@ -272,7 +275,7 @@ export default async function HomePage() {
               walkInRate={dailyDeal && pricing ? walkInRateFor(dailyDeal.offer, pricing.rates) : null}
               purchaseMode={salesAvailable ? (session?.user?.id ? 'signed-in' : 'guest') : undefined} />} />
 
-            <SideQuestShowcase signalRelayPilot={isSignalRelayEnabled()} />
+            <SideQuestShowcase signalRelayPilot={balloonListed} />
 
             <div className="hero-stats">
               <div>

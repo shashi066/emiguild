@@ -10,7 +10,7 @@ import { canUseAssistant } from '@/lib/assistant/access';
 import { EmiAssistant } from '@/components/assistant/EmiAssistant';
 import type { CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 import { getCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
-import { isSignalRelayEnabled } from '@/lib/signal-relay-pilot';
+import { isBalloonPumpListed } from '@/lib/balloon-pump-server';
 
 export const metadata: Metadata = {
   title: {
@@ -57,14 +57,14 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const [session, visibility] = await Promise.all([auth(), getCustomerFeatureVisibility()]);
+  const [session, visibility, balloonListed] = await Promise.all([auth(), getCustomerFeatureVisibility(), isBalloonPumpListed()]);
 
   return (
     <html lang="en">
       <body>
         <SessionProvider session={session}>
           <HomeEntryProvider>
-            <div data-site-chrome="header"><Navbar visibility={visibility} signalRelayPilot={isSignalRelayEnabled()} /></div>
+            <div data-site-chrome="header"><Navbar visibility={visibility} signalRelayPilot={balloonListed} /></div>
             <ActivityTracker />
             <main>{children}</main>
             <div data-site-chrome="assistant">

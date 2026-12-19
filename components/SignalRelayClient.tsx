@@ -177,7 +177,8 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
   const nextStage = state?.nextStage;
   const cleared = run?.stage ?? 0;
   const minutes = run?.returnMinutes ?? 0;
-  const canStart = (state?.tokenCount ?? 0) > 0;
+  const paused = !!state?.paused;
+  const canStart = !paused && (state?.tokenCount ?? 0) > 0;
   const unavailable = pending || !!recovery || !recoveryReady || needsRefresh;
   const lastBalanceRead = useRef(-Infinity);
   useEffect(() => {
@@ -194,7 +195,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
       document.removeEventListener('visibilitychange', onReturn);
     };
   }, [userId, state, active, canStart, unavailable]);
-  const checkInHint = <div className={styles.checkInHint}>+1 token per booking check-in</div>;
+  const checkInHint = <div className={styles.checkInHint}>{paused ? 'Balloon Pump is paused. No new balloons or tokens for now.' : '+1 token per booking check-in'}</div>;
   const freshPop = popped && impact.kind === 'pop';
   const lostMinutes = popped && run.proof ? getSignalRelayStage(run.proof.rules, cleared)?.returnMinutes ?? 0 : 0;
   const lossMessage = lostMinutes ? `${lostMinutes} min lost this round.` : 'No minutes collected.';
@@ -207,7 +208,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
     && ticket.id !== run?.ticket?.id && Date.parse(ticket.expiresAt) > Date.parse(state?.serverNow ?? ''));
 
   async function claimDailyToken() {
-    if (!userId || !state || active || unavailable || state.review.claimed || inFlight.current) return;
+    if (!userId || !state || active || unavailable || state.paused || state.review.claimed || inFlight.current) return;
     inFlight.current = true;
     setClaimBusy(true);
     setPending(true);
@@ -434,7 +435,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
         </section>}
 
         <Suspense fallback={null}>
-          <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !state.review.claimed}
+          <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !paused && !state.review.claimed}
             claimed={!!state?.review.claimed} confirmed={!!confirmedDay && confirmedDay === state?.review.date}
             busy={claimBusy} disabled={active || (!!userId && (unavailable || !state))}
             onClaim={() => void claimDailyToken()} />

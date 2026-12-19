@@ -42,6 +42,20 @@ function numberValue(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const IST_OFFSET_MS = 330 * 60_000;
+const DAY_MS = 86_400_000;
+
+/** Tickets end at an exclusive IST midnight. Return the last valid moment, so a ticket that
+ * ends at 21 Dec 12:00 am reads as valid through 20 Dec 11:59 pm. */
+export function getRewardTicketLastValidAt(expiresAt: string | Date) {
+  const end = new Date(expiresAt).getTime();
+  return new Date((end + IST_OFFSET_MS) % DAY_MS === 0 ? end - 1 : end);
+}
+
+export function formatRewardTicketDeadline(expiresAt: string | Date) {
+  return formatRewardTicketExpiry(getRewardTicketLastValidAt(expiresAt).toISOString());
+}
+
 export function formatRewardTicketExpiry(value: string) {
   return new Date(value).toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -60,7 +74,7 @@ export function getArtifactRewardTicketDisplay(ticket: ArtifactTicket): RewardTi
     description: typeof reward.description === 'string' ? reward.description : 'Artifact reward ticket',
     origin: ticket.source === 'SIGNAL_RELAY' ? 'Balloon Pump' : ticket.set?.name ?? (typeof reward.setName === 'string' ? reward.setName : 'Artifact Set'),
     expiry: ticket.source === 'SIGNAL_RELAY' && ticket.expiresAt
-      ? `Valid until ${formatRewardTicketExpiry(new Date(ticket.expiresAt).toISOString())}` : 'Expires end of today',
+      ? `Valid until ${formatRewardTicketDeadline(ticket.expiresAt)}` : 'Expires end of today',
   };
 
   if (type === 'PERCENT_DISCOUNT') return { ...base, kind: 'discount', label: 'Booking Discount', value: `${numberValue(reward.discountPercentage)}%` };
@@ -78,7 +92,7 @@ function getNormalizedRewardTicketDisplay(ticket: NormalizedRewardTicket, origin
     id: ticket.id,
     description: reward.name,
     origin,
-    expiry: `Valid until ${formatRewardTicketExpiry(ticket.expiresAt)}`,
+    expiry: `Valid until ${formatRewardTicketDeadline(ticket.expiresAt)}`,
   };
 
   if (reward.type === 'DISCOUNT') return { ...base, kind: 'discount', label: 'Booking Discount', value: `${reward.value ?? 0}%` };
@@ -116,6 +130,6 @@ export function getExpeditionRewardTicketDisplay(ticket: NormalizedRewardTicket)
   return {
     ...display,
     ...(bronze ? { label: 'Bronze Pass', value: '10 hours' } : {}),
-    expiry: `Redeem by ${formatRewardTicketExpiry(new Date(Date.parse(ticket.expiresAt) - 1).toISOString())} IST`,
+    expiry: `Redeem by ${formatRewardTicketDeadline(ticket.expiresAt)} IST`,
   };
 }

@@ -420,7 +420,24 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   const redeem = `${base}/api/admin/armory/tickets/${ticket.id}/redeem`;
   assert.equal((await player.request.get(lookup)).status(), 403);
   assert.equal((await player.request.post(redeem, { headers: { Origin: base } })).status(), 403);
+  // The pause switch: admin-only, blocks new rounds for players, and the generic settings editor cannot set it.
+  // Calling the route first also compiles it, so the dev server does not reload the page mid-search.
+  const pumpSwitch = `${base}/api/admin/balloon-pump`;
+  assert.equal((await player.request.get(pumpSwitch)).status(), 403);
+  assert.deepEqual(await (await admin.request.get(pumpSwitch)).json(), { configured: true, enabled: true });
+  const setPump = async enabled => (await admin.request.patch(pumpSwitch, { data: { enabled }, headers: { Origin: base } })).json();
+  assert.deepEqual(await setPump(false), { configured: true, enabled: false });
+  assert.equal((await (await player.request.get(endpoint)).json()).paused, true);
+  assert.deepEqual(await setPump(true), { configured: true, enabled: true });
+  assert.equal((await (await player.request.get(endpoint)).json()).paused, false);
+  const genericPause = await admin.request.put(`${base}/api/admin/settings`, {
+    data: [{ key: 'balloon_pump_enabled', value: 'false' }], headers: { Origin: base },
+  });
+  assert.equal(genericPause.status(), 400);
+  console.log('Chrome verified the admin-only Balloon Pump pause switch.');
+
   await admin.goto(base + '/admin/balloon-pump');
+  await admin.getByRole('button', { name: 'Pause Balloon Pump', exact: true }).waitFor();
   await admin.getByLabel('Player name or email').fill(email.toUpperCase());
   const find = admin.getByRole('button', { name: 'Find tickets' });
   await find.click();
@@ -438,6 +455,8 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   console.log('Chrome verified staff ticket lookup, confirmation, duplicate protection and player access denial.');
 
   await admin.setViewportSize({ width: 1440, height: 900 });
+  // Existing customer features start visible after deploy; hide Tournaments to check the hidden state.
+  await setTournamentsVisibility(admin, false);
   const events = `${base}/api/tournaments`;
   const response = await admin.request.post(events, { data: { name: 'Browser tournament fixture', date: '2090-01-01' } });
   assert.equal(response.status(), 201);

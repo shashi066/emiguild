@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { getIstDateKey, getNextIstMidnight } from './armory-clock';
 import { fingerprint, receipt, receiptResult, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
 import { prisma } from './prisma';
-import { getSignalRelaySecret, isSignalRelayEnabled, isSignalRelaySettlementEnabled } from './signal-relay-pilot';
+import { BALLOON_PUMP_ENABLED_KEY, getSignalRelaySecret, isSignalRelayEnabled, isSignalRelaySettlementEnabled } from './signal-relay-pilot';
 import {
   getSignalRelayStage, getSignalRelayStageCap, SIGNAL_RELAY_MAX_VERSION, SIGNAL_RELAY_RULES,
   signalRelayClears, signalRelayCommitment, signalRelayHex,
@@ -28,8 +28,19 @@ function rewardExpiry(at: Date) {
   return getNextIstMidnight(getNextIstMidnight(at));
 }
 
-export async function grantBalloonCheckInToken(tx: Prisma.TransactionClient, userId: string, bookingId: string, checkedInAt: Date) {
+/** Configured and not paused by an admin. Open rounds still pump, collect and settle while paused. */
+export async function isBalloonPumpOpen(db: Pick<Prisma.TransactionClient, 'setting'> = prisma) {
   if (!isSignalRelayEnabled()) return false;
+  const row = await db.setting.findUnique({ where: { key: BALLOON_PUMP_ENABLED_KEY }, select: { value: true } });
+  return row?.value !== 'false';
+}
+
+async function requireBalloonPumpOpen(tx: Prisma.TransactionClient) {
+  if (!(await isBalloonPumpOpen(tx))) throw new RewardError('PAUSED', 'New Balloon Pump rounds are paused.', 403);
+}
+
+export async function grantBalloonCheckInToken(tx: Prisma.TransactionClient, userId: string, bookingId: string, checkedInAt: Date) {
+  if (!(await isBalloonPumpOpen(tx))) return false;
   const key = checkInPrefix(getIstDateKey(checkedInAt)) + bookingId;
   await saveReceipt(tx, userId, CHECK_IN_OPERATION, key, { bookingId }, { expiresAt: rewardExpiry(checkedInAt).toISOString() });
   return true;
@@ -37,7 +48,7 @@ export async function grantBalloonCheckInToken(tx: Prisma.TransactionClient, use
 
 export async function getBalloonPromotionPreview(now = new Date()) {
   const recipientCount = await prisma.user.count({ where: { role: 'USER' } });
-  return { enabled: isSignalRelayEnabled(), recipientCount, expiresAt: rewardExpiry(now).toISOString() };
+  return { enabled: await isBalloonPumpOpen(), recipientCount, expiresAt: rewardExpiry(now).toISOString() };
 }
 
 export async function grantPromotionalBalloonTokens(requestId: string, adminId: string, now = new Date()) {
@@ -45,7 +56,7 @@ export async function grantPromotionalBalloonTokens(requestId: string, adminId: 
     await requireCurrentUser(adminId, tx, true);
     const previous = await receipt<{ recipientCount: number; expiresAt: string }>(tx, adminId, PROMOTION, requestId, {});
     if (previous) return { ...previous, created: false };
-    if (!isSignalRelayEnabled()) throw new RewardError('PAUSED', 'Balloon Pump is unavailable.', 403);
+    await requireBalloonPumpOpen(tx);
     const users = await tx.user.findMany({ where: { role: 'USER' }, select: { id: true } });
     if (!users.length) throw new RewardError('NO_RECIPIENTS', 'No eligible players.', 409);
     const expiresAt = rewardExpiry(now).toISOString();
@@ -180,7 +191,7 @@ function runView(run: SignalRelayRun, rules: SignalRelayRules, ticket: SignalRel
   };
 }
 
-async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'armoryTicket'>, userId: string, secret: string, now: Date, { run, eligibility: knownEligibility }: ActionResult, includeTickets = false): Promise<SignalRelayState> {
+async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'armoryTicket' | 'setting'>, userId: string, secret: string, now: Date, { run, eligibility: knownEligibility }: ActionResult, includeTickets = false): Promise<SignalRelayState> {
   const activeRun = run?.status === 'ACTIVE' ? run : null;
   const savedRules = run ? runRules(run) : null;
   const displayRules = activeRun && savedRules ? savedRules : SIGNAL_RELAY_RULES;
@@ -189,7 +200,7 @@ async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'ar
     const pendingRound = termsForRound(userId, now, secret, run);
     return signalRelayCommitment(pendingRound, pendingRound.serverSeed);
   };
-  const [eligibility, commitment, savedTicket, rewardTickets] = await Promise.all([
+  const [eligibility, commitment, savedTicket, rewardTickets, open] = await Promise.all([
     knownEligibility ?? readTokens(db, userId, now),
     activeRun?.commitment ?? commitmentForNextRound(),
     run?.status === 'KEPT' ? run.createdTicket ?? db.armoryTicket.findUnique({
@@ -201,13 +212,14 @@ async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'ar
       select: ticketFields,
       orderBy: [{ claimedAt: 'desc' }, { id: 'asc' }],
     }) : null,
+    isBalloonPumpOpen(db),
   ]);
   const attempt = eligibility.tokens.length ? 'available' : 'used';
   const ticket = savedTicket ? { id: savedTicket.id, expiresAt: savedTicket.expiresAt.toISOString(), status: savedTicket.status,
     minutes: Number((JSON.parse(savedTicket.rewardSnapshot) as { gamingMinutes?: number }).gamingMinutes ?? (run && heldMinutes(runRules(run), run.stage))) } : null;
   const nextStage = getSignalRelayStage(displayRules, activeRun ? activeRun.stage + 1 : 1);
   return {
-    serverNow: now.toISOString(), day, nextResetAt: getNextIstMidnight(now).toISOString(),
+    serverNow: now.toISOString(), day, nextResetAt: getNextIstMidnight(now).toISOString(), paused: !open,
     tokenCount: eligibility.tokens.length, nextTokenExpiresAt: eligibility.tokens[0]?.expiresAt ?? null, review: eligibility.review,
     dailyAttempt: attempt, feedbackAttempt: attempt === 'used' ? 'used' : 'unlocked',
     entryMinutes: displayRules.entryMinutes, nextStage,
@@ -266,6 +278,7 @@ export async function getSignalRelayState(userId: string, now = new Date()) {
 }
 
 async function startRun(tx: Prisma.TransactionClient, userId: string, secret: string, now: Date, eligibility: Eligibility, action: Extract<SignalRelayAction, { action: 'start' }>): Promise<ActionResult> {
+  await requireBalloonPumpOpen(tx);
   const day = getIstDateKey(now);
   const previous = await latestRun(tx, userId);
   if (previous?.status === 'ACTIVE' && previous.settlesAt > now) {
@@ -308,6 +321,8 @@ export async function grantSignalRelayReviewToken(userId: string, date: string, 
     const eligibility = await readTokens(tx, userId, now);
     if (date !== eligibility.review.date) throw new RewardError('STALE_DATE', 'A new day started. Refresh before claiming your token.', 409);
     if (!eligibility.review.claimed) {
+      // A retry of an earlier claim still returns the state; only a new grant needs the game open.
+      await requireBalloonPumpOpen(tx);
       await saveReceipt(tx, userId, REVIEW_OPERATION, reviewKey(date), { date }, { expiresAt: rewardExpiry(now).toISOString() });
     }
     const previous = await latestRun(tx, userId);

@@ -38,6 +38,7 @@ const INTERNAL_SETTING_KEYS = new Set([
   'tower_loss_rewards_enabled',
   'guess_36_enabled',
   'guess_36_mines_enabled',
+  'balloon_pump_enabled',
   'guess_36_rewards',
   'guess_36_modes',
   'emic_rewards_catalog',

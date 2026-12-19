@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { BalloonIcon } from '../BalloonIcon';
 import { Castle, ChevronDown, ChevronRight, Hammer, History, RotateCw, Target } from 'lucide-react';
 import type { MyRewardTicket, MyRewardsResponse } from '@/lib/my-rewards-types';
+import { getRewardTicketLastValidAt } from '@/lib/reward-ticket';
 import { RewardQuests } from './RewardQuests';
 import s from './vault.module.css';
 
@@ -33,7 +34,8 @@ function Reward({ ticket, now, featured }: { ticket: MyRewardTicket; now: string
   const id = useId();
   const Icon = icons[ticket.source];
   const minutes = /^(\d+)\s*(?:minutes?|mins?)\s+gaming$/i.exec(ticket.title);
-  const expiry = new Date(ticket.expiresAt);
+  // Show the last valid moment and flag tickets that end tonight, not tomorrow's 12:00 am.
+  const expiry = getRewardTicketLastValidAt(ticket.expiresAt);
   const today = date.format(expiry) === date.format(new Date(now));
   const day = date.format(expiry);
   return <article className={s.ticket} data-source={ticket.source} data-featured={featured || undefined}>
