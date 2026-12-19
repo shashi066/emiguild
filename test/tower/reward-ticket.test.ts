@@ -66,8 +66,8 @@ test('ticket deadlines show the last valid IST day instead of the next midnight'
   assert.equal(getRewardTicketLastValidAt(midAfternoon).toISOString(), midAfternoon);
   const tower = getTowerRewardTicketDisplay({ id: 't', expiresAt: endsAtMidnight, reward: { type: 'GAMING_TIME', value: 30, name: '30 min' } });
   const balloon = getBalloonRewardTicketDisplay({ id: 'b', minutes: 6, expiresAt: endsAtMidnight });
-  assert.match(tower.expiry, /^Valid until 20 Dec, 11:59 pm$/);
-  assert.match(balloon.expiry, /^Valid until 20 Dec, 11:59 pm$/);
+  assert.equal(tower.expiry, 'Valid until 20 Dec, 11:59 pm IST');
+  assert.equal(balloon.expiry, 'Valid until 20 Dec, 11:59 pm IST');
   const expedition = getExpeditionRewardTicketDisplay({ id: 'e', expiresAt: endsAtMidnight, reward: { type: 'GAMING_TIME', value: 15, name: '15 min' } });
   assert.equal(expedition.expiry, 'Redeem by 20 Dec, 11:59 pm IST');
 });

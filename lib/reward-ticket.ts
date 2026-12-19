@@ -92,7 +92,7 @@ function getNormalizedRewardTicketDisplay(ticket: NormalizedRewardTicket, origin
     id: ticket.id,
     description: reward.name,
     origin,
-    expiry: `Valid until ${formatRewardTicketDeadline(ticket.expiresAt)}`,
+    expiry: `Valid until ${formatRewardTicketDeadline(ticket.expiresAt)} IST`,
   };
 
   if (reward.type === 'DISCOUNT') return { ...base, kind: 'discount', label: 'Booking Discount', value: `${reward.value ?? 0}%` };

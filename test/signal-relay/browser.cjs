@@ -432,6 +432,12 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   await admin.getByRole('button', { name: 'Resume Balloon Pump' }).waitFor();
   const promotion = admin.getByRole('button', { name: 'Preview promotion' });
   assert.ok(await promotion.isDisabled());
+  const pausedGuest = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  await pausedGuest.goto(base + gamePath);
+  await pausedGuest.getByRole('link', { name: 'Sign in to check an open round' }).click();
+  await pausedGuest.getByText('Sign in to check your Balloon Pump round', { exact: true }).waitFor();
+  assert.equal(new URL(pausedGuest.url()).searchParams.get('callbackUrl'), gamePath);
+  await pausedGuest.close();
   const paused = await browser.newPage({
     storageState: await player.context().storageState(), viewport: { width: 320, height: 720 },
   });
@@ -442,6 +448,19 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   const shortcuts = paused.locator('nav[aria-labelledby="reward-quests-heading"]');
   await shortcuts.getByRole('link', { name: 'Artifacts' }).waitFor();
   assert.equal(await shortcuts.locator('a[href="/balloon-pump"]').count(), 0);
+  const midnight = '2026-12-20T18:30:00.000Z';
+  await paused.route('**/api/vault?history=1', async route => {
+    const response = await route.fetch();
+    const history = await response.json();
+    const row = { source: 'Balloon Pump', expiresAt: midnight, redeemedAt: null };
+    await route.fulfill({ json: { ...history, nextCursor: null, tickets: [
+      { ...row, id: 'expired', title: 'Expired ticket', status: 'EXPIRED' },
+      { ...row, id: 'used', title: 'Used ticket', status: 'REDEEMED', redeemedAt: '2026-12-18T18:30:00.000Z' },
+    ] } });
+  });
+  await paused.getByRole('button', { name: 'Reward history' }).click();
+  await paused.locator('#reward-history').getByText('20 Dec 2026', { exact: true }).waitFor();
+  await paused.locator('#reward-history').getByText('19 Dec 2026', { exact: true }).waitFor();
   assert.deepEqual(await setPump(true), { configured: true, enabled: true });
   assert.equal((await (await player.request.get(endpoint)).json()).paused, false);
   await paused.reload();

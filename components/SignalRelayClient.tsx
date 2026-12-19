@@ -389,7 +389,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
           </div>
         </div>
 
-        {!userId ? paused ? <Link className="btn btn-ghost btn-sm" href="/login?callbackUrl=%2Fballoon-pump" prefetch={false}>Sign in to check an open round</Link> : <div className={styles.signIn}>
+        {!userId ? paused ? <Link className="btn btn-ghost btn-sm" href="/login?callbackUrl=%2Fballoon-pump&intent=resume" prefetch={false}>Sign in to check an open round</Link> : <div className={styles.signIn}>
             <h2 className="font-orbitron">Pump it. Collect before it pops.</h2>
             <p>Sign in and get a Balloon Token to play.</p>
             <Link className={styles.cta} data-ready href="/login?callbackUrl=%2Fballoon-pump" prefetch={false}>Sign in to play</Link>

@@ -91,7 +91,7 @@ function RewardHistory({ owner }: { owner: string }) {
       {page?.tickets.map(ticket => <div className={s.row} key={ticket.id}>
         <div><strong>{ticket.title}</strong><span>{ticket.source}</span></div>
         <div><strong>{ticket.status === 'REDEEMED' ? 'Redeemed' : 'Expired'}</strong>
-          <span>{date.format(new Date(ticket.redeemedAt ?? ticket.expiresAt))}</span></div>
+          <span>{date.format(ticket.redeemedAt ? new Date(ticket.redeemedAt) : getRewardTicketLastValidAt(ticket.expiresAt))}</span></div>
       </div>)}
       {page?.tickets.length === 0 && <p>No past tickets yet.</p>}
       {busy && <p role="status">Loading history…</p>}

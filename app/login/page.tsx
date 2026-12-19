@@ -12,7 +12,8 @@ export default function LoginPage() {
 }
 
 function LoginForm() {
-  const callback = localAuthReturn(useSearchParams().get('callbackUrl'));
+  const params = useSearchParams();
+  const callback = localAuthReturn(params.get('callbackUrl'));
   const returnsToBalloonPump = callback?.split(/[?#]/, 1)[0] === '/balloon-pump';
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
@@ -75,7 +76,9 @@ function LoginForm() {
         </div>
 
         <h1 className="auth-title">Welcome Back</h1>
-        <p className="auth-subtitle">{returnsToBalloonPump ? 'Sign in to play Balloon Pump' : 'Sign in to your account to book your gaming session'}</p>
+        <p className="auth-subtitle">{returnsToBalloonPump
+          ? params.get('intent') === 'resume' ? 'Sign in to check your Balloon Pump round' : 'Sign in to play Balloon Pump'
+          : 'Sign in to your account to book your gaming session'}</p>
 
         {error && (
           <div className="alert alert-error">
