@@ -10,6 +10,9 @@ describe('booking and PS5 rental revenue', { skip: process.env.REVENUE_DB_TESTS 
   let role: string | null = 'ADMIN';
   let authModule: NodeModule;
   let originalAuth: unknown;
+  let accessModule: NodeModule;
+  let originalAccess: unknown;
+  let unlocked = false;
   let rangeGet: (request: NextRequest) => Promise<Response>;
   let statsGet: () => Promise<Response>;
   let confirmedRentalId: string;
@@ -21,6 +24,11 @@ describe('booking and PS5 rental revenue', { skip: process.env.REVENUE_DB_TESTS 
     authModule = require.cache[require.resolve('../../auth')]!;
     originalAuth = authModule.exports;
     authModule.exports = { auth: async () => role ? { user: { id: 'review-admin', role } } : null };
+    // This suite tests reporting and query eligibility. The access suite verifies real grants.
+    require('../../lib/revenue-access');
+    accessModule = require.cache[require.resolve('../../lib/revenue-access')]!;
+    originalAccess = accessModule.exports;
+    accessModule.exports = { hasRevenueAccess: async () => unlocked };
     rangeGet = require('../../app/api/admin/revenue-range/route').GET;
     statsGet = require('../../app/api/admin/stats/route').GET;
 
@@ -59,6 +67,7 @@ describe('booking and PS5 rental revenue', { skip: process.env.REVENUE_DB_TESTS 
   });
 
   after(async () => {
+    if (accessModule) accessModule.exports = originalAccess;
     if (authModule) authModule.exports = originalAuth;
     if (stationId) await prisma.station.delete({ where: { id: stationId } });
     await prisma.ps5Rental.deleteMany({ where: { customerName: prefix } });
@@ -101,7 +110,20 @@ describe('booking and PS5 rental revenue', { skip: process.env.REVENUE_DB_TESTS 
     assert.deepEqual(await prisma.ps5Rental.findMany({ orderBy: { id: 'asc' } }), before);
   });
 
+  test('locked totals are absent while operational counts remain available', async () => {
+    const response = await rangeGet(new NextRequest('http://localhost/api/admin/revenue-range?from=2026-10-21&to=2026-10-22'));
+    assert.equal(response.status, 403);
+    const stats = await statsGet();
+    assert.match(stats.headers.get('cache-control') ?? '', /no-store/);
+    const data = await stats.json();
+    assert.equal(data.totalRevenue, null);
+    assert.equal(data.bookingRevenue, null);
+    assert.equal(data.rentalRevenue, null);
+    assert.equal(data.rentalCount, 7);
+  });
+
   test('range API returns combined revenue and separate booking/rental counts', async () => {
+    unlocked = true;
     const response = await rangeGet(new NextRequest('http://localhost/api/admin/revenue-range?from=2026-10-21&to=2026-10-22'));
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { from: '2026-10-21', to: '2026-10-22', revenue: 5860, bookingRevenue: 1600, rentalRevenue: 4260, bookingCount: 3, rentalCount: 3 });
@@ -111,6 +133,7 @@ describe('booking and PS5 rental revenue', { skip: process.env.REVENUE_DB_TESTS 
   });
 
   test('stats API shares totals and uses the IST date across a UTC day boundary', async () => {
+    unlocked = true;
     mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-21T20:00:00Z') });
     try {
       const response = await statsGet();

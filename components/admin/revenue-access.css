@@ -1,0 +1,11 @@
+.revenue-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between }
+.revenue-access-form { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; overflow-wrap:anywhere }
+.revenue-access-form h2 { display:flex; gap:9px; align-items:center; font-size:1.16rem }
+.revenue-access-form h2 svg { color:var(--color-accent-secondary,#59e1fc) }
+.revenue-access-form p, .revenue-access-form small { color:var(--color-text-secondary); margin:0 }
+.revenue-access-form small { max-width:210px }
+.revenue-access-form label { display:grid; grid-template-columns:minmax(0,1fr); gap:7px; font-size:.9rem }
+.revenue-access-form input { min-width:0; font-size:1.4rem; letter-spacing:.32em; text-align:center; font-variant-numeric:tabular-nums }
+.revenue-lock-error { position:fixed; bottom:16px; inset-inline:16px; z-index:9999; background:#381621; color:#ffd5db; border-radius:8px; padding:12px; text-align:center }
+.revenue-countdown { font-size:.77rem; font-variant-numeric:tabular-nums; color:var(--color-text-secondary) }
+.revenue-countdown[data-soon=true] { color:#ffd166 }

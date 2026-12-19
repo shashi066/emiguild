@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
 import { auth } from '@/auth';
+import { hasRevenueAccess } from '@/lib/revenue-access';
 import { customerScopedAdmin } from '@/lib/assistant/customer-scope';
 import { verifyActionToken, quoteFingerprint } from '@/lib/assistant/tokens';
 import { quoteBooking } from '@/lib/assistant/quote';
@@ -116,13 +117,13 @@ export async function GET(req: NextRequest) {
     }),
     prisma.booking.count({ where }),
     isAdmin && date
-      ? prisma.booking.aggregate({
+      ? hasRevenueAccess(session).then(unlocked => unlocked ? prisma.booking.aggregate({
           where: {
             date,
             status: { not: 'CANCELLED' },
           },
           _sum: { totalPrice: true },
-        })
+        }) : null)
       : Promise.resolve(null),
     isAdmin && date
       ? prisma.booking.count({ where: { date, status: { in: ['CONFIRMED', 'CHECKED_IN'] } } })
@@ -147,10 +148,8 @@ export async function GET(req: NextRequest) {
     page,
     limit,
     dayConfirmedBookings,
-    dayRevenue: isAdmin && date
-      ? dayRevenue?._sum.totalPrice ?? 0
-      : null,
-  });
+    dayRevenue: dayRevenue ? dayRevenue._sum?.totalPrice ?? 0 : null,
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function POST(req: NextRequest) {

@@ -1,24 +1,32 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useRevenueAccess } from './RevenueAccess';
 import { CalendarDays } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
 
 type Props = {
   initialFrom: string;
   initialTo: string;
-  initialRevenue: number;
+  initialRevenue: number | null;
   initialBookingCount: number;
   initialRentalCount: number;
 };
 
-export function AdminRevenueRange({
+export function AdminRevenueRange(props: Props) {
+  const { unlocked } = useRevenueAccess();
+  return <RevenueRange key={String(unlocked)} {...props} initialRevenue={unlocked ? props.initialRevenue : null} unlocked={unlocked} />;
+}
+
+function RevenueRange({
+  unlocked,
   initialFrom,
   initialTo,
   initialRevenue,
   initialBookingCount,
   initialRentalCount,
-}: Props) {
+}: Props & { unlocked: boolean }) {
+  const { hide } = useRevenueAccess();
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
   const [revenue, setRevenue] = useState(initialRevenue);
@@ -26,7 +34,6 @@ export function AdminRevenueRange({
   const [rentalCount, setRentalCount] = useState(initialRentalCount);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [hideRevenue, setHideRevenue] = useState(true);
 
   const rangeLabel = useMemo(() => {
     if (from === initialFrom && to === initialTo) return 'This month';
@@ -34,16 +41,16 @@ export function AdminRevenueRange({
   }, [from, initialFrom, initialTo, to]);
 
   useEffect(() => {
-    const handleSync = () => {
-      const isHidden = (window as any).__hideDashboardRevenue !== false;
-      setHideRevenue(isHidden);
-    };
-    window.addEventListener('dashboard_revenue_visibility_changed', handleSync);
-    handleSync();
-    return () => window.removeEventListener('dashboard_revenue_visibility_changed', handleSync);
-  }, []);
-
-  useEffect(() => {
+    if (!unlocked) return;
+    setError('');
+    setLoading(false);
+    if (from === initialFrom && to === initialTo) {
+      setRevenue(initialRevenue);
+      setBookingCount(initialBookingCount);
+      setRentalCount(initialRentalCount);
+      return;
+    }
+    setRevenue(null);
     if (!from || !to || from > to) {
       setError('Choose a valid date range.');
       return;
@@ -58,14 +65,16 @@ export function AdminRevenueRange({
         const params = new URLSearchParams({ from, to });
         const res = await fetch(`/api/admin/revenue-range?${params}`, { signal: controller.signal });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Could not load revenue.');
-        setRevenue(data.revenue ?? 0);
+        if (controller.signal.aborted) return;
+        if (res.status === 401 || res.status === 403) { hide(); return; }
+        if (!res.ok || typeof data.revenue !== 'number') throw new Error(data.error || 'Could not load revenue.');
+        setRevenue(data.revenue);
         setBookingCount(data.bookingCount ?? 0);
         setRentalCount(data.rentalCount ?? 0);
       } catch (err: any) {
-        if (err.name !== 'AbortError') setError(err.message || 'Could not load revenue.');
+        if (!controller.signal.aborted) setError(err.message || 'Could not load revenue.');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }, 250);
 
@@ -73,7 +82,7 @@ export function AdminRevenueRange({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [from, to]);
+  }, [from, to, unlocked, hide, initialFrom, initialTo, initialRevenue, initialBookingCount, initialRentalCount]);
 
   return (
     <section className="admin-revenue-range" aria-label="Dashboard revenue range">
@@ -91,6 +100,7 @@ export function AdminRevenueRange({
           <span>From</span>
           <input
             type="date"
+            disabled={!unlocked}
             className="form-input"
             value={from}
             onChange={(event) => setFrom(event.target.value)}
@@ -101,6 +111,7 @@ export function AdminRevenueRange({
           <span>To</span>
           <input
             type="date"
+            disabled={!unlocked}
             className="form-input"
             value={to}
             onChange={(event) => setTo(event.target.value)}
@@ -114,10 +125,10 @@ export function AdminRevenueRange({
           <div className="admin-revenue-range-label" style={{ margin: 0 }}>{rangeLabel} revenue</div>
         </div>
         <div className="admin-revenue-range-value">
-          {loading ? '...' : (hideRevenue ? '••••' : formatCurrency(revenue))}
+          {loading ? '...' : (revenue === null ? '••••' : formatCurrency(revenue))}
         </div>
         <div className={error ? 'admin-revenue-range-error' : 'admin-revenue-range-count'}>
-          {error || `${bookingCount} booking${bookingCount === 1 ? '' : 's'} + ${rentalCount} PS5 rental${rentalCount === 1 ? '' : 's'} counted`}
+          {error || (unlocked && revenue === null ? '' : `${bookingCount} booking${bookingCount === 1 ? '' : 's'} + ${rentalCount} PS5 rental${rentalCount === 1 ? '' : 's'} counted`)}
         </div>
       </div>
     </section>

@@ -11,6 +11,7 @@ datasource db {
 }
 
 model User {
+  revenueAccess RevenueAccess[]
   legendaryPity Int @default(0)
   happyTickets HappyTicket[]
   happyAvailable Int @default(5)
@@ -78,6 +79,29 @@ model User {
   lifecycleEmailState LifecycleEmailState?
   lifecycleEmailDeliveries LifecycleEmailDelivery[]
   @@map("users")
+}
+
+model RevenueAccess {
+  sessionKey    String   @id
+  userId        String
+  recipientKey  String
+  codeDigest    String?
+  codeExpiresAt DateTime?
+  expiresAt     DateTime?
+  idleExpiresAt DateTime?
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("revenue_access")
+}
+
+model RevenueThrottle {
+  key         String    @id
+  sentAt      String
+  failures    Int       @default(0)
+  lockedUntil DateTime?
+
+  @@map("revenue_throttles")
 }
 
 model Station {

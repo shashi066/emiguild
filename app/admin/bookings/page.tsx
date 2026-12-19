@@ -11,6 +11,7 @@ import {
   formatCurrency, formatDate, formatTime,
   getTimeSlotsForDate, getDurationOptions, isSlotAvailable,
 } from '@/lib/utils';
+import { RevenueToggle, useRevenueAccess } from '@/components/admin/RevenueAccess';
 import { decryptPhone } from '@/lib/crypto';
 import {
   GuildMembershipRecord,
@@ -1048,6 +1049,8 @@ function BookingFnbModal({
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function AdminBookingsPage() {
+  const { unlocked, hide } = useRevenueAccess();
+  const bookingRead = useRef(0);
   const [bookings, setBookings]         = useState<Booking[]>([]);
   const [total, setTotal]               = useState(0);
   const [dayRevenue, setDayRevenue]     = useState<{ date: string; amount: number } | null>(null);
@@ -1091,7 +1094,9 @@ export default function AdminBookingsPage() {
 
   useEffect(() => { void refreshStations().catch(() => {}); }, [refreshStations]);
 
+  const readRevenue = !!dateFilter && unlocked;
   const fetchBookings = useCallback(async () => {
+    const request = ++bookingRead.current;
     setLoading(true);
     setError('');
     try {
@@ -1100,8 +1105,10 @@ export default function AdminBookingsPage() {
       if (statusFilter) params.set('status',      statusFilter);
       if (dateFilter)   params.set('date',        dateFilter);
       if (typeFilter)   params.set('bookingType', typeFilter);
-      const res = await fetch(`/api/bookings?${params}`);
+      const res = await fetch(`/api/bookings?${params}`, { cache: 'no-store' });
       const data = await res.json();
+      if (request !== bookingRead.current) return;
+      if (readRevenue && (res.status === 401 || res.status === 403 || (res.ok && data.dayRevenue === null))) hide();
       setBookings((data.bookings ?? []).map((booking: Booking) => ({
         ...booking,
         customerPhone: decryptPhone(booking.customerPhone),
@@ -1114,18 +1121,20 @@ export default function AdminBookingsPage() {
           : null,
       );
       setDayRevenue(
-        dateFilter && typeof data.dayRevenue === 'number'
+        readRevenue && typeof data.dayRevenue === 'number'
           ? { date: dateFilter, amount: data.dayRevenue }
           : null,
       );
     } catch {
-      setError('Failed to load bookings.');
+      if (request === bookingRead.current) setError('Failed to load bookings.');
     } finally {
-      setLoading(false);
+      if (request === bookingRead.current) setLoading(false);
     }
-  }, [search, statusFilter, dateFilter, typeFilter]);
+  }, [search, statusFilter, dateFilter, typeFilter, readRevenue, hide]);
 
   useEffect(() => {
+    bookingRead.current++;
+    setDayRevenue(null);
     const timer = setTimeout(fetchBookings, 300);
     return () => clearTimeout(timer);
   }, [fetchBookings]);
@@ -1246,9 +1255,12 @@ export default function AdminBookingsPage() {
           <h1 className="page-title">All Bookings</h1>
           <p className="page-subtitle">{total} total bookings found</p>
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={fetchBookings} id="refresh-bookings-btn">
-          <RefreshCw size={16} /> Refresh
-        </button>
+        <div className="revenue-actions">
+          <RevenueToggle />
+          <button className="btn btn-ghost btn-sm" onClick={fetchBookings} id="refresh-bookings-btn">
+            <RefreshCw size={16} /> Refresh
+          </button>
+        </div>
       </div>
 
       {error && <div className="alert alert-error" style={{ marginBottom: 'var(--space-lg)' }}><AlertCircle size={16} /> {error}</div>}
@@ -1309,7 +1321,7 @@ export default function AdminBookingsPage() {
             <IndianRupee size={14} style={{ color: 'var(--color-accent-success)' }} />
             <span>Day Gaming Total</span>
             <strong style={{ color: 'var(--color-accent-success)', fontFamily: 'Orbitron, sans-serif', fontSize: '0.8rem' }}>
-              {dayRevenue?.date === dateFilter ? formatCurrency(dayRevenue.amount) : '...'}
+              {!unlocked ? '••••' : dayRevenue?.date === dateFilter ? formatCurrency(dayRevenue.amount) : '...'}
             </strong>
           </div>
         )}

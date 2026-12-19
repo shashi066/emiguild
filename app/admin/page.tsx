@@ -11,10 +11,11 @@ import { DashboardStatsSection } from '@/components/admin/DashboardStatsSection'
 import { DashboardHeaderActions } from '@/components/admin/DashboardHeaderActions';
 import { getDashboardOccupancy } from '@/lib/admin-occupancy';
 import { OccupancySummary } from '@/components/admin/OccupancySummary';
-import { getAdminRevenue } from '@/lib/admin-revenue';
+import { getAdminRevenue, getRevenueCounts } from '@/lib/admin-revenue';
+import { getAdminRevenuePageAccess } from '@/lib/admin-revenue-page';
 
 
-async function getDashboardData() {
+async function getDashboardData(unlocked: boolean) {
   const today = getTodayString();
   const monthStart = `${today.slice(0, 8)}01`;
 
@@ -41,17 +42,17 @@ async function getDashboardData() {
         station: { select: { name: true } },
       },
     }),
-    getAdminRevenue(),
-    getAdminRevenue({ from: today, to: today }),
-    getAdminRevenue({ from: monthStart, to: today }),
+    unlocked ? getAdminRevenue() : null,
+    unlocked ? getAdminRevenue({ from: today, to: today }) : null,
+    unlocked ? getAdminRevenue({ from: monthStart, to: today }) : getRevenueCounts({ from: monthStart, to: today }),
   ]);
 
   return {
     totalBookings, todayBookings, pendingBookings,
     confirmedBookings, cancelledBookings, completedBookings, checkedInBookings,
     totalUsers, activeStations, recentBookings,
-    totalRevenue: totalRevenue.revenue,
-    todayRevenue: todayRevenue.revenue,
+    totalRevenue: totalRevenue?.revenue ?? null,
+    todayRevenue: todayRevenue?.revenue ?? null,
     monthRevenue: monthRevenue.revenue,
     monthBookingCount: monthRevenue.bookingCount,
     monthRentalCount: monthRevenue.rentalCount,
@@ -69,7 +70,9 @@ const STATUS_CONFIG = {
 };
 
 export default async function AdminDashboard() {
-  const [data, occupancy] = await Promise.all([getDashboardData(), getDashboardOccupancy()]);
+  const { access } = await getAdminRevenuePageAccess();
+  const [data, occupancy] = await Promise.all([getDashboardData(access.unlocked), getDashboardOccupancy()]);
+  const { recentBookings, ...stats } = data;
 
   return (
     <div>
@@ -100,7 +103,7 @@ export default async function AdminDashboard() {
         initialRentalCount={data.monthRentalCount}
       />
 
-      <DashboardStatsSection data={data} />
+      <DashboardStatsSection data={stats} />
       <OccupancySummary items={occupancy} />
 
 
@@ -128,7 +131,7 @@ export default async function AdminDashboard() {
               </tr>
             </thead>
             <tbody>
-              {data.recentBookings.map((b) => {
+              {recentBookings.map((b) => {
                 const cfg = STATUS_CONFIG[b.status as keyof typeof STATUS_CONFIG] ?? { cls: 'badge-pending', label: b.status };
                 return (
                   <tr key={b.id}>
