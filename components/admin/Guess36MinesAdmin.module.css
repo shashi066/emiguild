@@ -18,3 +18,97 @@
 .checkbox { display:flex; align-items:center; gap:10px; min-height:44px; }
 .error { color:#ffc2ca; }
 .page :is(button,input):focus-visible { outline:2px solid #84e6ff; outline-offset:3px; }
+
+.grants {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid #263349;
+  border-radius: 10px;
+  background: #111827;
+}
+.grants h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1rem;
+}
+.grants h2 svg { color: #8ee8ff; }
+.grants p, .grants small { margin: 0; color: #b3c1d7; font-size: .85rem; }
+.grantForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(82px, 112px) auto;
+  align-items: start;
+  gap: 10px;
+}
+.grantForm label, .fieldLabel {
+  display: block;
+  margin-bottom: 5px;
+  font-size: .8rem;
+  font-weight: 700;
+  line-height: 1rem;
+}
+.grantForm input, .grantForm > button { min-height: 44px; }
+.grantForm > button { margin-top: calc(1rem + 5px); }
+.selectedRecipient {
+  min-height: 44px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid #36516a;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.selectedRecipient button { flex-shrink: 0; }
+.selectedRecipient small, .searchResults small { display: block; }
+.searchResults { margin-top: 6px; }
+.searchResults ul { padding: 0; margin: 0; list-style: none; display: grid; gap: 4px; }
+.searchResults li button {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  text-align: left;
+  border: 1px solid #2c3c56;
+  border-radius: 7px;
+  color: inherit;
+  background: #172235;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.searchResults li button:hover { border-color: #8ee8ff; }
+.promotion {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid #263349;
+  padding-top: 12px;
+}
+.promotion svg { color: #f3d393; }
+.promotion > button { min-height: 44px; }
+.promotionHint { grid-column: 2 / -1; }
+.grants .grantSuccess { color: #99e3bf; }
+.grants .error { color: #ffc2ca; }
+.grantDialog { display: grid; gap: 12px; padding: 16px; }
+.grantDialog dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.grantDialog dl > div { padding: 8px 10px; border: 1px solid #36516a; border-radius: 7px; }
+.grantDialog dt { color: #b3c1d7; font-size: .8rem; }
+.grantDialog dd { margin: 2px 0 0; font-size: .92rem; font-weight: 700; }
+.grantDialogActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.grantDialogActions button { min-height: 44px; }
+
+@media (max-width: 520px) {
+  .grantForm { grid-template-columns: 1fr 1fr; }
+  .recipientField { grid-column: 1 / -1; }
+  .promotion { grid-template-columns: auto minmax(0, 1fr); }
+  .promotion > button, .promotionHint { grid-column: 1 / -1; }
+}

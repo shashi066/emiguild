@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Award, Clock, Lock, LogIn, Phone, RefreshCw, ShoppingBag, Sparkles, TicketCheck, Tv, X } from 'lucide-react';
 import { useState } from 'react';
+import CustomerFeatureUnavailable from '@/components/CustomerFeatureUnavailable';
 import InfoGuideModal from '@/components/InfoGuideModal';
 import InfoGuideButton from '@/components/InfoGuideButton';
 import EmicRewardsButton from '@/components/EmicRewardsButton';
@@ -36,18 +37,23 @@ function statusFor(party:Party,signedIn:boolean) {
   return [party.prediction?fanPickStatusLabel(party.prediction.status):'Entered','success'];
 }
 
-export function WatchPartyClient({initialState,signedIn}:{initialState:State;signedIn:boolean}) {
+export function WatchPartyClient({initialState,signedIn,showEmicRewards}:{initialState:State;signedIn:boolean;showEmicRewards:boolean}) {
   const [state,setState]=useState(initialState);
   const [entering,setEntering]=useState<Party|null>(null);
   const [busy,setBusy]=useState(false);
   const [guideOpen,setGuideOpen]=useState(false);
   const [error,setError]=useState('');
+  const [unavailable,setUnavailable]=useState(false);
 
   const refresh=async()=>{
     setBusy(true);setError('');
     try{
       const response=await fetch('/api/watch-parties',{cache:'no-store'});
-      const data=await readApiResponse<State&{error?:string}>(response,'Refresh failed.');
+      const data=await readApiResponse<State&{error?:string;code?:string}>(response,'Refresh failed.');
+      if (!response.ok && data.code === 'FEATURE_HIDDEN') {
+        setUnavailable(true);
+        return;
+      }
       if(!response.ok)throw new Error(data.error||'Refresh failed.');
       setState(data);
     }catch(cause){setError(cause instanceof Error?cause.message:'Refresh failed.');}
@@ -58,18 +64,24 @@ export function WatchPartyClient({initialState,signedIn}:{initialState:State;sig
     setBusy(true);setError('');
     try{
       const response=await fetch(`/api/watch-parties/${entering.id}/enter`,{method:'POST'});
-      const data=await readApiResponse<{error?:string}>(response,'Entry failed.');
+      const data=await readApiResponse<{error?:string;code?:string}>(response,'Entry failed.');
+      if (!response.ok && data.code === 'FEATURE_HIDDEN') {
+        setUnavailable(true);
+        return;
+      }
       if(!response.ok)throw new Error(data.error||'Entry failed.');
       window.location.href=`/watch-party/${entering.id}`;
     }catch(cause){setError(cause instanceof Error?cause.message:'Entry failed.');setBusy(false);}
   };
+
+  if (unavailable) return <CustomerFeatureUnavailable title="Watch Party" />;
 
   return <>
     <section className="wp-shell">
       <header className="wp-head">
         <div><span>Live Events</span><h1 className="font-orbitron">EmiGuild Watch Parties</h1></div>
         <div className="wp-head-actions">
-          <EmicRewardsButton />
+          {showEmicRewards && <EmicRewardsButton />}
           <InfoGuideButton onClick={()=>setGuideOpen(true)} ariaLabel="Open How Watch Parties Work guide" />
           <button className="wp-icon" type="button" onClick={refresh} disabled={busy} aria-label="Refresh Watch Parties"><RefreshCw size={18} className={busy?'spin':''}/></button>
         </div>
@@ -104,7 +116,7 @@ export function WatchPartyClient({initialState,signedIn}:{initialState:State;sig
         <button className="btn btn-primary" type="button" onClick={enter} disabled={busy}>{busy?'Entering...':'Enter Event'}</button>
       </section>
     </div>}
-    {guideOpen&&<InfoGuideModal eyebrow="Watch Party Guide" title="How Watch Parties Work" subtitle="Invite. Check in. Join the event." titleId="watch-party-guide-title" steps={WATCH_PARTY_GUIDE_STEPS} onClose={()=>setGuideOpen(false)} closeLabel="Close Watch Party guide" lightweight/>}
+    {guideOpen&&<InfoGuideModal eyebrow="Watch Party Guide" title="How Watch Parties Work" subtitle="Invite. Check in. Join the event." titleId="watch-party-guide-title" steps={showEmicRewards ? WATCH_PARTY_GUIDE_STEPS : WATCH_PARTY_GUIDE_STEPS.slice(0, -1)} onClose={()=>setGuideOpen(false)} closeLabel="Close Watch Party guide" lightweight/>}
     <style jsx>{`
       .wp-shell{width:min(100%,780px);margin:0 auto}.wp-head,.wp-head-actions,.watch-wallet,.wp-card-head,.wp-reward,.wp-actions,.wp-chip,.wp-time,.wp-contact{display:flex;align-items:center;gap:8px}
       .wp-head{justify-content:space-between;margin-bottom:12px}.wp-head>div:first-child{min-width:0}.wp-head>div>span{color:#67e8f9;font-size:.7rem;font-weight:900;text-transform:uppercase}.wp-head h1{margin:3px 0 0;font-size:clamp(1.25rem,5vw,2rem);line-height:1.2}

@@ -1,13 +1,19 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { Gamepad2, Mail, Lock, User, Phone, UserPlus, AlertCircle, CheckCircle, Eye, EyeOff } from 'lucide-react';
+import { authPageHref, localAuthReturn } from '@/lib/auth-return';
 
 export default function RegisterPage() {
-  const router = useRouter();
+  return <Suspense><RegisterForm /></Suspense>;
+}
+
+function RegisterForm() {
+  const callback = localAuthReturn(useSearchParams().get('callbackUrl'));
+  const loginHref = authPageHref('/login', callback);
   const [form, setForm]     = useState({ name: '', email: '', phone: '', password: '' });
   const [error, setError]   = useState('');
   const [success, setSuccess] = useState('');
@@ -27,6 +33,7 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setSuccess('');
 
@@ -38,6 +45,7 @@ export default function RegisterPage() {
     }
 
     setLoading(true);
+    let navigating = false;
     try {
       const res  = await fetch('/api/register', {
         method:  'POST',
@@ -57,18 +65,14 @@ export default function RegisterPage() {
         email:    form.email,
         password: form.password,
         redirect: false,
-      });
+      }).catch(() => null);
 
-      if (signInResult?.ok) {
-        router.push('/');
-        router.refresh();
-      } else {
-        router.push('/login');
-      }
+      navigating = true;
+      window.location.assign(signInResult?.ok && !signInResult.error ? callback ?? '/' : loginHref);
     } catch {
       setError('Something went wrong. Please try again.');
     } finally {
-      setLoading(false);
+      if (!navigating) setLoading(false);
     }
   };
 
@@ -243,7 +247,7 @@ export default function RegisterPage() {
         <div className="auth-divider" style={{ marginTop: 'var(--space-lg)' }}>
           <span>Already have an account?</span>
         </div>
-        <Link href="/login" className="btn btn-ghost" style={{ width: '100%', marginTop: 'var(--space-sm)' }}>
+        <Link href={loginHref} className="btn btn-ghost" style={{ width: '100%', marginTop: 'var(--space-sm)' }}>
           Sign In
         </Link>
       </div>

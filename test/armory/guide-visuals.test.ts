@@ -6,7 +6,7 @@ test('gives every Artifacts guide step a lightweight accessible visual', () => {
   const source = readFileSync(new URL('../../components/ArmoryClient.tsx', import.meta.url), 'utf8');
   const modalStart = source.indexOf('function ArtifactGuideModal');
   const start = source.indexOf('const steps = [', modalStart);
-  const end = source.indexOf('  ];', start);
+  const end = source.indexOf('  ] as const;', start);
   const guide = source.slice(start, end);
 
   assert.notEqual(modalStart, -1);
@@ -14,7 +14,7 @@ test('gives every Artifacts guide step a lightweight accessible visual', () => {
   assert.notEqual(end, -1);
   assert.equal(guide.match(/title: '/g)?.length, 5);
   assert.equal(guide.match(/visual: \{ kind: 'icon'/g)?.length, 5);
-  for (const icon of ['Sparkles', 'Package', 'Shield', 'Ticket', 'Store']) {
+  for (const icon of ['Sparkles', 'Package', 'Shield', 'Ticket', 'Hammer']) {
     assert.equal(guide.includes(`icon: ${icon}`), true);
   }
   for (const label of [
@@ -22,7 +22,7 @@ test('gives every Artifacts guide step a lightweight accessible visual', () => {
     'Matching artifact set',
     'Equipped artifact set',
     'Artifact Reward Ticket',
-    'Artifact crafting and exchange',
+    'Artifact crafting',
   ]) {
     assert.equal(guide.includes(`label: '${label}'`), true);
   }

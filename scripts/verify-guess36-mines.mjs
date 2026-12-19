@@ -32,7 +32,7 @@ try {
   client=pg.getPgClient(database);await client.connect();url=`postgresql://postgres:${password}@127.0.0.1:${port}/${database}`;
  }
  if(!pgMode) console.log(`Disposable SQLite: ${url}`);
- const env={...process.env,DATABASE_URL:url,DIRECT_URL:url,MINES_TEST_DATABASE_URL:url,NODE_ENV:'test',GUESS36_UNLIMITED_RETRIES:'false'};
+ const env={...process.env,DATABASE_URL:url,DIRECT_URL:url,MINES_TEST_DATABASE_URL:url,NODE_ENV:'test'};
  const node=(file,args,options={})=>execFileSync(process.execPath,[file,...args],{env,stdio:'inherit',windowsHide:true,...options});
  const sql=execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','diff','--from-empty','--to-schema-datamodel',baseline,'--script'],{env,encoding:'utf8',windowsHide:true});
  const baselineSql=path.join(dir,'before.sql');writeFileSync(baselineSql,sql);

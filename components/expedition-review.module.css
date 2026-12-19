@@ -1,6 +1,18 @@
-.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: .8rem; }
-.action { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--vault-accent, #67e8f9); text-decoration: underline; text-underline-offset: 4px; }
-.action:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; border-radius: 3px; }
-.action[aria-disabled=true] { opacity: .6; }
-.row p { flex-basis: 100%; margin: 0; }
-.spinner { width: 14px; height: 14px; }
+.row { display: grid; gap: 6px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--color-border); font-size: .86rem; }
+.action {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px 8px;
+  padding: 10px; min-height: 44px; border: 1px solid #665332; border-radius: 9px;
+  color: #ffdb8a; background: #221f1a; font: inherit; font-weight: 700; text-decoration: none;
+}
+.action:focus-visible { outline: 2px solid #ffdb8a; outline-offset: 3px; }
+.action:disabled, .action[aria-disabled=true] { opacity: .65; cursor: default; }
+.action[href]:hover, .action:enabled:hover { border-color: #dbb15f; background: #312819; cursor: pointer; }
+.bonus { color: #81eeff; white-space: nowrap; }
+.status { display: flex; justify-content: center; align-items: center; gap: 4px; color: #a7b9d0; font-size: .76rem; }
+.status:empty { display: none; }
+.status svg { color: #61e3bb; }
+.row p { margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .status[data-confirmed=true] { animation: granted .24s ease-out; }
+  @keyframes granted { from { opacity: 0; transform: translateY(3px); } }
+}

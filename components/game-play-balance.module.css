@@ -1,0 +1,17 @@
+.balance {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  min-width: 45px;
+  padding: 3px 8px;
+  border: 1px solid #2b394c;
+  border-radius: 6px;
+  background: #101827;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.balance :is(svg, strong) { color: #61e8ff; }
+.balance strong { font-size: 1rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.balance[data-empty] :is(svg, strong) { color: #94a2ba; }

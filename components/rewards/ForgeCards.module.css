@@ -1,0 +1,151 @@
+.row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(100%, 480px);
+  column-gap: clamp(9px, 3.2%, 14px);
+  margin-inline: auto;
+  padding-block: 12px;
+  isolation: isolate;
+}
+.row[data-compact] { width: min(96%, 368px); padding-block: 12px; }
+.slot { container-type: inline-size; perspective: 520px; }
+.card { position: relative; width: 100%; aspect-ratio: 5 / 8; transform-style: preserve-3d; }
+.card[data-revealed] { transform: rotateY(180deg); }
+.back, .face {
+  position: absolute;
+  inset: 0;
+  color: var(--foil);
+  border: 1px solid color-mix(in srgb, var(--foil) 49%, #101831);
+  border-radius: 9cqw;
+  backface-visibility: hidden;
+  background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--foil) 17%, #081126), transparent 65%), #080f20;
+  box-shadow: 0 3px 6px #0006;
+}
+.row .card svg { display: block; width: 100%; height: 100%; }
+.back { --foil: #87a6cd;
+  background: radial-gradient(ellipse at center, #30476b, transparent 55%), linear-gradient(150deg, #263a5c, #101c32 55%, #1c2c4a);
+  box-shadow: inset 0 0 0 2px #111c31, 0 2px #485977, 0 6px 9px #02071488;
+}
+.row[data-compact] .slot { transform-origin: 50% 72%; }
+.row[data-compact]:not([data-flip]) .slot:nth-child(1) { transform: translateY(4%) rotate(-3deg); }
+.row[data-compact]:not([data-flip]) .slot:nth-child(2) { transform: translateY(-3%) rotate(-1deg); }
+.row[data-compact]:not([data-flip]) .slot:nth-child(3) { transform: translateY(-3%) rotate(1deg); }
+.row[data-compact]:not([data-flip]) .slot:nth-child(4) { transform: translateY(4%) rotate(3deg); }
+.face { overflow: hidden; transform: rotateY(180deg); --foil: #cba3ff; }
+.face[data-tier='SHATTERED'] { --foil: #ffa3a8; }
+.row .face[data-tier='SHATTERED'] span { font-size: 17cqw; }
+.bolt {
+  position: absolute;
+  z-index: 2;
+  top: -12%;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  color: #f4fcff;
+  filter: drop-shadow(0 0 3px #67d8ff) drop-shadow(0 0 8px #648fff);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bolt { animation: discharge var(--strike) ease-out both; }
+  .row[data-flip] .bolt + .card { animation: impact var(--strike) ease-out both; }
+  .slot:has(.bolt)::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    pointer-events: none;
+    border-radius: 9cqw;
+    border: 1px solid #b9fbff;
+    box-shadow: 0 0 12px #22d3eeaa, inset 0 0 16px #22d3ee80;
+    animation: charge var(--strike) ease-out both;
+  }
+}
+@keyframes charge {
+  from { scale: 1.15; opacity: 0; }
+  44% { scale: 1; opacity: 1; }
+  73%, to { scale: 1.12; opacity: 0; }
+}
+@keyframes discharge {
+  from, 38% { clip-path: inset(0 0 100%); }
+  58% { clip-path: inset(0); opacity: 1; }
+  to { clip-path: inset(0); opacity: 0; }
+}
+@keyframes impact {
+  0%, 51% { scale: 1; }
+  61% { scale: .93; filter: brightness(1.65); }
+  78% { scale: 1.035; }
+  to { scale: 1; filter: brightness(1.2); }
+}
+.face[data-tier='BRONZE'] { --foil: #ffb47e; }
+.face[data-tier='SILVER'] { --foil: #8ee8ff; }
+.face[data-tier='GOLD'] { --foil: #ffe04f; }
+.face[data-minimum] {
+  border-color: var(--foil);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--foil) 29%, transparent), inset 0 0 15px color-mix(in srgb, var(--foil) 15%, transparent);
+}
+.row[data-awarded] .face[data-minimum] {
+  border-color: color-mix(in srgb, var(--foil) 60%, #101831);
+  box-shadow: 0 2px 4px #0005;
+}
+.row[data-awarded] .face[data-minimum] svg { opacity: .8; }
+.row .face span {
+  position: absolute;
+  inset: 73% 0 auto;
+  text-align: center;
+  font-size: clamp(11px, 18cqw, 15px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0;
+  color: var(--foil);
+}
+.row[data-flip] .slot:has([data-minimum]) { transform: translateY(-6%); }
+.row[data-flip] .face:not([data-minimum]) svg { opacity: .52; }
+.row[data-flip] .face:not([data-minimum]) span { color: #a8b5ce; }
+@media (prefers-reduced-motion: no-preference) {
+  .row[data-awarded] .face[data-minimum] { transition: box-shadow 180ms ease-out, border-color 180ms ease-out; }
+  .row[data-awarded] .face[data-minimum] svg { transition: opacity 180ms ease-out; }
+  .slot { transition: transform 200ms ease-out; }
+  .row[data-flip][data-matches='3'] .face[data-minimum] svg {
+    animation: crestLight 340ms var(--highlight) ease-out;
+  }
+  .row[data-flip][data-matches='4'] .face::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent 32%, color-mix(in srgb, var(--foil) 30%, transparent) 49%, #fff6 50%, transparent 62%);
+    animation: shine var(--sweep) var(--shine-delay) linear both;
+  }
+  :global(.forging) .row[data-compact]:not([data-flip]) .slot:nth-child(n) { transform: translateY(0); }
+  .row[data-returning] .card { animation: returnCard var(--reset) ease-in-out both; }
+  .row[data-flip] .card[data-revealed] { animation: turn var(--turn) var(--delay) cubic-bezier(.33,0,.25,1) both; }
+  .row[data-flip] .face[data-minimum] { animation: mark 220ms var(--highlight) ease-out backwards; }
+  .row[data-flip] .face:not([data-minimum]) svg { animation: recede 250ms var(--highlight) ease-out backwards; }
+  .row[data-flip] .face:not([data-minimum]) span { animation: muteLabel 250ms var(--highlight) ease-out backwards; }
+  .row[data-flip] .slot:has([data-minimum]) { animation: settle 320ms var(--highlight) ease-out backwards; }
+}
+@keyframes returnCard {
+  from { transform: rotateY(180deg); }
+  to { transform: rotateY(0deg); }
+}
+@keyframes turn {
+  from { transform: rotateY(0); animation-timing-function: cubic-bezier(.36,0,.72,.5); }
+  50% { transform: translateY(-9%) rotateY(90deg) scale(1.035); animation-timing-function: cubic-bezier(.28,.5,.55,1); }
+  to { transform: rotateY(180deg); }
+}
+@keyframes mark {
+  from { box-shadow: none; border-color: color-mix(in srgb, var(--foil) 49%, #101831); }
+}
+@keyframes muteLabel { from { color: var(--foil); } }
+@keyframes recede { from { opacity: 1; } }
+@keyframes settle {
+  from { transform: translateY(0); }
+  65% { transform: translateY(-7%); }
+  to { transform: translateY(-6%); }
+}
+
+@keyframes crestLight {
+  40% { transform: scale(1.045); }
+}
+@keyframes shine {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}

@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
 import { auth } from '@/auth';
+import { hasRevenueAccess } from '@/lib/revenue-access';
 import { customerScopedAdmin } from '@/lib/assistant/customer-scope';
 import { verifyActionToken, quoteFingerprint } from '@/lib/assistant/tokens';
 import { quoteBooking } from '@/lib/assistant/quote';
@@ -34,6 +35,7 @@ import { rewardTransaction as runSerializableTransaction, requestIdSchema, recei
 import { applyHappyTicket } from '@/lib/happy-tickets';
 import { getActiveFnbSubtotals } from '@/lib/fnb';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadBookingAvailability } from '@/lib/booking-availability-server';
 import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 const CONTROLLER_PASS_TYPES = new Set(['BRONZE', 'SILVER', 'GOLD']);
@@ -115,13 +117,13 @@ export async function GET(req: NextRequest) {
     }),
     prisma.booking.count({ where }),
     isAdmin && date
-      ? prisma.booking.aggregate({
+      ? hasRevenueAccess(session).then(unlocked => unlocked ? prisma.booking.aggregate({
           where: {
             date,
             status: { not: 'CANCELLED' },
           },
           _sum: { totalPrice: true },
-        })
+        }) : null)
       : Promise.resolve(null),
     isAdmin && date
       ? prisma.booking.count({ where: { date, status: { in: ['CONFIRMED', 'CHECKED_IN'] } } })
@@ -146,10 +148,8 @@ export async function GET(req: NextRequest) {
     page,
     limit,
     dayConfirmedBookings,
-    dayRevenue: isAdmin && date
-      ? dayRevenue?._sum.totalPrice ?? 0
-      : null,
-  });
+    dayRevenue: dayRevenue ? dayRevenue._sum?.totalPrice ?? 0 : null,
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function POST(req: NextRequest) {
@@ -258,7 +258,7 @@ export async function POST(req: NextRequest) {
         select: {
           name: true,
           phone: true,
-          passes: {
+          passes: benefitMode === 'GUILD' && {
             where: {
               passType: { in: [...GUILD_MEMBERSHIP_TYPES] },
               status: 'ACTIVE',
@@ -277,7 +277,7 @@ export async function POST(req: NextRequest) {
       }),
     ]);
     if (!station || !station.isActive) {
-      return NextResponse.json({ error: 'Station not found or inactive' }, { status: 404 });
+      return NextResponse.json({ error: 'Station not found or inactive', code: 'STATION_UNAVAILABLE' }, { status: 404 });
     }
     const psvr2 = isPsvr2Station(station);
     if (psvr2 && benefitMode !== 'STANDARD') {
@@ -397,13 +397,7 @@ export async function POST(req: NextRequest) {
           throw new BookingCreationError('The quote changed. Please review it again.', 409, 'QUOTE_STALE');
         }
       }
-      const [capacitySetting, allBookingsToday] = await Promise.all([
-        tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
-        tx.booking.findMany({
-          where: { date, status: { not: 'CANCELLED' } },
-          select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } },
-        }),
-      ]);
+      const { capacitySetting, bookings: allBookingsToday } = await loadBookingAvailability(tx, { date, stationId, stationOnly: psvr2 });
 
       if (hasBookingConflict(
         requestedInterval,

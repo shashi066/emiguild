@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:signal-relay": "node scripts/verify-signal-relay.mjs --serve",
     "build": "prisma generate --schema=prisma/schema.production.prisma && prisma migrate deploy --schema=prisma/schema.production.prisma && next build",
     "start": "next start",
     "lint": "eslint .",
@@ -37,6 +38,7 @@
     "test:assistant": "tsx --test test/assistant/*.test.ts",
     "test:tower": "tsx --env-file=.env.local --test test/tower/*.test.ts",
     "test:guess-36": "node scripts/verify-guess36-mines.mjs",
+    "test:signal-relay": "node scripts/verify-signal-relay.mjs",
     "test:lifecycle": "tsx --test --test-concurrency=1 test/lifecycle/*.test.ts",
     "test:november": "tsx --test --test-concurrency=1 test/november/rules.test.ts test/november/integration.test.ts test/november/admin-booking-edit.test.ts test/november/request-client.test.ts test/november/admin-page-render.test.cjs test/november/happy-read.test.cjs",
     "test:guess-36:postgres": "node scripts/verify-guess36-mines.mjs --postgres"

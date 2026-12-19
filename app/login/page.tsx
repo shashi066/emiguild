@@ -1,11 +1,20 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { Gamepad2, Mail, Lock, LogIn, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { authPageHref, localAuthReturn } from '@/lib/auth-return';
 
 export default function LoginPage() {
+  return <Suspense><LoginForm /></Suspense>;
+}
+
+function LoginForm() {
+  const params = useSearchParams();
+  const callback = localAuthReturn(params.get('callbackUrl'));
+  const returnsToBalloonPump = callback?.split(/[?#]/, 1)[0] === '/balloon-pump';
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -26,18 +35,13 @@ export default function LoginPage() {
         redirect: false,
       });
 
-      if (result?.error) {
+      if (!result?.ok || result.error) {
         setError('Invalid email or password. Please try again.');
       } else {
-        const requestedUrl = new URLSearchParams(window.location.search).get('callbackUrl');
-        const callbackUrl = requestedUrl?.startsWith('/') && !requestedUrl.startsWith('//')
-          ? requestedUrl
-          : '/';
-        const destination = new URL(callbackUrl, window.location.origin);
         // Authentication changes the entire server-rendered tree. Start one
         // fresh navigation instead of racing a push against a route refresh.
         navigating = true;
-        window.location.assign(destination.origin === window.location.origin ? destination.href : '/');
+        window.location.assign(callback ?? '/');
       }
     } catch {
       setError('Something went wrong. Please try again.');
@@ -72,7 +76,9 @@ export default function LoginPage() {
         </div>
 
         <h1 className="auth-title">Welcome Back</h1>
-        <p className="auth-subtitle">Sign in to your account to book your gaming session</p>
+        <p className="auth-subtitle">{returnsToBalloonPump
+          ? params.get('intent') === 'resume' ? 'Sign in to check your Balloon Pump round' : 'Sign in to play Balloon Pump'
+          : 'Sign in to your account to book your gaming session'}</p>
 
         {error && (
           <div className="alert alert-error">
@@ -165,7 +171,7 @@ export default function LoginPage() {
           <span>Don&apos;t have an account?</span>
         </div>
 
-        <Link href="/register" className="btn btn-ghost" style={{ width: '100%', marginTop: 'var(--space-sm)' }}>
+        <Link href={authPageHref('/register', callback)} className="btn btn-ghost" style={{ width: '100%', marginTop: 'var(--space-sm)' }}>
           Create Account
         </Link>
       </div>

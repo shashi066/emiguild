@@ -8,6 +8,9 @@ import { ActivityTracker } from '@/components/lifecycle/ActivityTracker';
 import { auth } from '@/auth';
 import { canUseAssistant } from '@/lib/assistant/access';
 import { EmiAssistant } from '@/components/assistant/EmiAssistant';
+import type { CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
+import { getCustomerFeatureVisibility } from '@/lib/customer-feature-visibility-server';
+import { isBalloonPumpListed } from '@/lib/balloon-pump-server';
 
 export const metadata: Metadata = {
   title: {
@@ -54,18 +57,18 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth();
+  const [session, visibility, balloonListed] = await Promise.all([auth(), getCustomerFeatureVisibility(), isBalloonPumpListed()]);
 
   return (
     <html lang="en">
       <body>
         <SessionProvider session={session}>
           <HomeEntryProvider>
-            <div data-site-chrome="header"><Navbar /></div>
+            <div data-site-chrome="header"><Navbar visibility={visibility} signalRelayPilot={balloonListed} /></div>
             <ActivityTracker />
             <main>{children}</main>
             <div data-site-chrome="assistant">
-              <Suspense fallback={null}><DeferredAssistant user={session?.user ?? null} /></Suspense>
+              <Suspense fallback={null}><DeferredAssistant user={session?.user ?? null} visibility={visibility} /></Suspense>
             </div>
           </HomeEntryProvider>
         </SessionProvider>
@@ -74,9 +77,9 @@ export default async function RootLayout({
   );
 }
 
-async function DeferredAssistant({ user }: { user: object | null }) {
+async function DeferredAssistant({ user, visibility }: { user: object | null; visibility: CustomerFeatureVisibility }) {
   try {
-    return await canUseAssistant(user) ? <EmiAssistant /> : null;
+    return await canUseAssistant(user) ? <EmiAssistant visibility={visibility} /> : null;
   } catch (error) {
     console.error('Assistant availability lookup failed:', error);
     return null;

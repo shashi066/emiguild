@@ -5,6 +5,7 @@ import { createPublicChatHandler, generatePublicHelp, publicHelpRequest, type Pu
 import { PUBLIC_HELP_TOPICS, PUBLIC_HELP_LINKS, parsePublicAnswer } from '../../lib/assistant/public-help';
 import { assistantAllowance, recordAssistantUsage } from '../../lib/assistant/usage';
 import { assistantConfigUpdateSchema, encryptAssistantKey, decryptAssistantKey, getAssistantConfigSummary, getAssistantRuntimeConfig, saveAssistantConfig } from '../../lib/assistant/config';
+import { isCustomerFeatureHrefVisible, readCustomerFeatureVisibility } from '../../lib/customer-feature-visibility';
 import { loadPublicKnowledge } from '../../lib/assistant/public-knowledge';
 import { prisma } from '../../lib/prisma';
 import { PSVR2_PROMOTION_SETTING_KEY } from '../../lib/station-booking';
@@ -51,6 +52,41 @@ test('public help returns actual password guidance, an approved link and allowan
   assert.doesNotMatch(body, /event: flow|actionToken|private@example/);
   assert.deepEqual(f.stats(), { requests: 1, generations: 1, releases: 0 });
   assert.deepEqual(f.records, [['user:self', { inputTokens: 100, outputTokens: 30 }, '2026-10-04']]);
+});
+
+test('the assistant omits hidden customer features from its approved links and streamed answers', async () => {
+  const visibility = { emicRewards: false, happyTickets: false, watchParty: true, tournaments: false };
+  const options = { visibility };
+  const payload = publicHelpRequest('Where are the events?', [], options, 'test');
+  assert.match(payload.instructions, /"href":"\/watch-party"/);
+  assert.doesNotMatch(payload.instructions, /"href":"\/rewards"/);
+  assert.doesNotMatch(payload.instructions, /"href":"\/tournaments"/);
+  const shown = publicHelpRequest('Where are the events?', [], { visibility: { ...visibility, tournaments: true } }, 'test');
+  assert.match(shown.instructions, /"href":"\/tournaments"/);
+
+  const f = fixture({
+    knowledge: async () => options,
+    generate: async () => ({ content: 'See available events.', links: [PUBLIC_HELP_LINKS.rewards, PUBLIC_HELP_LINKS.watch, PUBLIC_HELP_LINKS.tournaments, PUBLIC_HELP_LINKS.home] }),
+  });
+  const body = await (await f.handle(request({ message: 'Where are the events?' }))).text();
+  assert.match(body, /"href":"\/watch-party"/);
+  assert.doesNotMatch(body, /"href":"\/rewards"/);
+  assert.doesNotMatch(body, /"href":"\/tournaments"/);
+});
+
+test('personal help gives a visible Profile fallback when every suggested link is hidden', () => {
+  const visibility = { emicRewards: false, happyTickets: false, watchParty: false, tournaments: false };
+  const answer = (linkIds: string[]) => parsePublicAnswer(JSON.stringify({
+    scope: 'personal', answer: 'I read your account', linkIds,
+  }), 'EMIGUILD_ONLY', visibility);
+  const hiddenOnly = answer(['rewards', 'watch']);
+  assert.match(hiddenOnly.content, /Open Profile/);
+  assert.doesNotMatch(hiddenOnly.content, /I read your account/);
+  assert.deepEqual(hiddenOnly.links, [PUBLIC_HELP_LINKS.profile]);
+
+  const withBookings = answer(['rewards', 'bookings']);
+  assert.match(withBookings.content, /Use My Bookings/);
+  assert.deepEqual(withBookings.links, [PUBLIC_HELP_LINKS.bookings]);
 });
 
 test('guest, rollout, malformed/private state and unavailable knowledge are rejected without debit', async () => {
@@ -188,11 +224,14 @@ test('public knowledge reads narrow projections and no personal tables', async (
     ];
   });
   stub(t, prisma.game, 'findMany', async (args: any) => { assert.deepEqual(args.select, { name: true, category: true }); return [{ name: 'Test Game', category: 'Sports' }]; });
+  let exchangeSetting: string | undefined = 'true';
   stub(t, prisma.setting, 'findMany', async (args: any) => {
     assert.ok(args.where.key.in.every((key: string) => !key.startsWith('assistant_')));
     if (!args.where.key.in.includes('controller_price')) return [];
     assert.ok(args.where.key.in.includes(PSVR2_PROMOTION_SETTING_KEY));
+    assert.ok(args.where.key.in.includes('armory_marketplace_enabled'));
     return [
+      ...(exchangeSetting ? [{ key: 'armory_marketplace_enabled', value: exchangeSetting }] : []),
       { key: 'controller_price', value: '25' }, { key: 'ps5_rental_status', value: 'DISABLED' },
       { key: PSVR2_PROMOTION_SETTING_KEY, value: JSON.stringify({ enabled: true, percent: 25 }) },
     ];
@@ -204,6 +243,16 @@ test('public knowledge reads narrow projections and no personal tables', async (
   });
   for (const delegate of [prisma.user, prisma.booking, prisma.userPass]) stub(t, delegate, 'findMany', async () => { throw new Error('Private table queried'); });
   const result = await loadPublicKnowledge();
+  assert.match(publicHelpRequest('Artifacts', [], result, 'test').instructions, /armory\/marketplace/);
+  exchangeSetting = undefined;
+  assert.doesNotMatch(publicHelpRequest('Artifacts', [], await loadPublicKnowledge(), 'test').instructions, /armory\/marketplace/);
+  exchangeSetting = 'false';
+  const paused = await loadPublicKnowledge();
+  const instructions = publicHelpRequest('Artifacts', [], paused, 'test').instructions;
+  assert.doesNotMatch(instructions, /armory\/marketplace|Artifact Exchange/i);
+  assert.match(instructions, /forge artifacts/i);
+  const stale = JSON.stringify({ scope: 'public', answer: 'See Artifacts.', linkIds: ['armory', 'marketplace'] });
+  assert.deepEqual(parsePublicAnswer(stale, 'EMIGUILD_ONLY', paused.visibility).links, [PUBLIC_HELP_LINKS.armory]);
   assert.deepEqual(result.publicFacts.stations, [
     { name: 'PS1', hourlyRate: 175, minDuration: 0.5, hasControllers: true },
     { name: 'PSVR2', packages: [
@@ -229,4 +278,13 @@ test('allowance resets at midnight IST and accounting uses the reserved day', as
     assert.equal(args.create.date, '2026-10-04'); return args.create;
   });
   await recordAssistantUsage('user:self', { inputTokens: 50 }, '2026-10-04');
+});
+
+test('restored assistant links respect the current exchange switch', () => {
+  const visibility = readCustomerFeatureVisibility({});
+  const href = PUBLIC_HELP_LINKS.marketplace.href;
+  assert.equal(isCustomerFeatureHrefVisible(href, visibility), false);
+  assert.equal(isCustomerFeatureHrefVisible(href, { ...visibility, marketplace: true }), true);
+  assert.equal(isCustomerFeatureHrefVisible(href, { ...visibility, marketplace: false }), false);
+  assert.equal(isCustomerFeatureHrefVisible(PUBLIC_HELP_LINKS.armory.href, visibility), true);
 });

@@ -10,6 +10,7 @@ import {
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 import { isPsvr2Station, sharedScreenBookings, stationSlotStep } from '@/lib/station-booking';
+import { loadBookingAvailability } from '@/lib/booking-availability-server';
 
 class FreezeCreationError extends Error {
   constructor(
@@ -72,14 +73,7 @@ export async function POST(req: NextRequest) {
 
     const requestedInterval = { startTime, endTime };
     const frozen = await runSerializableTransaction(async (tx) => {
-      const [station, capacitySetting, allBookingsToday] = await Promise.all([
-        tx.station.findUnique({ where: { id: stationId } }),
-        tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
-        tx.booking.findMany({
-          where: { date, status: { not: 'CANCELLED' } },
-          select: { stationId: true, startTime: true, endTime: true, status: true, station: { select: { bookingProfile: true } } },
-        }),
-      ]);
+      const station = await tx.station.findUnique({ where: { id: stationId } });
       if (!station || !station.isActive) {
         throw new FreezeCreationError(
           'Station not found or inactive',
@@ -96,6 +90,7 @@ export async function POST(req: NextRequest) {
         throw new FreezeCreationError(timeValidation.reason, 400, timeValidation.code);
       }
 
+      const { capacitySetting, bookings: allBookingsToday } = await loadBookingAvailability(tx, { date, stationId, stationOnly: psvr2 });
       const stationConflict = allBookingsToday.find((booking) => (
         booking.stationId === stationId
         && hasBookingConflict(requestedInterval, [booking])

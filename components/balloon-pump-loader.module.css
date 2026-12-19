@@ -1,0 +1,58 @@
+.loader {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: calc(100dvh - 72px);
+  padding: 0 12px 8vh;
+  gap: 16px;
+  color: var(--color-text-secondary, #94a3b8);
+  font-size: .9rem;
+}
+.art { width: min(100%, 282px, 56dvh); height: auto; color: var(--color-accent-secondary, #40eaff); }
+.pressure { stroke-dasharray: 100; filter: drop-shadow(0 0 4px #46e8ff70); }
+.needle { transform-origin: 150px 121px; transform: rotate(120deg); }
+.balloon { transform-origin: 150px 198px; }
+.pedal { transform-origin: 104px 253px; transform: rotate(23deg); }
+.bellows { transform-origin: 45px 261px; }
+.pulse { stroke-dasharray: 17 117; stroke-dashoffset: 17; opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .loader:not([data-complete]) {
+    .pressure { animation: fill 5s ease-out both; }
+    .needle { animation: advance 5s ease-out both; }
+    .balloon { animation: inflate 5s ease-out both; }
+    .pedal { animation: press 1.5s .2s ease-in-out 3; }
+    .bellows { animation: squeeze 1.5s .2s ease-in-out 3; }
+    .pulse { animation: travel 1.5s .2s linear 3; }
+  }
+}
+@keyframes press { 20%, 26% { transform: rotate(2deg); } 55%, 100% { transform: rotate(23deg); } }
+@keyframes squeeze { 20%, 26% { transform: scaleY(.18); } 55%, 100% { transform: scaleY(1); } }
+@keyframes travel {
+  12% { stroke-dashoffset: 17; opacity: 0; }
+  16% { opacity: 1; }
+  44% { stroke-dashoffset: -100; opacity: 1; }
+  45%, 100% { opacity: 0; }
+}
+@keyframes fill {
+  0%, 16% { stroke-dashoffset: 100; }
+  24%, 46% { stroke-dashoffset: 67; }
+  54%, 76% { stroke-dashoffset: 33; }
+  84%, 100% { stroke-dashoffset: 0; }
+}
+@keyframes advance {
+  0%, 16% { transform: rotate(-120deg); }
+  24%, 46% { transform: rotate(-40deg); }
+  54%, 76% { transform: rotate(40deg); }
+  84%, 100% { transform: rotate(120deg); }
+}
+@keyframes inflate {
+  0%, 16% { transform: scale(.46); }
+  22% { transform: scale(.65, .7); }
+  29%, 46% { transform: scale(.63); }
+  52% { transform: scale(.85, .89); }
+  59%, 76% { transform: scale(.82); }
+  82% { transform: scale(1.03, 1.06); }
+  89% { transform: scale(1.02, .98); }
+  95%, 100% { transform: scale(1); }
+}

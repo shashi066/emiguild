@@ -3,10 +3,23 @@ import { auth } from '@/auth'
 import Link from 'next/link'
 import EnterDrawButton from './EnterDrawButton'
 import { ArrowLeft } from 'lucide-react'
+import { Suspense } from 'react'
+import GuildDropLoader from '@/components/GuildDropLoader'
+import { TimedIntroBoundary } from '@/components/TimedIntroBoundary'
 
 export const dynamic = 'force-dynamic'
 
-export default async function DrawsPage() {
+export default function DrawsPage() {
+  return (
+    <TimedIntroBoundary durationMs={5000} loader={<GuildDropLoader />}>
+      <Suspense fallback={<GuildDropLoader complete />}>
+        <DrawList />
+      </Suspense>
+    </TimedIntroBoundary>
+  )
+}
+
+async function DrawList() {
   const session = await auth()
 
   const activeDraws = await prisma.luckyDraw.findMany({

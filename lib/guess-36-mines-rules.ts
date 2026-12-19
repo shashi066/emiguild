@@ -51,7 +51,7 @@ export type MineRun = {
 export type MineState = {
   recoveryKey: string | null; eligibility: ExpeditionEligibility;
   mode: 'MINES'; enabled: boolean; authenticated: boolean; serverNow: string; date: string;
-  nextDayAt: string; legacyUsedToday: boolean; run: MineRun | null;
+  nextDayAt: string; run: MineRun | null;
   rules: typeof MINE_RULES;
   rewardTickets: { id: string; expiresAt: string; reward: Guess36CounterReward }[];
 };

@@ -20,13 +20,14 @@ import {
 } from 'lucide-react';
 import InfoGuideModal from '@/components/InfoGuideModal';
 import InfoGuideButton from '@/components/InfoGuideButton';
+import { GamePlayBalance } from '@/components/GamePlayBalance';
 import TowerLoader from '@/components/TowerLoader';
 import { TowerRouteLoader, useTowerLoadingComplete } from '@/components/TowerLoadingBoundary';
 import { TowerReviewButton } from '@/components/TowerReviewButton';
 import type { TowerReviewState } from '@/lib/tower-review';
 import { RewardTicketCard } from '@/components/RewardTicketCard';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
-import { getTowerRewardTicketDisplay } from '@/lib/reward-ticket';
+import { formatRewardTicketDeadline, getTowerRewardTicketDisplay } from '@/lib/reward-ticket';
 import {
   getTowerFloorPresentation,
   getTowerFocusedLevel,
@@ -99,6 +100,7 @@ type TowerPendingAction = 'start' | 'pick' | 'climb' | 'claim' | 'refresh' | nul
 type TowerClientProps = { initialState?: TowerState; initialError?: string };
 
 const TOWER_SAFE_CARD_PULSE_MS = 700;
+const TOWER_REVIEW_RESET_RETRY_MS = 30_000;
 
 function formatGuideDuration(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60);
@@ -225,6 +227,10 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   const initialSettlingRef = useRef(true);
   const warningAttemptRef = useRef('');
   const timeoutAttemptRef = useRef('');
+  const mutationPending = useRef(false);
+  const reviewPending = useRef(false);
+  const refreshRequest = useRef<AbortController | null>(null);
+  const lastBackgroundRefresh = useRef(-Infinity);
   const attempt = state.attempt;
   const loading = pendingAction !== null;
   const isStarting = pendingAction === 'start';
@@ -233,21 +239,24 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   const isClaiming = pendingAction === 'claim';
   const activeAttemptId = attempt?.attemptId;
   const activeAttemptStatus = attempt?.status;
+  const timedStatus = shouldShowTowerAttemptExpiry(attempt?.status);
+  const redCardRevealActive = redCardReveal !== null;
+  const runIsOpen = remainingMs === null || remainingMs > 0;
+  const canPick = state.enabled && Boolean(attempt?.status === 'IN_PROGRESS' && !attempt.canClaim && runIsOpen && !result && !loading && !redCardRevealActive);
+  const canClaim = Boolean(attempt?.canClaim && runIsOpen && !redCardRevealActive);
   const screen = getTowerScreen({
     enabled: state.enabled,
     availableTokens: state.availableTokens,
     attemptStatus: attempt?.status,
+    canClaim,
     loading: isStarting || (loading && !attempt),
     error: attempt ? '' : error,
   });
-  const timedStatus = shouldShowTowerAttemptExpiry(attempt?.status);
-  const redCardRevealActive = redCardReveal !== null;
-  const runIsOpen = remainingMs === null || remainingMs > 0;
-  const canPick = Boolean(attempt?.status === 'IN_PROGRESS' && !attempt.canClaim && runIsOpen && !result && !loading && !redCardRevealActive);
-  const canClaim = Boolean(attempt?.canClaim && runIsOpen && !redCardRevealActive);
   const timerWarning = Boolean(timedStatus && remainingMs !== null && remainingMs > 0 && remainingMs <= TOWER_WARNING_THRESHOLD_MS);
   const timerEnded = Boolean(timedStatus && remainingMs === 0);
-  const announcement = attemptMessage(attempt, result);
+  const announcement = !state.enabled && canClaim
+      ? 'Climbing is paused. Take your reward before time ends.'
+      : attemptMessage(attempt, result);
   const guideSteps = useMemo(
     () => getTowerGuideSteps(attempt?.climbDurationSeconds ?? state.runDurationSeconds),
     [attempt?.climbDurationSeconds, state.runDurationSeconds],
@@ -274,16 +283,29 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
     attemptStatus: attempt.status,
     pendingSafeLevel,
   }) : undefined;
-  const canUseNextToken = Boolean(
+  const canUseNextToken = state.enabled && Boolean(
     terminalStatus(attempt?.status) && !attempt?.canClaim && state.availableTokens > 0,
   );
-  const canClimb = Boolean(pendingSafeLevel && attempt?.canClaim && runIsOpen && !redCardRevealActive);
+  const canClimb = state.enabled && Boolean(pendingSafeLevel && attempt?.canClaim && runIsOpen && !redCardRevealActive);
   const showActions = canClaim || canClimb || canUseNextToken;
   const showInlineFeedback = Boolean(attempt?.status === 'IN_PROGRESS' || canClaim);
 
+  const beginMutation = () => {
+    if (mutationPending.current) return false;
+    mutationPending.current = true;
+    refreshRequest.current?.abort();
+    return true;
+  };
+
   const finishPendingAction = (action: Exclude<TowerPendingAction, null>) => {
+    mutationPending.current = false;
     setPendingAction((current) => current === action ? null : current);
   };
+
+  const handleReviewClaimingChange = useCallback((busy: boolean) => {
+    reviewPending.current = busy;
+    if (busy) refreshRequest.current?.abort();
+  }, []);
 
   const handleReviewTokenGranted = useCallback((grant: { created: boolean; expiresAt: string }) => {
     setState((current) => {
@@ -300,35 +322,109 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
     });
   }, []);
 
-  const refresh = useCallback(async (recoveryAttemptId?: string) => {
-    setPendingAction('refresh');
-    setError('');
+  const refresh = useCallback(async (recoveryAttemptId?: string, { background = false, keepError = false } = {}) => {
+    if (background && (refreshRequest.current || mutationPending.current || reviewPending.current || redCardRevealTimerRef.current !== null)) return false;
+    refreshRequest.current?.abort();
+    const controller = new AbortController();
+    refreshRequest.current = controller;
+    if (background) lastBackgroundRefresh.current = performance.now();
+    else {
+      setPendingAction('refresh');
+      if (!keepError) setError('');
+    }
     try {
       const endpoint = recoveryAttemptId
         ? `/api/tower/current?attemptId=${encodeURIComponent(recoveryAttemptId)}`
         : '/api/tower/current';
-      const response = await fetch(endpoint, { cache: 'no-store' });
-      const data = await response.json();
+      const response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal });
+      const data: TowerState & { error?: string } = await response.json();
+      if (controller.signal.aborted) return false;
       if (!response.ok) throw new Error(data.error ?? 'Unable to refresh Tower.');
       setState(data);
       setResult(null);
       setSelectedCard('');
       scrollReasonRef.current = 'restore';
+      return true;
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : 'Unable to refresh Tower.');
+      if (controller.signal.aborted) return false;
+      if (!background && !keepError) setError(refreshError instanceof Error ? refreshError.message : 'Unable to refresh Tower.');
       throw refreshError;
     } finally {
-      setPendingAction((current) => current === 'refresh' ? null : current);
+      if (refreshRequest.current === controller) {
+        refreshRequest.current = null;
+        if (!background) setPendingAction((current) => current === 'refresh' ? null : current);
+      }
     }
   }, []);
 
+  const resetAttemptId = useRef(activeAttemptId);
+  useEffect(() => { resetAttemptId.current = activeAttemptId; }, [activeAttemptId]);
+  const { nextResetAt, serverNow: reviewServerNow } = state.review ?? {};
   useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) refresh(activeAttemptId).catch(() => undefined);
+    let focusTimer: number | undefined;
+    let resetTimer: number | undefined;
+    let resetPending = false;
+    let resetInFlight = false;
+    let retryScheduled = false;
+    let disposed = false;
+    const refreshInBackground = () => refresh(resetAttemptId.current, { background: true });
+
+    const refreshOnReset = async () => {
+      resetPending = true;
+      if (disposed || resetInFlight || document.visibilityState !== 'visible' || !navigator.onLine) return;
+      resetInFlight = true;
+      try {
+        if (await refreshInBackground()) {
+          resetPending = false;
+        } else if (!disposed) {
+          // An action was in progress. Recheck after it finishes.
+          resetTimer = window.setTimeout(refreshOnReset, 1_000);
+        }
+      } catch {
+        if (!disposed && !retryScheduled) {
+          retryScheduled = true;
+          resetTimer = window.setTimeout(refreshOnReset, TOWER_REVIEW_RESET_RETRY_MS);
+        }
+      } finally {
+        resetInFlight = false;
+      }
     };
+    const onOnline = () => {
+      if (!resetPending || resetInFlight) return;
+      window.clearTimeout(resetTimer);
+      void refreshOnReset();
+    };
+    const onFocus = () => {
+      window.clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => {
+        if (performance.now() - lastBackgroundRefresh.current < 1_000) return;
+        if (resetPending) onOnline();
+        else void refreshInBackground().catch(() => undefined);
+      }, 100);
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) onFocus();
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') onFocus(); };
+    if (nextResetAt && reviewServerNow) {
+      resetTimer = window.setTimeout(refreshOnReset, Math.max(1000, Date.parse(nextResetAt) - Date.parse(reviewServerNow)));
+    }
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pageshow', onPageShow);
-    return () => window.removeEventListener('pageshow', onPageShow);
-  }, [activeAttemptId, refresh]);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      disposed = true;
+      window.clearTimeout(focusTimer);
+      window.clearTimeout(resetTimer);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [nextResetAt, refresh, reviewServerNow]);
+
+  useEffect(() => () => refreshRequest.current?.abort(), []);
 
   useEffect(() => {
     warningAttemptRef.current = '';
@@ -368,10 +464,10 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         warningAttemptRef.current = activeAttemptId;
         setTimerAnnouncement('One minute left. Take your reward before time ends.');
       }
-      if (nextRemaining === 0 && !redCardRevealActive && timeoutAttemptRef.current !== activeAttemptId) {
+      if (nextRemaining === 0 && !mutationPending.current && !redCardRevealActive && timeoutAttemptRef.current !== activeAttemptId) {
         timeoutAttemptRef.current = activeAttemptId;
         setTimerAnnouncement('Time is up. This climb is complete.');
-        refresh(activeAttemptId).catch(() => undefined);
+        refresh(activeAttemptId, { keepError: true }).catch(() => undefined);
       }
     };
     tick();
@@ -445,6 +541,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   };
 
   const start = async () => {
+    if (!state.enabled || !beginMutation()) return;
     setPendingAction('start');
     setError('');
     try {
@@ -469,7 +566,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
   };
 
   const pick = async (cardId: string) => {
-    if (!attempt || !canPick) return;
+    if (!attempt || !canPick || !beginMutation()) return;
     setPendingAction('pick');
     setError('');
     setSelectedCard(cardId);
@@ -507,14 +604,14 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
     } catch (pickError) {
       setSelectedCard('');
       setError(pickError instanceof Error ? pickError.message : 'Unable to pick card.');
-      await refresh(attempt.attemptId).catch(() => undefined);
+      await refresh(attempt.attemptId, { keepError: true }).catch(() => undefined);
     } finally {
       finishPendingAction('pick');
     }
   };
 
   const continueTower = async () => {
-    if (!attempt || !pendingSafeLevel || !canClimb) return;
+    if (!attempt || !pendingSafeLevel || !canClimb || !beginMutation()) return;
     setPendingAction('climb');
     setError('');
     try {
@@ -530,14 +627,14 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
       setSelectedCard('');
     } catch (continueError) {
       setError(continueError instanceof Error ? continueError.message : 'Unable to move to the next floor.');
-      await refresh(attempt.attemptId).catch(() => undefined);
+      await refresh(attempt.attemptId, { keepError: true }).catch(() => undefined);
     } finally {
       finishPendingAction('climb');
     }
   };
 
   const claim = async () => {
-    if (!attempt?.attemptId || !canClaim) return;
+    if (!attempt?.attemptId || !canClaim || !beginMutation()) return;
     setPendingAction('claim');
     setError('');
     try {
@@ -588,13 +685,13 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         <header className="tower-head">
           <div><span>Booking Check-in Reward</span><h1 id="tower-title"><Castle size={23} /> Tower of Rewards</h1></div>
           <div className="tower-head-actions">
-            <InfoGuideButton onClick={() => setGuideOpen(true)} ariaLabel="Open How Tower Works guide" />
-            <span className="tower-token-count" aria-live="polite" aria-label={`${state.availableTokens} available Tower Tokens`}><Coins size={15} /> {state.availableTokens}</span>
+            <InfoGuideButton onClick={() => setGuideOpen(true)} ariaLabel="Open How Tower Works guide" variant="subtle" />
+            <GamePlayBalance count={state.availableTokens} game="Tower" />
           </div>
         </header>
 
         {state.enabled && screen !== 'loading' && screen !== 'error' && (
-          <TowerReviewButton initialReview={state.review} onTokenGranted={handleReviewTokenGranted} />
+          <TowerReviewButton initialReview={state.review} onTokenGranted={handleReviewTokenGranted} onClaimingChange={handleReviewClaimingChange} />
         )}
 
         {error && attempt && <div className="alert alert-error tower-alert"><ShieldAlert size={16} /><span>{error}</span><button type="button" onClick={() => refresh(attempt.attemptId).catch(() => undefined)} disabled={loading} aria-label="Retry"><RefreshCw size={15} /></button></div>}
@@ -652,17 +749,18 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
                 const isFocused = presentation === 'current' || presentation === 'pending-safe';
                 const isLocked = presentation === 'locked';
                 const showHistoryCards = !isFocused && !isLocked;
+                const floorLabel = rewardLabel(floor.reward);
                 return (
                   <article
                     key={floor.level}
                     ref={isFocused ? (node) => { currentFloorRef.current = node; } : undefined}
                     className={`tower-floor ${presentation}`}
                     aria-current={isFocused ? 'step' : undefined}
-                    aria-label={`Floor ${floor.level}, ${rewardLabel(floor.reward)}, ${floor.redCount} red ${floor.redCount === 1 ? 'card' : 'cards'}, ${floorPresentationLabel(presentation)}`}
+                    aria-label={`Floor ${floor.level}, ${floorLabel}, ${floor.redCount} red ${floor.redCount === 1 ? 'card' : 'cards'}, ${floorPresentationLabel(presentation)}`}
                   >
                     <div className="floor-label">
                       <b>{floor.level}</b>
-                      <span className="floor-reward">{rewardLabel(floor.reward)}</span>
+                      <span className="floor-reward">{floorLabel}</span>
                       <div className="floor-meta">
                         <small className={`floor-risk ${floor.redCount === 2 ? 'higher' : ''}`}>{floor.redCount} {floor.redCount === 1 ? 'red' : 'reds'}</small>
                         {!showHistoryCards && <FloorMarker presentation={presentation} />}
@@ -722,7 +820,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
             </div>
             <div className="tower-ticket-list">
               {(state.rewardTickets ?? []).map((ticket) => (
-                <RewardTicketCard key={ticket.id} ticket={getTowerRewardTicketDisplay(ticket)} />
+                <RewardTicketCard inVault key={ticket.id} ticket={getTowerRewardTicketDisplay(ticket)} />
               ))}
             </div>
           </section>
@@ -745,7 +843,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
               <span className="tower-claim-icon" aria-hidden="true"><Trophy size={28} /></span>
               <h2 id="tower-claim-title">Congratulations!</h2>
               <p id="tower-claim-description">You won <strong>{rewardLabel(claimedTicket.reward)}</strong>.</p>
-              <p id="tower-claim-deadline" className="tower-claim-deadline"><Clock3 size={15} aria-hidden="true" /> Redeem by <strong>{formatExpiry(claimedTicket.expiresAt)}</strong></p>
+              <p id="tower-claim-deadline" className="tower-claim-deadline"><Clock3 size={15} aria-hidden="true" /> Redeem by <strong>{formatRewardTicketDeadline(claimedTicket.expiresAt)} IST</strong></p>
               <button type="button" className="tower-main-button tower-check-tickets" onClick={() => closeClaimPopup(true)}>
                 <Gift size={17} aria-hidden="true" /> Check Tickets
               </button>
@@ -769,8 +867,6 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         .tower-head > div:first-child > span { color: #69d9e7; font-size: .62rem; font-weight: 800; text-transform: uppercase; }
         .tower-head h1 { display: flex; align-items: center; gap: 7px; margin: 3px 0 0; font-size: 1.14rem; line-height: 1.2; }
         .tower-head-actions { display: flex; align-items: center; gap: 6px; }
-        .tower-token-count { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #2b394c; border-radius: 6px; padding: 0 8px; background: #101827; color: var(--color-text-secondary); font: inherit; font-size: .7rem; font-weight: 800; }
-        .tower-token-count { min-width: 45px; }
         .tower-emblem { position: relative; height: 76px; display: grid; place-items: center; margin-block: -2px; color: #61e8ff; }
         .tower-emblem::before, .tower-emblem::after { content: ''; position: absolute; z-index: 0; top: 2px; width: 100px; height: 1px; background: var(--tower-structure); }
         .tower-emblem::before { right: 50%; transform: rotate(-46deg); transform-origin: right center; }
@@ -868,6 +964,9 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         .tower-secondary-button { border: 1px solid #40516a; background: #151f2e; color: var(--color-text-primary); }
         .tower-actions .tower-main-button, .tower-decision-actions .tower-main-button { border-color: #4bc487; background: #4bc487; color: #062116; }
         .tower-decision-actions .tower-secondary-button { border-color: #4a647d; background: #152233; color: #d9e7ef; }
+        .tower-secondary-button.tower-claim-next { min-height: 44px; padding: 6px 9px; border-color: #446454; background: transparent; color: #c7dbce; font-size: .76rem; font-weight: 700; }
+        .tower-claim-next:not(:disabled):hover { border-color: #81af95; background: #1f3a2a; }
+        .tower-claim-next:focus-visible { outline: 2px solid #abdfbb; outline-offset: 2px; }
         .tower-main-button:disabled, .tower-secondary-button:disabled { opacity: .55; cursor: default; }
         .tower-claim-modal-root { display: contents; }
         .tower-claim-modal-root > :global(.admin-modal-overlay) { padding: 12px; background: rgba(2,6,12,.84); backdrop-filter: none; -webkit-backdrop-filter: none; }
@@ -898,7 +997,6 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         @media (max-width: 340px) {
           .tower-page { padding-inline: 7px; }
           .tower-head h1 { font-size: 1.04rem; }
-          .tower-token-count { padding-inline: 6px; }
           .tower-floor.current, .tower-floor.pending-safe { padding-inline: 7px; }
           .active-cards, :global(.decision-cards) { min-height: 96px; gap: 6px; }
           .active-cards button, :global(.decision-card) { min-height: 96px; }

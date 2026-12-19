@@ -1,0 +1,30 @@
+.loader {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 16px;
+  min-height: calc(100dvh - 72px);
+  padding: 12px 16px 8vh;
+  color: var(--color-text-secondary);
+  font-size: .9rem;
+}
+.loader svg { width: min(100%, 260px, 54dvh); height: auto; }
+.bow { transform-origin: 140px 94px; }
+@media (prefers-reduced-motion: no-preference) {
+  .loader:not([data-complete]) {
+    .outline { stroke-dasharray: 1; animation: draw 1.1s ease-out both; }
+    .panels { animation: light 1.4s .65s ease-out both; }
+    .wrap { stroke-dasharray: 1; animation: draw 1.05s 1.25s ease-in-out both; }
+    .wrap + .wrap { animation-delay: 1.95s; }
+    .bow { animation: tie 1.45s 2.95s ease-out both; }
+    .halo { animation: light .95s 3.95s ease-out both; }
+  }
+}
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes light { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tie {
+  0% { transform: scale(0); }
+  55% { transform: scale(1.12, 1.16); }
+  80% { transform: scale(.97, .94); }
+  100% { transform: scale(1); }
+}

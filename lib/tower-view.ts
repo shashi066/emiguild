@@ -89,17 +89,18 @@ export function getTowerScreen(input: {
   enabled: boolean;
   availableTokens: number;
   attemptStatus?: string | null;
+  canClaim?: boolean;
   loading?: boolean;
   error?: string;
 }): TowerScreen {
   if (input.error) return 'error';
   if (input.loading) return 'loading';
-  if (!input.enabled) return 'disabled';
-  if (input.attemptStatus === 'IN_PROGRESS') return 'active';
   if (input.attemptStatus === 'LOST') return 'lost';
-  if (input.attemptStatus === 'COMPLETED') return 'completed';
   if (input.attemptStatus === 'CLAIMED') return 'claimed';
   if (input.attemptStatus === 'TIMED_OUT') return 'timed-out';
   if (input.attemptStatus === 'EXPIRED') return 'expired';
+  if (!input.enabled && !input.canClaim) return 'disabled';
+  if (input.attemptStatus === 'IN_PROGRESS') return 'active';
+  if (input.attemptStatus === 'COMPLETED') return 'completed';
   return input.availableTokens > 0 ? 'ready' : 'no-ticket';
 }

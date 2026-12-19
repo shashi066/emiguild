@@ -256,7 +256,7 @@ test('wires explicit Guild Membership selection through public booking and confi
   const myBookings = readFileSync(new URL('../../app/my-bookings/page.tsx', import.meta.url), 'utf8');
   const notifications = readFileSync(new URL('../../lib/notify.ts', import.meta.url), 'utf8');
 
-  assert.equal(bookingClient.includes("useState<BookingBenefitMode>(searchParams.get('happyTicket') ? 'HAPPY_TICKET' : 'STANDARD')"), true);
+  assert.equal(bookingClient.includes("useState<BookingBenefitMode>('STANDARD')"), true);
   assert.equal(bookingClient.includes("setBenefitMode('GUILD')"), true);
   assert.equal(bookingClient.includes("setBenefitMode('HOUR_PASS')"), true);
   assert.equal(bookingClient.includes("setBenefitMode('STANDARD')"), true);

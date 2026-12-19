@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useRevenueAccess } from './RevenueAccess';
 import { BookOpen, IndianRupee, Clock, Monitor, Users, CheckCircle, TrendingUp } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
 
@@ -14,29 +14,13 @@ type DashboardData = {
   cancelledBookings: number;
   totalUsers: number;
   activeStations: number;
-  totalRevenue: number;
-  todayRevenue: number;
+  totalRevenue: number | null;
+  todayRevenue: number | null;
 };
 
 export function DashboardStatsSection({ data }: { data: DashboardData }) {
-  const [hideRevenue, setHideRevenue] = useState(true);
-
-  useEffect(() => {
-    const handleSync = () => {
-      // Sync state from the global window state variable or toggle
-      const isHidden = (window as any).__hideDashboardRevenue !== false;
-      setHideRevenue(isHidden);
-    };
-    window.addEventListener('dashboard_revenue_visibility_changed', handleSync);
-    handleSync();
-    return () => window.removeEventListener('dashboard_revenue_visibility_changed', handleSync);
-  }, []);
-
-  const renderValue = (val: number | string) => {
-
-    if (hideRevenue) return '••••';
-    return typeof val === 'number' ? formatCurrency(val) : val;
-  };
+  const { unlocked } = useRevenueAccess();
+  const renderValue = (value: number | null) => unlocked && value !== null ? formatCurrency(value) : '••••';
 
   const statsCards = [
     {

@@ -36,7 +36,7 @@ test('Vault and lifecycle API integration', { skip: !base }, async (t) => {
     await ensureArmoryDefaults();
     const [playerCookie, adminCookie] = await Promise.all([login(first.email), login(admin.email)]);
     await t.test('authentication and admin authorization are enforced', async () => {
-      for (const path of ['/api/vault']) assert.equal((await api(path)).response.status, 401);
+      for (const path of ['/api/vault', '/api/vault?history=1']) assert.equal((await api(path)).response.status, 401);
       assert.equal((await api('/api/vault/summary')).response.status, 401);
       assert.equal((await fetch(`${base}/api/admin/lifecycle/preview`)).status, 404);
       assert.equal((await api('/api/admin/lifecycle/settings', playerCookie)).response.status, 403);
@@ -50,9 +50,9 @@ test('Vault and lifecycle API integration', { skip: !base }, async (t) => {
       const redirect = await fetch(`${base}/vault`, { redirect: 'manual' });
       assert.ok([302, 303, 307, 308].includes(redirect.status));
       for (const [path, cookie, text] of [
-        ['/vault', playerCookie, 'Your Vault'],
+        ['/vault', playerCookie, 'My Rewards'],
         ['/admin/lifecycle', adminCookie, 'Messaging / Mail'],
-        ['/profile', playerCookie, 'Open your Vault'],
+        ['/profile', playerCookie, 'My Rewards'],
       ]) {
         const response = await fetch(`${base}${path}`, { headers: { Cookie: cookie } });
         assert.equal(response.status, 200);
@@ -83,26 +83,41 @@ test('Vault and lifecycle API integration', { skip: !base }, async (t) => {
     });
     const now = new Date();
     const expiry = new Date(now.getTime() + 3600000);
-    const token = await prisma.towerToken.create({ data: { userId: first.id, expiresAt: expiry } });
+    await prisma.towerToken.create({ data: { userId: first.id, expiresAt: expiry } });
     await prisma.towerToken.createMany({ data: [
       { userId: first.id, expiresAt: now }, { userId: first.id, status: 'USED', expiresAt: expiry },
       { userId: other.id, expiresAt: expiry },
     ] });
     const ticket = await prisma.armoryTicket.create({ data: { userId: first.id, code: `${prefix}-ticket`, source: 'TOWER', expiresAt: expiry, rewardSnapshot: JSON.stringify({ rewardType: 'GAMING_TIME', description: '30 minutes gaming', value: 30 }) } });
     await prisma.armoryTicket.create({ data: { userId: first.id, code: `${prefix}-used`, status: 'REDEEMED', expiresAt: expiry, rewardSnapshot: '{}' } });
-    await t.test('Vault includes live owned items and excludes expired, used, and other-user items', async () => {
+    await prisma.armoryTicket.createMany({ data: [
+      { userId: first.id, code: `${prefix}-expired`, expiresAt: now, rewardSnapshot: '{}' },
+      { userId: other.id, code: `${prefix}-private`, expiresAt: expiry, rewardSnapshot: '{}' },
+      { userId: other.id, code: `${prefix}-old`, expiresAt: now, rewardSnapshot: '{}' },
+    ] });
+    await t.test('My Rewards separates live tickets from private, used and expired tickets', async () => {
       const result = await api(`/api/vault?userId=${other.id}`, playerCookie);
       assert.equal(result.response.status, 200);
       assert.equal(result.body.userId, first.id);
-      assert.deepEqual(result.body.items.filter((row: { kind: string }) => row.kind === 'token').map((row: { sourceRef: string }) => row.sourceRef), [`TowerToken:${token.id}`]);
-      assert.deepEqual(result.body.items.filter((row: { kind: string }) => row.kind === 'reward').map((row: { sourceRef: string }) => row.sourceRef), [`ArmoryTicket:${ticket.id}`]);
-      assert.ok(result.body.items.some((row: { kind: string }) => row.kind === 'forge'));
+      assert.deepEqual(result.body.tickets.map((row: { id: string }) => row.id), [ticket.id]);
+      assert.equal('code' in result.body.tickets[0], false);
+      assert.equal(result.body.tickets[0].source, 'Tower');
+      const history = await api(`/api/vault?history=1&userId=${other.id}`, playerCookie);
+      assert.equal(history.response.status, 200);
+      assert.equal(history.body.userId, first.id);
+      assert.deepEqual(history.body.tickets.map((row: { status: string }) => row.status).sort(), ['EXPIRED', 'REDEEMED']);
+      assert.ok(history.body.tickets.every((row: { code: string }) => !row.code));
+      assert.match(history.response.headers.get('cache-control')!, /no-store/);
+      const state = await getVaultState(first.id);
+      assert.ok(state.items.some(row => row.kind === 'token'));
+      assert.equal(state.items.some(row => row.kind === 'forge'), false, 'No free Forge draw without a token');
       assert.match(result.response.headers.get('cache-control')!, /no-store/);
     });
     await t.test('Vault summary is session scoped and compact', async () => {
       const result = await api(`/api/vault/summary?userId=${other.id}`, playerCookie);
       assert.equal(result.response.status, 200);
-      assert.ok(result.body.pendingCount >= 1);
+      assert.equal(result.body.pendingCount, 1);
+      assert.match(result.response.headers.get('cache-control')!, /no-store/);
       assert.deepEqual(Object.keys(result.body), ['pendingCount']);
     });
     await t.test('concurrent daily spins create one immutable reward despite legacy 100 retries', async () => {
@@ -113,17 +128,27 @@ test('Vault and lifecycle API integration', { skip: !base }, async (t) => {
       const cookie = await login(other.email);
       const before = await api('/api/daily-spin', cookie);
       assert.equal(before.body.canSpin, true); assert.equal(before.body.remainingRetries, 0);
-      const responses = await Promise.all(Array.from({ length: 6 }, () => api('/api/daily-spin', cookie, { method: 'POST' })));
-      assert.equal(responses.filter((result) => result.response.status === 200).length, 1);
-      assert.equal(responses.filter((result) => result.response.status === 429).length, 5);
-      assert.equal(responses.find((result) => result.response.status === 200)!.body.streak.current, 1);
+      const spin = (requestId: string) => api('/api/daily-spin', cookie, {
+        method: 'POST', headers: { Origin: new URL(base!).origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId, spinDate: before.body.spinDate }),
+      });
+      const responses = await Promise.all(Array.from({ length: 6 }, (_, i) => spin(prefix + '-spin-' + i)));
+      // Distinct retries recover the saved result and never grant another spin.
+      assert.equal(responses.filter(result => !result.body.recovered).length, 1);
       const persisted = await prisma.userDailySpin.findMany({ where: { userId: other.id } });
       assert.equal(persisted.length, 1); assert.equal(persisted[0].attempts, 1);
-      assert.equal((await api('/api/daily-spin', cookie, { method: 'POST' })).response.status, 429);
+      for (const result of responses) {
+        assert.equal(result.response.status, 200);
+        assert.equal(result.body.spinRecord.id, persisted[0].id);
+        assert.deepEqual(result.body.reward, responses[0].body.reward);
+        assert.equal(result.body.streak.current, 1);
+        assert.equal(result.body.remainingRetries, 0);
+      }
+      assert.deepEqual((await spin(prefix + '-spin-0')).body, responses[0].body);
       assert.deepEqual(await prisma.userDailySpin.findMany({ where: { userId: other.id } }), persisted);
       assert.equal((await api('/api/daily-spin', cookie)).body.canSpin, false);
-      const vault = await api('/api/vault', cookie);
-      assert.equal(vault.body.games.find((row: { id: string }) => row.id === 'spin').summary, 'Today’s spin used');
+      const vault = await getVaultState(other.id);
+      assert.equal(vault.games.find(row => row.id === 'spin')?.summary, 'Today’s spin used');
     });
     await t.test('disabled games and exhausted attempts do not appear as playable items', async () => {
       await prisma.setting.upsert({ where: { key: 'armory_enabled' }, create: { key: 'armory_enabled', value: 'false', label: 'Test' }, update: { value: 'false' } });
@@ -135,10 +160,12 @@ test('Vault and lifecycle API integration', { skip: !base }, async (t) => {
       assert.equal(state.items.some((row) => row.kind === 'reward'), true);
       await prisma.armoryTicket.update({ where: { id: ticket.id }, data: { status: 'REDEEMED' } });
       const refreshed = await api('/api/vault', playerCookie);
-      assert.deepEqual(refreshed.body.items, []);
+      assert.deepEqual(refreshed.body.tickets, []);
+      assert.equal((await api('/api/vault/summary', playerCookie)).body.pendingCount, 0);
 
     });
   } finally {
+    await prisma.rewardReceipt.deleteMany({ where: { actorId: other.id, operation: 'DAILY_SPIN' } });
     await prisma.user.deleteMany({ where: { id: { in: [first.id, other.id, admin.id] } } });
     await prisma.lootItem.deleteMany({ where: { id: { in: [`${prefix}-loot`, `${prefix}-spin-loot`] } } });
     await prisma.setting.updateMany({ where: { key: { in: ['armory_enabled', 'tower_enabled'] } }, data: { value: 'true' } });

@@ -46,7 +46,7 @@ export type GameProgress = {
   href: string;
   action: string;
 };
-export type AccountState = { userId: string; evaluatedAt: string; items: VaultItem[]; games: GameProgress[]; rewardsUnavailable?: boolean };
+export type AccountState = { userId: string; evaluatedAt: string; items: VaultItem[]; games: GameProgress[]; rewardsUnavailable?: boolean; balloonTokens?: { count: number; nextExpiry: string | null } };
 export type EmailCampaign = 'DIGEST' | 'COMEBACK';
 export type ActivityWindow = {
   start: string; end: string; spin: number; forge: number; guess36: number;
@@ -153,9 +153,9 @@ export function evaluateLifecycle(input: EvaluationInput): LifecyclePreview {
     intro: 'Jump back into EmiGuild. Here’s what you can play today:',
     preview: 'See what you can play today. Your next round starts here.', buttonLabel: 'LET’S PLAY',
     ...withDeadlines(opportunities.map((game) => ({
-      title: game.id === 'spin' ? 'Daily Spin' : game.id === 'artifacts' ? 'Daily Forge' : 'Guess 36',
+      title: game.id === 'spin' ? 'Daily Spin' : game.id === 'artifacts' ? 'Artifact Forge' : 'Guess 36',
       description: game.id === 'spin' ? 'Give the wheel a spin and see what lands.'
-        : game.id === 'artifacts' ? 'Discover an artifact for your collection.' : 'Pick your number. See how it plays out.',
+        : game.id === 'artifacts' ? 'Discover an artifact for your collection.' : 'Use a Guess 36 Token for a 90-second expedition.',
       at: game.deadline!.at,
     })), 'Today’s opportunities'),
   };

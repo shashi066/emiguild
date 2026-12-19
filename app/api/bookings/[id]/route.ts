@@ -33,6 +33,7 @@ import {
 } from '@/lib/booking-availability';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from '@/lib/station-booking';
+import { loadBookingAvailability } from '@/lib/booking-availability-server';
 import { loadPsvr2DiscountPercent } from '@/lib/psvr2-promotion-server';
 
 type BookingBenefitMode = 'STANDARD' | 'HOUR_PASS' | 'GUILD';
@@ -452,13 +453,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         );
       }
 
-      const [capacitySetting, allBookingsToday] = await Promise.all([
-        tx.setting.findUnique({ where: { key: 'venue_capacity' } }),
-        tx.booking.findMany({
-          where: { id: { not: id }, date, status: { not: 'CANCELLED' } },
-          select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } },
-        }),
-      ]);
+      const { capacitySetting, bookings: allBookingsToday } = await loadBookingAvailability(tx, {
+        date, stationId, stationOnly: psvr2, excludeBookingId: id,
+      });
       if (hasBookingConflict(
         requestedInterval,
         allBookingsToday.filter((existing) => existing.stationId === stationId),

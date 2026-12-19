@@ -3,10 +3,11 @@
 import { TournamentLoadError, useTournamentLoading } from '@/components/TournamentLoadingBoundary';
 
 import './tournament.css';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { Trophy, Users, Calendar, Zap, ChevronRight, Gamepad2, ArrowLeft } from 'lucide-react';
 import Loading from './loading';
+import { useTournamentFetch } from './TournamentVisibilityBoundary';
 
 interface Tournament {
   id: string;
@@ -29,20 +30,17 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }
 };
 
 export default function TournamentsPage() {
+  const tournamentFetch = useTournamentFetch();
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   useTournamentLoading(loading);
 
-  useEffect(() => {
-    fetchTournaments();
-  }, []);
-
-  async function fetchTournaments() {
+  const fetchTournaments = useCallback(async () => {
     setLoading(true);
     setLoadError(false);
     try {
-      const res = await fetch('/api/tournaments');
+      const res = await tournamentFetch('/api/tournaments');
       if (!res.ok) throw new Error('Tournament request failed');
       const data = await res.json();
       setTournaments(data.tournaments || []);
@@ -51,7 +49,9 @@ export default function TournamentsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [tournamentFetch]);
+
+  useEffect(() => { void fetchTournaments(); }, [fetchTournaments]);
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--color-bg-base)' }}>
