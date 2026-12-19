@@ -4,10 +4,13 @@ import { serializeTowerRewardTicket } from '@/lib/tower';
 import { serializeGuess36RewardTicket } from '@/lib/guess-36';
 import { AccountState, VaultItem, orderVaultItems } from './rules';
 import { loadGameSections } from './games';
-import { isSignalRelayEnabled, isSignalRelaySettlementEnabled } from '@/lib/signal-relay-pilot';
+import { isSignalRelaySettlementEnabled } from '@/lib/signal-relay-pilot';
 
 async function getRewardItems(userId: string, now: Date): Promise<VaultItem[]> {
   const tickets = await prisma.armoryTicket.findMany({ where: { userId, status: 'UNUSED', expiresAt: { gt: now } }, include: { set: { select: { name: true } } } });
+  // Preserve earned tickets even if the availability lookup fails.
+  const balloonOpen = tickets.some(ticket => ticket.source === 'SIGNAL_RELAY')
+    && await import('@/lib/signal-relay').then(({ isBalloonPumpOpen }) => isBalloonPumpOpen()).catch(() => false);
   return tickets.map((ticket) => {
     const origin = ticket.source === 'TOWER' ? 'Tower' : ticket.source === 'GUESS_36' ? 'Guess 36' : ticket.source === 'SIGNAL_RELAY' ? 'Balloon Pump' : 'Artifact';
     const title = ticket.source === 'TOWER' ? serializeTowerRewardTicket(ticket).reward.name
@@ -17,7 +20,7 @@ async function getRewardItems(userId: string, now: Date): Promise<VaultItem[]> {
       id: `ticket:${ticket.id}`, kind: 'reward', sourceRef: `ArmoryTicket:${ticket.id}`,
       title: `${origin} reward available`, description: title,
       href: ticket.source === 'TOWER' ? '/tower' : ticket.source === 'GUESS_36' ? '/guess-36'
-        : ticket.source === 'SIGNAL_RELAY' ? (isSignalRelayEnabled() ? '/balloon-pump' : '/vault') : '/armory',
+        : ticket.source === 'SIGNAL_RELAY' ? (balloonOpen ? '/balloon-pump' : '/vault') : '/armory',
       action: 'View reward', validUntil: ticket.expiresAt.toISOString(), expires: true,
     };
   });

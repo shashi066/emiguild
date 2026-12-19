@@ -53,15 +53,18 @@ function BalloonPumpSwitch() {
 
   if (!status) return error ? <p role="alert" className="alert alert-error">{error}</p> : null;
   if (!status.configured) return <p>Balloon Pump is not configured on this server.</p>;
-  return <div className="card" style={{ padding: 18, display: 'grid', gap: 10 }}>
-    <p role="status"><strong>{status.enabled ? 'Open' : 'Paused'}</strong> · {status.enabled
-      ? 'Players can start rounds, claim the daily token and earn check-in tokens.'
-      : 'No new rounds, daily tokens, check-in tokens or promotional grants. Open rounds can still be collected.'}</p>
-    <button className={status.enabled ? 'btn btn-secondary' : 'btn btn-primary'} disabled={busy} onClick={toggle}>
-      {busy ? 'Saving…' : status.enabled ? 'Pause Balloon Pump' : 'Resume Balloon Pump'}
-    </button>
-    {error && <p role="alert" className="alert alert-error">{error}</p>}
-  </div>;
+  return <>
+    <div className="card" style={{ padding: 18, display: 'grid', gap: 10 }}>
+      <p role="status"><strong>{status.enabled ? 'Open' : 'Paused'}</strong> · {status.enabled
+        ? 'Players can start rounds, claim the daily token and earn check-in tokens.'
+        : 'No new rounds, daily tokens, check-in tokens or promotional grants. Players can finish open rounds and redeem tickets.'}</p>
+      <button className={status.enabled ? 'btn btn-secondary' : 'btn btn-primary'} disabled={busy} onClick={toggle}>
+        {busy ? 'Saving…' : status.enabled ? 'Pause Balloon Pump' : 'Resume Balloon Pump'}
+      </button>
+      {error && <p role="alert" className="alert alert-error">{error}</p>}
+    </div>
+    <BalloonPromotion enabled={status.enabled && !busy} />
+  </>;
 }
 
 export default function BalloonTickets() {
@@ -125,7 +128,6 @@ export default function BalloonTickets() {
   return <section style={{ maxWidth: 560, display: 'grid', gap: 18, overflowWrap: 'anywhere' }}>
     <h1>Balloon Pump</h1>
     <BalloonPumpSwitch />
-    <BalloonPromotion />
     <h2>Redeem tickets</h2>
     <form onSubmit={lookup} style={{ display: 'grid', gap: 10, minWidth: 0 }}>
       <label htmlFor="pump-player">Player name or email</label>

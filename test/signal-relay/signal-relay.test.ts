@@ -471,9 +471,13 @@ test('an admin pause stops new rounds and token grants while an open round can s
   });
   const player = await member();
   const admin = await member('ADMIN');
-  await unlock(player.id);
+  const granted = await unlock(player.id);
+  assert.equal(granted.paused, false);
+  assert.equal(granted.tokenCount, 1);
   assert.equal(await prisma.$transaction(tx => grantBalloonCheckInToken(tx, player.id, randomUUID(), now)), true);
-  const started = await playSignalRelay(player.id, await firstAction(player.id, [true]), clock);
+  const start = await firstAction(player.id, [true]);
+  const started = await playSignalRelay(player.id, start, clock);
+  assert.equal(started.paused, false);
   assert.equal(started.run?.status, 'ACTIVE');
   assert.equal(started.tokenCount, 1);
   try {
@@ -481,7 +485,14 @@ test('an admin pause stops new rounds and token grants while an open round can s
     assert.equal(await isBalloonPumpOpen(), false);
     assert.equal((await getSignalRelayState(player.id, now)).paused, true);
     assert.equal(await prisma.$transaction(tx => grantBalloonCheckInToken(tx, player.id, randomUUID(), now)), false);
-    assert.equal((await unlock(player.id)).review.claimed, true);
+    const retried = await unlock(player.id);
+    assert.equal(retried.review.claimed, true);
+    assert.equal(retried.paused, true);
+    assert.equal(retried.tokenCount, 1);
+    const replay = await playSignalRelay(player.id, start, clock);
+    assert.equal(replay.paused, true);
+    assert.equal(replay.run?.id, started.run.id);
+    assert.equal(replay.tokenCount, 1);
     const fresh = await member();
     await assert.rejects(unlock(fresh.id), { code: 'PAUSED' });
     assert.equal((await getSignalRelayState(fresh.id, now)).tokenCount, 0);
@@ -491,6 +502,8 @@ test('an admin pause stops new rounds and token grants while an open round can s
     const kept = await playSignalRelay(player.id, step(started.run, 'collect'), clock);
     assert.equal(kept.run?.status, 'KEPT');
     assert.ok(kept.run.ticket);
+    const vault = await getVaultState(player.id, now);
+    assert.equal(vault.items.find(item => item.id === 'ticket:' + kept.run?.ticket?.id)?.href, '/vault');
     assert.deepEqual(await getBalloonPrompt(player.id, now), { balloon: false, balloonActive: false });
     await assert.rejects(playSignalRelay(player.id, await firstAction(player.id, [true]), clock), { code: 'PAUSED' });
     assert.equal((await getSignalRelayState(player.id, now)).tokenCount, 1);

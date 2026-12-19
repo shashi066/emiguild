@@ -200,7 +200,7 @@ try {
   });
   if (/CREATE |ALTER |DROP |REDEFINE /.test(drift)) throw new Error(`Pilot SQLite migration drift:\n${drift}`);
   console.log('Disposable Signal Relay SQLite migrations match the current schema.');
-  if (!serve) run('node_modules/tsx/dist/cli.mjs', ['--test', 'test/signal-relay/signal-relay.test.ts']);
+  if (!serve) run('node_modules/tsx/dist/cli.mjs', ['--test', 'test/signal-relay/signal-relay.test.ts', 'test/signal-relay/visibility-defaults.test.cjs']);
   if (serve || browser) {
     if (serve) {
       const admin = await readLocalAdmin();

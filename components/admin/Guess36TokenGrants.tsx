@@ -30,8 +30,8 @@ export function ForgeTokenGrants({ enabled }: { enabled: boolean }) {
   return <TokenGrants game="Forge" enabled={enabled} />;
 }
 
-export function BalloonPromotion() {
-  return <TokenGrants game="Balloon Pump" enabled />;
+export function BalloonPromotion({ enabled }: { enabled: boolean }) {
+  return <TokenGrants key={enabled ? "open" : "paused"} game="Balloon Pump" enabled={enabled} />;
 }
 
 function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge' | 'Balloon Pump'; enabled: boolean }) {
@@ -123,7 +123,7 @@ function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge' | 'Balloon 
   }
 
   async function previewPromotion() {
-    if (actionInProgress.current) return;
+    if (!enabled || actionInProgress.current) return;
     actionInProgress.current = true;
     setAction('preview');
     setFeedback(null);
@@ -144,7 +144,7 @@ function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge' | 'Balloon 
   }
 
   async function grantPromotion() {
-    if (!promotion || actionInProgress.current) return;
+    if (!enabled || !promotion || actionInProgress.current) return;
     actionInProgress.current = true;
     setAction('promotion');
     setPromotionError('');
@@ -201,10 +201,10 @@ function TokenGrants({ game, enabled }: { game: 'Guess 36' | 'Forge' | 'Balloon 
       <button type="button" className="btn btn-secondary" disabled={!enabled || !!action} onClick={() => void previewPromotion()}>
         {action === 'preview' ? 'Checking…' : 'Preview promotion'}
       </button>
-      {!enabled && <p className={styles.promotionHint}>Enable {game} to run a promotion.</p>}
+      {!enabled && !balloon && <p className={styles.promotionHint}>Enable {game} to run a promotion.</p>}
     </div>
     {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? styles.error : styles.grantSuccess}>{feedback.text}</p>}
-    {promotion && <AdminModalShell labelledBy={`${scope}-promotion-title`} describedBy={`${scope}-promotion-description`} onClose={() => { if (!actionInProgress.current) setPromotion(null); }}>
+    {enabled && promotion && <AdminModalShell labelledBy={`${scope}-promotion-title`} describedBy={`${scope}-promotion-description`} onClose={() => { if (!actionInProgress.current) setPromotion(null); }}>
       <div className={styles.grantDialog}>
         <h2 id={`${scope}-promotion-title`}>Grant one {game} token per player?</h2>
         <p id={`${scope}-promotion-description`}>Admin accounts are excluded.</p>

@@ -56,9 +56,9 @@ const guide = [
   { title: 'Redeem your Reward Ticket', description: 'Collect to receive a Reward Ticket. Show it at the café counter before its redemption deadline.' },
 ];
 
-function BalloonPumpInfo() {
+function BalloonPumpInfo({ paused }: { paused: boolean }) {
   const [open, setOpen] = useState(false);
-  const steps = [{ title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Explore PSVR2 opens booking in a new tab. No purchase required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
+  const steps = [paused ? { title: 'New rounds paused', description: 'Finish any balloon already in play. You can still redeem your reward tickets at the counter. Token and ticket deadlines still apply.' } : { title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Explore PSVR2 opens booking in a new tab. No purchase required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
   ...guide];
   return <>
     <InfoGuideButton ariaLabel="Balloon Pump rules" onClick={() => setOpen(true)} variant="subtle" />
@@ -94,7 +94,7 @@ function DailyBalloon({ vrOffer, claimable, busy, disabled, claimed, confirmed, 
   </div>;
 }
 
-export default function SignalRelayClient({ userId, initialState, vrOffer }: { userId?: string; initialState?: SignalRelayState; vrOffer?: VrOffer }) {
+export default function SignalRelayClient({ userId, initialState, vrOffer, initialPaused = false }: { initialPaused?: boolean; userId?: string; initialState?: SignalRelayState; vrOffer?: VrOffer }) {
   const [state, setState] = useState(initialState);
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [recovery, setRecovery] = useState<SignalRelayAction | null>(null);
@@ -177,7 +177,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
   const nextStage = state?.nextStage;
   const cleared = run?.stage ?? 0;
   const minutes = run?.returnMinutes ?? 0;
-  const paused = !!state?.paused;
+  const paused = state?.paused ?? initialPaused;
   const canStart = !paused && (state?.tokenCount ?? 0) > 0;
   const unavailable = pending || !!recovery || !recoveryReady || needsRefresh;
   const lastBalanceRead = useRef(-Infinity);
@@ -195,7 +195,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
       document.removeEventListener('visibilitychange', onReturn);
     };
   }, [userId, state, active, canStart, unavailable]);
-  const checkInHint = <div className={styles.checkInHint}>{paused ? 'Balloon Pump is paused. No new balloons or tokens for now.' : '+1 token per booking check-in'}</div>;
+  const checkInHint = !paused && <div className={styles.checkInHint}>+1 token per booking check-in</div>;
   const freshPop = popped && impact.kind === 'pop';
   const lostMinutes = popped && run.proof ? getSignalRelayStage(run.proof.rules, cleared)?.returnMinutes ?? 0 : 0;
   const lossMessage = lostMinutes ? `${lostMinutes} min lost this round.` : 'No minutes collected.';
@@ -221,6 +221,10 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
         signal: AbortSignal.timeout(20_000),
       });
       const next = await response.json();
+      if (!response.ok && next.code === 'PAUSED') {
+        setState(current => current && { ...current, paused: true });
+        return;
+      }
       if (!response.ok) throw new Error(next.error ?? 'Could not confirm your Balloon Token.');
       setState(current => preserveRewardTickets(next as SignalRelayState, current));
       if (next.review.claimed) setConfirmedDay(next.review.date);
@@ -269,6 +273,10 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
       savePending(userId, null);
       setRecovery(null);
       if (!response.ok) {
+        if (result.code === 'PAUSED') {
+          setState(current => current && { ...current, paused: true });
+          return;
+        }
         setError(typeof result.error === 'string' ? result.error : 'This action is no longer available.');
         setNeedsRefresh(true);
         return;
@@ -343,11 +351,15 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
           </div>
           <div className={styles.controls}>
             {userId && state && <GamePlayBalance game="Balloon Pump" count={state.tokenCount} />}
-            <BalloonPumpInfo />
+            <BalloonPumpInfo paused={paused} />
           </div>
         </header>
 
-        {userId && state && <div className={styles.hud}>
+        {paused && <p role="status" className={styles.paused}>
+          <strong>New rounds paused</strong>
+          {active ? 'You can finish this round.' : 'You can still redeem valid tickets at the counter.'}
+        </p>}
+        {userId && state && (!paused || active || done) && <div className={styles.hud}>
           {done ? <div className={styles.stakeBox}>
             <span className={styles.hudLabel}>{kept ? 'Reward Ticket' : `Popped on pump ${cleared + 1}`}</span>
             {kept
@@ -377,7 +389,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
           </div>
         </div>
 
-        {!userId ? <div className={styles.signIn}>
+        {!userId ? paused ? <Link className="btn btn-ghost btn-sm" href="/login?callbackUrl=%2Fballoon-pump" prefetch={false}>Sign in to check an open round</Link> : <div className={styles.signIn}>
             <h2 className="font-orbitron">Pump it. Collect before it pops.</h2>
             <p>Sign in and get a Balloon Token to play.</p>
             <Link className={styles.cta} data-ready href="/login?callbackUrl=%2Fballoon-pump" prefetch={false}>Sign in to play</Link>
@@ -397,7 +409,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
               </button>
               : <>
                 {checkInHint}
-                {popped && <button type="button" className={styles.cta} onClick={newBalloon} disabled={unavailable}>
+                {popped && !paused && <button type="button" className={styles.cta} onClick={newBalloon} disabled={unavailable}>
                   <RotateCcw size={16} aria-hidden="true" /> Reset balloon
                 </button>}
               </>}
@@ -434,12 +446,12 @@ export default function SignalRelayClient({ userId, initialState, vrOffer }: { u
           {olderTickets.map(ticket => <RewardTicketCard inVault key={ticket.id} ticket={getBalloonRewardTicketDisplay(ticket)} />)}
         </section>}
 
-        <Suspense fallback={null}>
-          <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !paused && !state.review.claimed}
+        {!paused && <Suspense fallback={null}>
+          <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !state.review.claimed}
             claimed={!!state?.review.claimed} confirmed={!!confirmedDay && confirmedDay === state?.review.date}
             busy={claimBusy} disabled={active || (!!userId && (unavailable || !state))}
             onClaim={() => void claimDailyToken()} />
-        </Suspense>
+        </Suspense>}
         {state?.nextTokenExpiresAt && <p className={styles.tokenExpiry}><GamePlayExpiry expiresAt={state.nextTokenExpiresAt} /></p>}
 
         <span className="emi-sr-only" role="status">{claimBusy ? 'Claiming your Balloon Token.' : pending ? 'Checking your round.'

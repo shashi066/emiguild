@@ -6,6 +6,7 @@ import { getPsvr2Packages, PSVR2_PROFILE, psvr2BookingHref } from '@/lib/station
 import { auth } from '@/auth';
 import SignalRelayClient from '@/components/SignalRelayClient';
 import { getSignalRelayState } from '@/lib/signal-relay';
+import { isBalloonPumpListed } from '@/lib/balloon-pump-server';
 import { isSignalRelayEnabled } from '@/lib/signal-relay-pilot';
 
 export const dynamic = 'force-dynamic';
@@ -39,8 +40,12 @@ export default async function BalloonPumpPage() {
   if (!isSignalRelayEnabled()) notFound();
 
   const userId = (await auth())?.user?.id;
+  if (!userId) {
+    const open = await isBalloonPumpListed();
+    return <SignalRelayClient initialPaused={!open} vrOffer={open ? getVrOffer() : undefined} />;
+  }
+
   const vrOffer = getVrOffer();
-  if (!userId) return <SignalRelayClient vrOffer={vrOffer} />;
 
   try {
     const state = await getSignalRelayState(userId);

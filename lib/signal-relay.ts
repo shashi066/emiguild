@@ -113,7 +113,7 @@ type RelayDb = Pick<Prisma.TransactionClient, 'signalRelayRun'>;
 const ticketFields = { id: true, expiresAt: true, status: true, rewardSnapshot: true } as const;
 type Round = SignalRelayRun & { createdTicket?: Prisma.ArmoryTicketGetPayload<{ select: typeof ticketFields }> };
 type Eligibility = Awaited<ReturnType<typeof readTokens>>;
-type ActionResult = { run: Round | null; eligibility?: Eligibility };
+type ActionResult = { run: Round | null; eligibility?: Eligibility; verifiedOpen?: true };
 
 async function readTokens(db: Pick<Prisma.TransactionClient, 'rewardReceipt'>, userId: string, now: Date, action?: SignalRelayAction) {
   const day = getIstDateKey(now);
@@ -191,7 +191,7 @@ function runView(run: SignalRelayRun, rules: SignalRelayRules, ticket: SignalRel
   };
 }
 
-async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'armoryTicket' | 'setting'>, userId: string, secret: string, now: Date, { run, eligibility: knownEligibility }: ActionResult, includeTickets = false): Promise<SignalRelayState> {
+async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'armoryTicket' | 'setting'>, userId: string, secret: string, now: Date, { run, eligibility: knownEligibility, verifiedOpen }: ActionResult, includeTickets = false): Promise<SignalRelayState> {
   const activeRun = run?.status === 'ACTIVE' ? run : null;
   const savedRules = run ? runRules(run) : null;
   const displayRules = activeRun && savedRules ? savedRules : SIGNAL_RELAY_RULES;
@@ -212,7 +212,7 @@ async function stateFor(db: Pick<Prisma.TransactionClient, 'rewardReceipt' | 'ar
       select: ticketFields,
       orderBy: [{ claimedAt: 'desc' }, { id: 'asc' }],
     }) : null,
-    isBalloonPumpOpen(db),
+    verifiedOpen ?? isBalloonPumpOpen(db),
   ]);
   const attempt = eligibility.tokens.length ? 'available' : 'used';
   const ticket = savedTicket ? { id: savedTicket.id, expiresAt: savedTicket.expiresAt.toISOString(), status: savedTicket.status,
@@ -310,7 +310,7 @@ async function startRun(tx: Prisma.TransactionClient, userId: string, secret: st
     expiresAt: new Date(terms.expiresAt), settlesAt: new Date(terms.settlesAt), startedAt, settledAt: held ? null : now,
   } });
   // A start spends only the earliest-expiring token. A failed write rolls back the whole action.
-  return { run, eligibility: { ...eligibility, tokens: eligibility.tokens.slice(1) } };
+  return { run, verifiedOpen: true, eligibility: { ...eligibility, tokens: eligibility.tokens.slice(1) } };
 }
 
 export async function grantSignalRelayReviewToken(userId: string, date: string, clock = () => new Date()) {
@@ -326,7 +326,11 @@ export async function grantSignalRelayReviewToken(userId: string, date: string, 
       await saveReceipt(tx, userId, REVIEW_OPERATION, reviewKey(date), { date }, { expiresAt: rewardExpiry(now).toISOString() });
     }
     const previous = await latestRun(tx, userId);
-    return stateFor(tx, userId, secret, now, { run: previous ? await expireRun(tx, previous, now) : null });
+    return stateFor(tx, userId, secret, now, {
+      run: previous ? await expireRun(tx, previous, now) : null,
+      // A retry keeps its token snapshot. A new grant verified availability but changed the balance.
+      ...(eligibility.review.claimed ? { eligibility } : { verifiedOpen: true }),
+    });
   });
 }
 

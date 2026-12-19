@@ -428,8 +428,25 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   const setPump = async enabled => (await admin.request.patch(pumpSwitch, { data: { enabled }, headers: { Origin: base } })).json();
   assert.deepEqual(await setPump(false), { configured: true, enabled: false });
   assert.equal((await (await player.request.get(endpoint)).json()).paused, true);
+  await admin.goto(base + '/admin/balloon-pump');
+  await admin.getByRole('button', { name: 'Resume Balloon Pump' }).waitFor();
+  const promotion = admin.getByRole('button', { name: 'Preview promotion' });
+  assert.ok(await promotion.isDisabled());
+  const paused = await browser.newPage({
+    storageState: await player.context().storageState(), viewport: { width: 320, height: 720 },
+  });
+  await paused.goto(base + gamePath);
+  await paused.getByText('New rounds paused', { exact: true }).waitFor();
+  assert.equal(await paused.getByText('+1 Balloon Token', { exact: true }).count(), 0);
+  await paused.goto(base + '/vault');
+  const shortcuts = paused.locator('nav[aria-labelledby="reward-quests-heading"]');
+  await shortcuts.getByRole('link', { name: 'Artifacts' }).waitFor();
+  assert.equal(await shortcuts.locator('a[href="/balloon-pump"]').count(), 0);
   assert.deepEqual(await setPump(true), { configured: true, enabled: true });
   assert.equal((await (await player.request.get(endpoint)).json()).paused, false);
+  await paused.reload();
+  await shortcuts.getByRole('link', { name: 'Balloon Pump' }).waitFor();
+  await paused.close();
   const genericPause = await admin.request.put(`${base}/api/admin/settings`, {
     data: [{ key: 'balloon_pump_enabled', value: 'false' }], headers: { Origin: base },
   });
@@ -455,8 +472,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   console.log('Chrome verified staff ticket lookup, confirmation, duplicate protection and player access denial.');
 
   await admin.setViewportSize({ width: 1440, height: 900 });
-  // Existing customer features start visible after deploy; hide Tournaments to check the hidden state.
-  await setTournamentsVisibility(admin, false);
+  // Fresh deployments must hide Tournaments without an admin changing the switch.
   const events = `${base}/api/tournaments`;
   const response = await admin.request.post(events, { data: { name: 'Browser tournament fixture', date: '2090-01-01' } });
   assert.equal(response.status(), 201);

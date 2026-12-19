@@ -203,6 +203,8 @@
 .spinner { flex: none; animation: spin .7s linear infinite; }
 
 .reset { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; margin: 0; color: var(--bp-muted); font-size: .8rem; }
+.paused { display: grid; gap: 4px; margin: 0; color: var(--bp-muted); font-size: .84rem; }
+.paused strong { color: #ffd166; font-size: 1rem; }
 .checkInHint { text-align: center; color: var(--bp-muted); font-size: .8rem; }
 .error { margin: 0; color: #ffd1d6; font-size: .8rem; border: 1px solid #a05e68; border-radius: 8px; padding: 10px; }
 .daily { display: grid; gap: 7px; border-top: 1px solid var(--bp-line); padding-top: 12px; }

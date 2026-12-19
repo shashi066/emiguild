@@ -1,5 +1,6 @@
 'use client';
 
+import { formatRewardTicketDeadline } from '@/lib/reward-ticket';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -780,7 +781,7 @@ export function AdminTower({ initialConfig, manualGrantExpiresAt, initialError =
                         {ticket && <small>{ticket.status === 'Redeemed' ? 'Used' : ticket.status}</small>}
                         {ticket?.status === 'Available' && (
                           <>
-                            <small>Use by {formatDate(new Date(Date.parse(ticket.expiresAt) - 1).toISOString())} IST</small>
+                            <small>Use by {formatRewardTicketDeadline(ticket.expiresAt)} IST</small>
                             <button className="btn btn-secondary btn-sm tower-redeem" type="button" disabled={historyLoading} onClick={() => {
                               setRedemptionError('');
                               setRedemption({ ticket, player: item.user.name });

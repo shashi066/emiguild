@@ -505,7 +505,7 @@ test('shows a one-time lightweight confirmation after a successful Tower claim',
   assert.equal(source.includes('aria-label="Close reward confirmation"'), true);
   assert.equal(source.includes('<h2 id="tower-claim-title">Congratulations!</h2>'), true);
   assert.equal(source.includes('You won <strong>{rewardLabel(claimedTicket.reward)}</strong>.'), true);
-  assert.equal(source.includes('Redeem by <strong>{formatExpiry(claimedTicket.expiresAt)}</strong>'), true);
+  assert.equal(source.includes('Redeem by <strong>{formatRewardTicketDeadline(claimedTicket.expiresAt)} IST</strong>'), true);
   assert.equal(source.includes('onClick={() => closeClaimPopup(true)}'), true);
   assert.equal(source.includes('onClose={() => closeClaimPopup()}'), true);
   assert.equal(source.includes('setClaimedTicket(initialState'), false);

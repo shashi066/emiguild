@@ -27,7 +27,7 @@ import { TowerReviewButton } from '@/components/TowerReviewButton';
 import type { TowerReviewState } from '@/lib/tower-review';
 import { RewardTicketCard } from '@/components/RewardTicketCard';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
-import { getTowerRewardTicketDisplay } from '@/lib/reward-ticket';
+import { formatRewardTicketDeadline, getTowerRewardTicketDisplay } from '@/lib/reward-ticket';
 import {
   getTowerFloorPresentation,
   getTowerFocusedLevel,
@@ -843,7 +843,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
               <span className="tower-claim-icon" aria-hidden="true"><Trophy size={28} /></span>
               <h2 id="tower-claim-title">Congratulations!</h2>
               <p id="tower-claim-description">You won <strong>{rewardLabel(claimedTicket.reward)}</strong>.</p>
-              <p id="tower-claim-deadline" className="tower-claim-deadline"><Clock3 size={15} aria-hidden="true" /> Redeem by <strong>{formatExpiry(claimedTicket.expiresAt)}</strong></p>
+              <p id="tower-claim-deadline" className="tower-claim-deadline"><Clock3 size={15} aria-hidden="true" /> Redeem by <strong>{formatRewardTicketDeadline(claimedTicket.expiresAt)} IST</strong></p>
               <button type="button" className="tower-main-button tower-check-tickets" onClick={() => closeClaimPopup(true)}>
                 <Gift size={17} aria-hidden="true" /> Check Tickets
               </button>
