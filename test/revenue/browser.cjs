@@ -17,7 +17,7 @@ async function login(browser, admin) {
   const page = await context.newPage();
   page.setDefaultTimeout(45_000);
   const destination = admin ? '/admin' : '/';
-  await page.goto(base + '/login?callbackUrl=' + encodeURIComponent(destination));
+  await page.goto(base + '/login?callbackUrl=' + encodeURIComponent(destination), { waitUntil: 'networkidle' });
   await page.fill('#login-email', admin ? 'admin@example.test' : 'player@example.test');
   await page.fill('#login-password', process.env.REVENUE_TEST_PASSWORD);
   await page.click('#login-form button[type=submit]');
@@ -69,6 +69,18 @@ async function checkTotals(page, unlocked) {
     const code = readFileSync(process.env.REVENUE_OUTBOX, 'utf8');
     assert.match(code, /^\d{6}$/);
     assert.equal((await send(admin, 'request')).status(), 429);
+    await admin.getByText(/Enter the code sent to/).waitFor();
+    await admin.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await field.waitFor({ state: 'detached' });
+    await admin.reload({ waitUntil: 'networkidle' });
+    await admin.evaluate(() => {
+      window.realNow = Date.now;
+      Date.now = () => window.realNow() + 65000;
+    });
+    await toggle.click();
+    await field.waitFor({ timeout: 5000 });
+    assert.match(await admin.locator('#revenue-message').innerText(), /Enter the code sent to/);
+    await admin.evaluate(() => { Date.now = window.realNow; delete window.realNow; });
     assert.equal((await send(admin, 'verify', { code: code === '000000' ? '000001' : '000000' })).status(), 400);
     assert.equal((await admin.request.get(range)).status(), 403);
     await field.fill(code);
@@ -97,6 +109,10 @@ async function checkTotals(page, unlocked) {
       }
     }
     await admin.bringToFront();
+    const reloads = [];
+    bookingTab.on('request', req => {
+      if (req.url().startsWith(base + '/api/bookings?')) reloads.push(req.url());
+    });
     const locked = admin.waitForResponse(access + 'lock');
     await toggle.click();
     assert.equal((await locked).status(), 200);
@@ -104,6 +120,7 @@ async function checkTotals(page, unlocked) {
     await dayTotal.filter({ hasText: '••••' }).waitFor();
     console.log('PASS unlocked reload and cross-tab Bookings day total masking');
     await checkTotals(admin, false);
+    assert.deepEqual(reloads, [], 'Locking should not reload filtered bookings');
     assert.equal((await (await send(admin, 'status')).json()).unlocked, false);
     assert.equal((await send(admin, 'verify', { code })).status(), 400);
     console.log('PASS isolated admin sessions, explicit lock and spent-code rejection');

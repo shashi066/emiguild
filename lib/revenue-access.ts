@@ -10,7 +10,7 @@ const minute = 60_000;
 const windowMs = 15 * minute;
 const idleMs = 3 * minute;
 const locked = { unlocked: false } as const;
-type AccessStatus = typeof locked | { unlocked: true; expiresAt: number; idleExpiresAt: number };
+type AccessStatus = (typeof locked & { maskedEmail?: string; codeExpiresAt?: number }) | { unlocked: true; expiresAt: number; idleExpiresAt: number };
 type ResponseData = { status: number; body: AccessStatus & { maskedEmail?: string; error?: string } };
 export type RevenueAction = 'request' | 'verify' | 'lock' | 'activity' | 'status';
 
@@ -48,9 +48,13 @@ export async function getRevenueAccessStatus(session: Session | null): Promise<A
     const { sessionKey, userId, recipientKey } = who;
     const row = await prisma.revenueAccess.findFirst({
       where: { sessionKey, userId, recipientKey, user: { role: 'ADMIN' } },
-      select: { expiresAt: true, idleExpiresAt: true },
+      select: { expiresAt: true, idleExpiresAt: true, codeExpiresAt: true },
     });
-    return statusOf(row, Date.now());
+    const now = Date.now();
+    if (row?.codeExpiresAt && row.codeExpiresAt.getTime() > now) {
+      return { ...locked, maskedEmail: who.maskedEmail, codeExpiresAt: row.codeExpiresAt.getTime() };
+    }
+    return statusOf(row, now);
   } catch {
     return locked;
   }
@@ -111,7 +115,7 @@ export async function revenueAccessAction(session: Session | null, action: Reven
         codeExpiresAt: new Date(now + 5 * minute), expiresAt: null, idleExpiresAt: null,
       };
       await tx.revenueAccess.upsert({ where: { sessionKey }, create: { sessionKey, ...challenge }, update: challenge });
-      return { status: 200, body: { ...locked, maskedEmail } };
+      return { status: 200, body: { ...locked, maskedEmail, codeExpiresAt: challenge.codeExpiresAt.getTime() } };
     }
 
     if (!row?.codeDigest || !row.codeExpiresAt || row.codeExpiresAt.getTime() <= now || !throttle) {

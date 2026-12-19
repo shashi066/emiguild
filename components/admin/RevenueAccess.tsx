@@ -6,8 +6,8 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { AdminModalShell } from './AdminModalShell';
 
-type Access = { unlocked: boolean; expiresAt?: number; idleExpiresAt?: number };
-type Reply = Access & { maskedEmail?: string; error?: string };
+type Access = { unlocked: boolean; expiresAt?: number; idleExpiresAt?: number; maskedEmail?: string; codeExpiresAt?: number };
+type Reply = Access & { error?: string };
 type Action = 'request' | 'verify' | 'lock' | 'status' | 'activity';
 const hidden = { unlocked: false };
 const lockEvent = 'emiguild:revenue-locked';
@@ -17,7 +17,8 @@ export const useRevenueAccess = () => useContext(Context);
 async function post(action: Action, code?: string): Promise<Reply> {
   const response = await fetch('/api/admin/revenue-access/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(code ? { code } : {}), cache: 'no-store', signal: AbortSignal.timeout(20000),
+    body: JSON.stringify(code ? { code } : {}), cache: 'no-store',
+    signal: AbortSignal.timeout(action === 'request' ? 75000 : 35000),
   });
   const data = await response.json();
   if (!response.ok || data.error) throw new Error(data.error || 'Could not confirm access. Try again.');
@@ -38,11 +39,12 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
       loginId !== session.data.user.revenueSessionId));
   const [access, setAccess] = useState(initial);
   const [dialog, setDialog] = useState(false);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initial.maskedEmail ?? '');
+  const codeExpiresAt = useRef(initial.codeExpiresAt ?? 0);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Action | null>(null);
-  const [resendAt, setResendAt] = useState(0);
+  const [resendAt, setResendAt] = useState(initial.codeExpiresAt ? initial.codeExpiresAt - 240000 : 0);
   const [seconds, setSeconds] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const revision = useRef(0);
@@ -150,10 +152,18 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
     }
     const version = revision.current;
     try {
-      const next = await post(action, action === 'verify' ? code : undefined);
+      const next = await post(action, action === 'verify' ? code : undefined).catch(async cause => {
+        // A dropped response can follow a committed verification. Never replay the code.
+        if (action === 'verify' && (cause instanceof TypeError || cause?.name === 'TimeoutError')) {
+          const status = await post('status');
+          if (status.unlocked) return status;
+        }
+        throw cause;
+      });
       if (version !== revision.current) return;
       if (action === 'request' && !next.unlocked) {
         setEmail(next.maskedEmail ?? '');
+        codeExpiresAt.current = next.codeExpiresAt ?? 0;
         setCode('');
         setResendAt(Date.now() + 60000);
         setSeconds(60);
@@ -197,7 +207,10 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
     setDialog(true);
     setSeconds(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
     setError('');
-    if (Date.now() >= resendAt) void submit('request');
+    if ((!email || Date.now() >= codeExpiresAt.current) && Date.now() >= resendAt) {
+      setEmail('');
+      void submit('request');
+    }
   }
 
   // Wait for a server render belonging to this unlock before revealing any totals.
@@ -223,7 +236,7 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
             required pattern="[0-9]{6}" value={code} readOnly={!!pending || coolingDown}
             onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
         </label>
-        {error && <p className="alert alert-error" role="alert">{error}</p>}
+        {error && <div className="alert alert-error" role="alert">{error}</div>}
         <div className="revenue-actions">
           <button type="button" className="btn btn-ghost btn-sm" disabled={!!pending || !!seconds}
             onClick={() => void submit('request')}>{seconds ? 'Resend in ' + seconds + 's' : 'Resend code'}</button>

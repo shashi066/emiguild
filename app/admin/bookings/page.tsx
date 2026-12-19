@@ -1094,7 +1094,7 @@ export default function AdminBookingsPage() {
 
   useEffect(() => { void refreshStations().catch(() => {}); }, [refreshStations]);
 
-  const readRevenue = !!dateFilter && unlocked;
+  const revenueVisible = useRef(unlocked);
   const fetchBookings = useCallback(async () => {
     const request = ++bookingRead.current;
     setLoading(true);
@@ -1108,6 +1108,7 @@ export default function AdminBookingsPage() {
       const res = await fetch(`/api/bookings?${params}`, { cache: 'no-store' });
       const data = await res.json();
       if (request !== bookingRead.current) return;
+      const readRevenue = !!dateFilter && revenueVisible.current;
       if (readRevenue && (res.status === 401 || res.status === 403 || (res.ok && data.dayRevenue === null))) hide();
       setBookings((data.bookings ?? []).map((booking: Booking) => ({
         ...booking,
@@ -1130,7 +1131,15 @@ export default function AdminBookingsPage() {
     } finally {
       if (request === bookingRead.current) setLoading(false);
     }
-  }, [search, statusFilter, dateFilter, typeFilter, readRevenue, hide]);
+  }, [search, statusFilter, dateFilter, typeFilter, hide]);
+
+  useEffect(() => {
+    const justUnlocked = unlocked && !revenueVisible.current;
+    revenueVisible.current = unlocked;
+    if (!unlocked) setDayRevenue(null);
+    // Locking only clears the total. Keep the table and any pending filter read intact.
+    if (justUnlocked && dateFilter) void fetchBookings();
+  }, [unlocked, dateFilter, fetchBookings]);
 
   useEffect(() => {
     bookingRead.current++;
