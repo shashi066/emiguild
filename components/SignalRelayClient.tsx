@@ -225,7 +225,10 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
         setState(current => current && { ...current, paused: true });
         return;
       }
-      if (!response.ok) throw new Error(next.error ?? 'Could not confirm your Balloon Token.');
+      if (!response.ok) {
+        if (next.code === 'STALE_DATE') setNeedsRefresh(true);
+        throw new Error(next.error ?? 'Could not confirm your Balloon Token.');
+      }
       setState(current => preserveRewardTickets(next as SignalRelayState, current));
       if (next.review.claimed) setConfirmedDay(next.review.date);
       if (done && run && next.tokenCount > 0) {
@@ -333,6 +336,14 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
   }
 
   const hudLabel = active ? 'To collect' : 'Today’s balloon';
+  const dailyClaim = {
+    claimable: !!userId && !!state && !state.review.claimed,
+    claimed: !!state?.review.claimed,
+    confirmed: !!confirmedDay && confirmedDay === state?.review.date,
+    busy: claimBusy,
+    disabled: active || (!!userId && (unavailable || !state)),
+    onClaim: () => void claimDailyToken(),
+  };
   const hudValue = active ? <><span className={styles.amount}>{minutes}</span> <span className={styles.unit}>min</span></>
     : playing ? <span className={styles.readyLabel}>Ready to pump</span>
     : <><Lock size={18} aria-hidden="true" /> Get a token to play</>;
@@ -446,11 +457,8 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
           {olderTickets.map(ticket => <RewardTicketCard inVault key={ticket.id} ticket={getBalloonRewardTicketDisplay(ticket)} />)}
         </section>}
 
-        {!paused && <Suspense fallback={null}>
-          <DailyBalloon vrOffer={vrOffer} claimable={!!userId && !!state && !state.review.claimed}
-            claimed={!!state?.review.claimed} confirmed={!!confirmedDay && confirmedDay === state?.review.date}
-            busy={claimBusy} disabled={active || (!!userId && (unavailable || !state))}
-            onClaim={() => void claimDailyToken()} />
+        {!paused && <Suspense fallback={<DailyBalloon {...dailyClaim} />}>
+          <DailyBalloon vrOffer={vrOffer} {...dailyClaim} />
         </Suspense>}
         {state?.nextTokenExpiresAt && <p className={styles.tokenExpiry}><GamePlayExpiry expiresAt={state.nextTokenExpiresAt} /></p>}
 

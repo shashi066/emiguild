@@ -273,6 +273,19 @@ async function checkGuestSignIn(browser) {
   }
 }
 
+async function checkMidnightClaim(page, endpoint) {
+  await page.route(endpoint + '/review-token', route => route.fulfill({
+    status: 409, json: { code: 'STALE_DATE', error: 'A new day started. Refresh before claiming your token.' },
+  }), { times: 1 });
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('link', { name: /Explore PSVR2/ }).click();
+  await (await popup).close();
+  const retry = page.getByRole('button', { name: 'Try again', exact: true });
+  await retry.click();
+  await retry.waitFor({ state: 'hidden' });
+  assert.equal((await (await page.request.get(endpoint)).json()).review.claimed, false);
+}
+
 async function checkVrLink(page, endpoint) {
   const before = await (await page.request.get(endpoint)).json();
   const review = page.getByRole('link', { name: /Explore PSVR2/ });
@@ -561,6 +574,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     assert.equal((await (await balanceResponse).json()).tokenCount, 0);
     await page.waitForFunction(() => !document.querySelector('[aria-labelledby="balloon-title"] [aria-busy="true"]'));
+    await checkMidnightClaim(page, endpoint);
     await checkVrLink(page, endpoint);
     await start.waitFor();
     const home = await browser.newPage({ storageState: await page.context().storageState() });
