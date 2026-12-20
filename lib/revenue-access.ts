@@ -64,7 +64,7 @@ export async function hasRevenueAccess(session: Session | null): Promise<boolean
   return (await getRevenueAccessStatus(session)).unlocked;
 }
 
-export async function revenueAccessAction(session: Session | null, action: RevenueAction, code?: string): Promise<ResponseData> {
+export async function revenueAccessAction(session: Session | null, action: RevenueAction, code?: string, idleForMs = 0): Promise<ResponseData> {
   if (session?.user?.role !== 'ADMIN' || !session.user.id) return failure(403, 'Forbidden.');
   if (!session.user.revenueSessionId) return failure(403, 'Sign in again to access revenue.');
   if (action === 'lock') {
@@ -85,7 +85,7 @@ export async function revenueAccessAction(session: Session | null, action: Reven
     const state = statusOf(row, now);
     if (action === 'activity') {
       if (!state.unlocked) return { status: 200, body: locked };
-      const idleExpiresAt = Math.min(now + idleMs, state.expiresAt);
+      const idleExpiresAt = Math.max(state.idleExpiresAt, Math.min(now + idleMs - idleForMs, state.expiresAt));
       await tx.revenueAccess.update({ where: { sessionKey }, data: { idleExpiresAt: new Date(idleExpiresAt) } });
       return { status: 200, body: { ...state, idleExpiresAt } };
     }

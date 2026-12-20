@@ -83,9 +83,15 @@ async function checkTotals(page, unlocked) {
     await admin.evaluate(() => { Date.now = window.realNow; delete window.realNow; });
     assert.equal((await send(admin, 'verify', { code: code === '000000' ? '000001' : '000000' })).status(), 400);
     assert.equal((await admin.request.get(range)).status(), 403);
+    await admin.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() - 120000;
+    });
     await field.fill(code);
     await admin.getByRole('button', { name: 'Unlock revenue', exact: true }).click();
     await admin.getByText(/₹\s*833/).first().waitFor();
+    const clock = await admin.locator('.revenue-countdown').innerText();
+    assert.match(clock, /^(?:3:00|2:\d{2})$/, 'timer must be independent of device clock skew');
     await checkTotals(admin, true);
     await admin.reload();
     await admin.getByText(/₹\s*833/).first().waitFor();

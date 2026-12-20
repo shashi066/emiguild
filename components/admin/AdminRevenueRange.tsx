@@ -26,7 +26,7 @@ function RevenueRange({
   initialBookingCount,
   initialRentalCount,
 }: Props & { unlocked: boolean }) {
-  const { hide } = useRevenueAccess();
+  const { hide, checking } = useRevenueAccess();
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
   const [revenue, setRevenue] = useState(initialRevenue);
@@ -125,7 +125,7 @@ function RevenueRange({
           <div className="admin-revenue-range-label" style={{ margin: 0 }}>{rangeLabel} revenue</div>
         </div>
         <div className="admin-revenue-range-value">
-          {loading ? '...' : (revenue === null ? '••••' : formatCurrency(revenue))}
+          {loading ? '...' : (checking || revenue === null ? '••••' : formatCurrency(revenue))}
         </div>
         <div className={error ? 'admin-revenue-range-error' : 'admin-revenue-range-count'}>
           {error || (unlocked && revenue === null ? '' : `${bookingCount} booking${bookingCount === 1 ? '' : 's'} + ${rentalCount} PS5 rental${rentalCount === 1 ? '' : 's'} counted`)}

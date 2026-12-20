@@ -7,5 +7,5 @@ import { getRevenueAccessStatus } from './revenue-access';
 export const getAdminRevenuePageAccess = cache(async () => {
   const session = await auth();
   if (session?.user.role !== 'ADMIN') redirect('/');
-  return { userId: session.user.id, loginId: session.user.revenueSessionId, access: await getRevenueAccessStatus(session) };
+  return { userId: session.user.id, loginId: session.user.revenueSessionId, access: { ...await getRevenueAccessStatus(session), serverNow: Date.now() } };
 });

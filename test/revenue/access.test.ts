@@ -93,6 +93,25 @@ test('OTP, inactivity and absolute limits expire and a new request prunes stale 
   assert.equal(await allowed(other), false);
 });
 
+test('batched activity uses last input, cannot shorten another tab’s grant or revive expired access', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const s = await admin();
+  await act(s, 'request');
+  await act(s, 'verify', latest());
+  now += 90000;
+  const expected = now + 179000;
+  const first = await act(s, 'activity', undefined, 1000);
+  assert.ok(first.body.unlocked);
+  assert.equal(first.body.idleExpiresAt, expected);
+  now += 10000;
+  const late = await act(s, 'activity', undefined, 30000);
+  assert.ok(late.body.unlocked);
+  assert.equal(late.body.idleExpiresAt, expected);
+  now = expected;
+  assert.equal((await act(s, 'activity', undefined, 1000)).body.unlocked, false);
+});
+
 test('cooldown, rolling send budget and failure lockout span logins and resends', async t => {
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);

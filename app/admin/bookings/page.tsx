@@ -1049,7 +1049,7 @@ function BookingFnbModal({
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function AdminBookingsPage() {
-  const { unlocked, hide } = useRevenueAccess();
+  const { unlocked, hide, checking } = useRevenueAccess();
   const bookingRead = useRef(0);
   const [bookings, setBookings]         = useState<Booking[]>([]);
   const [total, setTotal]               = useState(0);
@@ -1330,7 +1330,7 @@ export default function AdminBookingsPage() {
             <IndianRupee size={14} style={{ color: 'var(--color-accent-success)' }} />
             <span>Day Gaming Total</span>
             <strong style={{ color: 'var(--color-accent-success)', fontFamily: 'Orbitron, sans-serif', fontSize: '0.8rem' }}>
-              {!unlocked ? '••••' : dayRevenue?.date === dateFilter ? formatCurrency(dayRevenue.amount) : '...'}
+              {!unlocked || checking ? '••••' : dayRevenue?.date === dateFilter ? formatCurrency(dayRevenue.amount) : '...'}
             </strong>
           </div>
         )}

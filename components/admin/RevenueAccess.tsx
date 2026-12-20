@@ -6,27 +6,34 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { AdminModalShell } from './AdminModalShell';
 
-type Access = { unlocked: boolean; expiresAt?: number; idleExpiresAt?: number; maskedEmail?: string; codeExpiresAt?: number };
+type Access = { serverNow?: number; sampledAt?: number; unlocked: boolean; expiresAt?: number; idleExpiresAt?: number; maskedEmail?: string; codeExpiresAt?: number };
 type Reply = Access & { error?: string };
 type Action = 'request' | 'verify' | 'lock' | 'status' | 'activity';
 const hidden = { unlocked: false };
 const lockEvent = 'emiguild:revenue-locked';
-const Context = createContext({ unlocked: false, toggle: () => {}, hide: () => {}, busy: false, lockAt: 0 });
+const Context = createContext({ checking: false, unlocked: false, toggle: () => {}, hide: () => {}, busy: false, lockAt: 0 });
 export const useRevenueAccess = () => useContext(Context);
 
-async function post(action: Action, code?: string): Promise<Reply> {
+async function post(action: Action, code?: string, idleForMs?: number): Promise<Reply> {
+  const sampledAt = performance.now();
   const response = await fetch('/api/admin/revenue-access/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(code ? { code } : {}), cache: 'no-store',
+    body: JSON.stringify(code ? { code } : { idleForMs }), cache: 'no-store',
     signal: AbortSignal.timeout(action === 'request' ? 75000 : 35000),
   });
   const data = await response.json();
   if (!response.ok || data.error) throw new Error(data.error || 'Could not confirm access. Try again.');
-  return data;
+  return { ...data, sampledAt };
 }
 
 function deadline(access: Access) {
-  return Math.min(access.expiresAt ?? 0, access.idleExpiresAt ?? 0);
+  return localTime(access, Math.min(access.expiresAt ?? 0, access.idleExpiresAt ?? 0));
+}
+
+// Anchor timestamps to request start so slow responses never prolong visibility.
+function localTime(access: Access, timestamp: number) {
+  if (!timestamp || !access.serverNow) return 0;
+  return timestamp - access.serverNow + (access.sampledAt ?? 0);
 }
 
 export function RevenueAccessProvider({ initial, children, userId, loginId }: {
@@ -37,19 +44,28 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
   const signedOut = session.status === 'unauthenticated' || (session.status === 'authenticated' &&
     (session.data.user.id !== userId || session.data.user.role !== 'ADMIN' ||
       loginId !== session.data.user.revenueSessionId));
-  const [access, setAccess] = useState(initial);
+  const [access, setAccess] = useState<Access>(() => {
+    // A direct dashboard load may spend seconds streaming and hydrating.
+    // A client-side navigation must not inherit an unrelated document's start time.
+    const navigation = typeof window === 'undefined' ? undefined
+      : performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const sampledAt = navigation && navigation.name.split('#')[0] === window.location.href.split('#')[0]
+      ? navigation.requestStart : performance.now();
+    return { ...initial, sampledAt };
+  });
+  const [checking, setChecking] = useState(false);
   const [dialog, setDialog] = useState(false);
   const [email, setEmail] = useState(initial.maskedEmail ?? '');
-  const codeExpiresAt = useRef(initial.codeExpiresAt ?? 0);
+  const codeExpiresAt = useRef(localTime(access, initial.codeExpiresAt ?? 0));
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Action | null>(null);
-  const [resendAt, setResendAt] = useState(initial.codeExpiresAt ? initial.codeExpiresAt - 240000 : 0);
+  const [resendAt, setResendAt] = useState(codeExpiresAt.current ? codeExpiresAt.current - 240000 : 0);
   const [seconds, setSeconds] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const revision = useRef(0);
   const busy = useRef(false);
-  const current = useRef(initial);
+  const current = useRef<Access>(access);
   const dialogOpen = useRef(false);
 
   const update = useCallback((next: Access) => {
@@ -61,6 +77,7 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
     revision.current++;
     dialogOpen.current = false;
     update(hidden);
+    setChecking(false);
     setDialog(false);
     setCode('');
     setEmail('');
@@ -84,7 +101,7 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
 
   useEffect(() => {
     if (!access.unlocked) return;
-    const remaining = deadline(access) - Date.now();
+    const remaining = deadline(access) - performance.now();
     if (remaining <= 0) { hide(); return; }
     const timer = window.setTimeout(hide, remaining);
     return () => window.clearTimeout(timer);
@@ -92,28 +109,69 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
 
   useEffect(() => {
     if (!access.unlocked) return;
-    let checking = false;
-    const check = async (action: 'activity' | 'status') => {
-      if (checking || !current.current.unlocked || document.hidden) return;
-      const now = Date.now();
+    let disposed = false;
+    let inFlight = false;
+    let resumePending = false;
+    let latestInput: number | undefined;
+    let lastSent = performance.now();
+    let timer: number | undefined;
+
+    function schedule() {
+      if (disposed || inFlight || latestInput === undefined || timer !== undefined ||
+        current.current.idleExpiresAt === current.current.expiresAt) return;
+      // Keep a trailing update for brief interactions. Flush before the old grant expires.
+      const due = Math.min(lastSent + 90000, deadline(current.current) - 30000);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void check();
+      }, Math.max(0, due - performance.now()));
+    }
+    async function check() {
+      if (disposed || inFlight || !current.current.unlocked) return;
+      const now = performance.now();
       if (now >= deadline(current.current)) { hide(); return; }
-      if (action === 'activity' && (deadline(current.current) - now > 90000 ||
-        current.current.idleExpiresAt === current.current.expiresAt)) return;
-      checking = true;
+      const input = latestInput;
+      if (input === undefined && !resumePending) return;
+      latestInput = undefined;
+      resumePending = false;
+      window.clearTimeout(timer);
+      timer = undefined;
+      inFlight = true;
       const version = revision.current;
+      if (input !== undefined) lastSent = now;
       try {
-        const next = await post(action);
-        if (version !== revision.current) return;
-        if (!next.unlocked || next.expiresAt !== current.current.expiresAt) hide();
-        else update(next);
+        const next = input === undefined ? await post('status')
+          : await post('activity', undefined, Math.ceil(now - input));
+        if (disposed || version !== revision.current) return;
+        if (!next.unlocked || next.expiresAt !== current.current.expiresAt || deadline(next) <= performance.now()) {
+          hide();
+          return;
+        }
+        update(next);
+        if (!document.hidden && !resumePending) setChecking(false);
       } catch {
-        if (version === revision.current) hide();
+        if (!disposed && version === revision.current) hide();
       } finally {
-        checking = false;
+        inFlight = false;
+        if (!disposed && version === revision.current) {
+          if (resumePending) void check();
+          else schedule();
+        }
+      }
+    }
+    const activity = () => {
+      if (document.hidden || resumePending) return;
+      latestInput = performance.now();
+      schedule();
+    };
+    const resume = () => {
+      setChecking(true);
+      if (!document.hidden) {
+        resumePending = true;
+        void check();
       }
     };
-    const activity = () => { void check('activity'); };
-    const resume = () => { void check('status'); };
+    if (document.hidden) setChecking(true);
     const restore = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
     window.addEventListener('pointerdown', activity);
     window.addEventListener('wheel', activity, { passive: true });
@@ -121,6 +179,8 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
     window.addEventListener('pageshow', restore);
     document.addEventListener('visibilitychange', resume);
     return () => {
+      disposed = true;
+      window.clearTimeout(timer);
       window.removeEventListener('pointerdown', activity);
       window.removeEventListener('wheel', activity);
       window.removeEventListener('keydown', activity);
@@ -132,7 +192,7 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
   useEffect(() => {
     if (!dialog || !resendAt) return;
     function tick() {
-      const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((resendAt - performance.now()) / 1000));
       setSeconds(left);
       if (!left) setResendAt(0);
     }
@@ -163,14 +223,14 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
       if (version !== revision.current) return;
       if (action === 'request' && !next.unlocked) {
         setEmail(next.maskedEmail ?? '');
-        codeExpiresAt.current = next.codeExpiresAt ?? 0;
+        codeExpiresAt.current = localTime(next, next.codeExpiresAt ?? 0);
         setCode('');
-        setResendAt(Date.now() + 60000);
+        setResendAt(codeExpiresAt.current - 240000);
         setSeconds(60);
         requestAnimationFrame(() => input.current?.focus());
       } else if (action !== 'lock') {
         if (!dialogOpen.current) return;
-        if (!next.unlocked || deadline(next) <= Date.now()) throw new Error('Access expired. Request a new code.');
+        if (!next.unlocked || deadline(next) <= performance.now()) throw new Error('Access expired. Request a new code.');
         dialogOpen.current = false;
         update(next);
         setCode('');
@@ -205,9 +265,9 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
     if (access.unlocked) return void submit('lock');
     dialogOpen.current = true;
     setDialog(true);
-    setSeconds(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
+    setSeconds(Math.max(0, Math.ceil((resendAt - performance.now()) / 1000)));
     setError('');
-    if ((!email || Date.now() >= codeExpiresAt.current) && Date.now() >= resendAt) {
+    if ((!email || performance.now() >= codeExpiresAt.current) && performance.now() >= resendAt) {
       setEmail('');
       void submit('request');
     }
@@ -216,7 +276,7 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
   // Wait for a server render belonging to this unlock before revealing any totals.
   const unlocked = !signedOut && access.unlocked && initial.unlocked && access.expiresAt === initial.expiresAt;
   const coolingDown = !!seconds && !email;
-  return <Context.Provider value={{ unlocked, toggle, hide, lockAt: deadline(access), busy: signedOut || !!pending || (access.unlocked && !unlocked) }}>
+  return <Context.Provider value={{ checking, unlocked, toggle, hide, lockAt: deadline(access), busy: signedOut || !!pending || (access.unlocked && !unlocked) }}>
     {children}
     {!dialog && error && <div className="revenue-lock-error" role="alert">{error}
       <button type="button" className="btn btn-ghost btn-sm" onClick={() => void submit('lock')}>Retry lock</button>
@@ -257,8 +317,8 @@ export function RevenueAccessProvider({ initial, children, userId, loginId }: {
 function LockCountdown({ lockAt }: { lockAt: number }) {
   const [now, setNow] = useState<number>();
   useEffect(() => {
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    setNow(performance.now());
+    const timer = window.setInterval(() => setNow(performance.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
   if (!now) return null;

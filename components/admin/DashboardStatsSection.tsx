@@ -19,8 +19,8 @@ type DashboardData = {
 };
 
 export function DashboardStatsSection({ data }: { data: DashboardData }) {
-  const { unlocked } = useRevenueAccess();
-  const renderValue = (value: number | null) => unlocked && value !== null ? formatCurrency(value) : '••••';
+  const { unlocked, checking } = useRevenueAccess();
+  const renderValue = (value: number | null) => unlocked && !checking && value !== null ? formatCurrency(value) : '••••';
 
   const statsCards = [
     {
