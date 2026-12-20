@@ -1,3 +1,4 @@
+import { checkGameAccount } from '@/lib/game-account';
 import { getMineEligibility } from '@/lib/guess-36-bonuses';
 import { z } from 'zod';
 import { auth } from '@/auth';
@@ -13,6 +14,8 @@ const schema = z.object({
 export async function POST(request: Request) {
  const session = await auth();
  if (!session?.user?.id) return lifecycleJson({ error: 'Sign in to play.' }, 401);
+ const changed = checkGameAccount(request, session.user.id);
+ if (changed) return changed;
  try {
    requireOrigin(request);
    const input = schema.parse(await request.json());

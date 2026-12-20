@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { auth } from '@/auth';
 import { TowerClient } from '@/components/TowerClient';
+import { GameAccountGuard } from '@/components/GameAccountGuard';
 import { getTowerCurrent } from '@/lib/tower';
 import { GOOGLE_REVIEW_URL } from '@/lib/tower-review';
 
@@ -34,9 +35,9 @@ export default async function TowerPage() {
 
   try {
     const state = await getTowerCurrent(session.user.id);
-    return <TowerClient initialState={JSON.parse(JSON.stringify(state))} />;
+    return <GameAccountGuard userId={session.user.id}><TowerClient initialState={JSON.parse(JSON.stringify(state))} /></GameAccountGuard>;
   } catch (error) {
     console.error('Tower server state failed:', error);
-    return <TowerClient initialError="Tower of Rewards is taking longer than expected. Please refresh once." />;
+    return <GameAccountGuard userId={session.user.id}><TowerClient initialError="Tower of Rewards is taking longer than expected. Please refresh once." /></GameAccountGuard>;
   }
 }

@@ -10,7 +10,7 @@ async function load(entry) {
  const result = await build({ entryPoints:[entry],bundle:true,platform:'node',format:'cjs',packages:'external',write:false,plugins:[{name:'auth',setup(b){b.onResolve({filter:/^@\/auth$/},()=>({path:'auth',namespace:'mock'}));b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const auth=async()=>globalThis.__minesSession;',loader:'js'}));}}]});
  const filename=path.join(process.cwd(),'mines-http-test.cjs');const mod=new Module(filename,module);mod.filename=filename;mod.paths=module.paths;mod._compile(result.outputFiles[0].text,filename);return mod.exports;
 }
-const req=(body,origin='http://localhost')=>new Request('http://localhost/api/guess-36/reveal',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+const req=(body,origin='http://localhost')=>new Request('http://localhost/api/guess-36/reveal',{method:'POST',headers:{origin,'X-Expected-User-Id':globalThis.__minesSession?.user.id ?? '', 'Content-Type':'application/json'},body:JSON.stringify(body)});
 test('Mines mutations reject missing identity, cross-origin, malformed and extra fields before services',async()=>{
  for(const kind of ['reveal','collect']) {
   const route=await load(`app/api/guess-36/${kind}/route.ts`);globalThis.__minesSession=null;assert.equal((await route.POST(req({}))).status,401);

@@ -1,3 +1,4 @@
+import { checkGameAccount } from '@/lib/game-account';
 import { auth } from '@/auth';
 import { z } from 'zod';
 import { lifecycleJson } from '@/lib/lifecycle/http';
@@ -11,6 +12,8 @@ export async function POST(request: Request) {
   if (!isSignalRelayEnabled()) return lifecycleJson({ error: 'Game unavailable.' }, 404);
   const userId = (await auth())?.user?.id;
   if (!userId) return lifecycleJson({ error: 'Sign in to claim a Balloon Token.' }, 401);
+  const changed = checkGameAccount(request, userId);
+  if (changed) return changed;
   try {
     requireOrigin(request);
     const { date } = inputSchema.parse(await request.json());

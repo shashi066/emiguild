@@ -5,9 +5,9 @@ import styles from './game-play-balance.module.css';
 
 const expiryDay = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
 
-export function GamePlayBalance({ count, game }: { count: number; game: 'Guess 36' | 'Tower' | 'Balloon Pump' | 'Artifacts' }) {
+export function GamePlayBalance({ count, game }: { count: number | null; game: 'Guess 36' | 'Tower' | 'Balloon Pump' | 'Artifacts' }) {
   return <div className={styles.balance} data-empty={count === 0 || undefined} role="status" aria-label={`${game} token balance`}>
-    <Coins size={15} aria-hidden="true" /><strong>{count}</strong>
+    <Coins size={15} aria-hidden="true" /><strong>{count ?? '—'}</strong>
   </div>;
 }
 

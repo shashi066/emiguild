@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { LogIn } from 'lucide-react';
+import { useGameFetch } from './GameAccountGuard';
 import { GOOGLE_REVIEW_URL, type TowerReviewState } from '@/lib/tower-review';
 
 type TowerReviewGrant = { created: boolean; expiresAt: string };
@@ -18,6 +19,7 @@ export function TowerReviewButton({
   onTokenGranted?: (grant: TowerReviewGrant) => void;
   onClaimingChange?: (busy: boolean) => void;
 }) {
+  const fetch = useGameFetch();
   const review = initialReview;
   const [busy, setBusy] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);

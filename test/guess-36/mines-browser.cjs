@@ -162,7 +162,7 @@ async function commitThenDrop(route, context) {
  // Forward once with this device's real session, then drop only the browser response.
  // A separate request context avoids route.fetch keep-alive resets in Chrome.
  try {
-  const response=await context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base}});
+  const response=await context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base,'X-Expected-User-Id':route.request().headers()['x-expected-user-id']}});
   assert.equal(response.status(),200);
  } catch(error) { errors.push(`Interrupted-response fixture failed: ${error.message}`); }
  finally { await route.abort('failed').catch(()=>{}); }
@@ -171,7 +171,7 @@ async function reviewChecks(accountOnly = false) {
   const accountA=await member({revealed:[0]});
   const accountB=await member(null);const nextUser=accountB.user;await accountB.context.close();
   const pendingId=randomUUID();
-  const restored=await accountA.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:10,requestId:pendingId,mode:'TOKEN'},headers:{origin:base}});
+  const restored=await accountA.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:10,requestId:pendingId,mode:'TOKEN'},headers:{origin:base,'X-Expected-User-Id':accountA.user.id}});
   assert.equal(restored.status(),200);
   const owned=await(await accountA.context.request.get(base+'/api/guess-36/current?recover='+accountA.entry.id)).json();
   const pendingKey=`emiguild:guess36:${owned.recoveryKey}:start`;
@@ -250,7 +250,7 @@ async function reviewChecks(accountOnly = false) {
   await stalled.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
   let release,committed;const hold=new Promise(resolve=>release=resolve),ready=new Promise(resolve=>committed=resolve);
   await stalled.page.route('**/api/guess-36/review-token',async route=>{
-    const actual=await stalled.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base}});
+    const actual=await stalled.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base,'X-Expected-User-Id':route.request().headers()['x-expected-user-id']}});
     assert.equal(actual.status(),200);committed();await hold;await route.fulfill({response:actual}).catch(()=>{});
   });
   const popup=stalled.context.waitForEvent('page');await stalled.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await popup).close();await ready;
@@ -265,7 +265,7 @@ async function reviewChecks(accountOnly = false) {
   await leaving.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
   let finish,granted;const parked=new Promise(resolve=>finish=resolve),grantReady=new Promise(resolve=>granted=resolve);
   await leaving.page.route('**/api/guess-36/review-token',async route=>{
-    const response=await leaving.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base}});
+    const response=await leaving.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base,'X-Expected-User-Id':route.request().headers()['x-expected-user-id']}});
     assert.equal(response.status(),200);granted();await parked;await route.fulfill({response}).catch(()=>{});
   });
   const opened=leaving.context.waitForEvent('page');await leaving.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await opened).close();await grantReady;
@@ -419,7 +419,7 @@ async function finishWithInfo(game,endpoint,action,result) {
   await waitForGameIdle(second);
   await tile(second,0,'loot').waitFor();
   // Commit from the other authenticated device without changing browser focus.
-  const remotePick=await devices.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:1,runId:devices.entry.id,version:devices.entry.mineVersion},headers:{origin:base}});assert.equal(remotePick.status(),200);
+  const remotePick=await devices.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:1,runId:devices.entry.id,version:devices.entry.mineVersion},headers:{origin:base,'X-Expected-User-Id':devices.user.id}});assert.equal(remotePick.status(),200);
   await tile(second,2).click();await second.getByRole('button',{name:'Check result',exact:true}).waitFor();assert.equal(await tile(second,3).isEnabled(),false);await second.getByRole('button',{name:'Check result',exact:true}).click();await tile(second,1,'loot').waitFor();await second.getByRole('button',{name:'Collect 30 min',exact:true}).click();await second.getByRole('button',{name:'View ticket',exact:true}).waitFor();await returnToTab(devices.page);await devices.page.getByRole('button',{name:'View ticket',exact:true}).waitFor();assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:devices.entry.id}}),1);await secondContext.close();await devices.context.close();ok('two real devices recover stale versions and share one committed reward ticket');
   const session=await member({revealed:[0]});await session.context.clearCookies();await noReload(session,async()=>{await tile(session.page,1).click();await session.page.getByRole('button',{name:'Check result',exact:true}).waitFor();await session.page.getByRole('button',{name:'Check result',exact:true}).click();await session.page.getByRole('link',{name:'Sign in to play',exact:true}).waitFor();});assert.equal(await session.page.getByRole('button',{name:/^Tile /}).count(),0);await session.context.close();ok('expired session hides the board through in-place recovery');
   const leaving=await member({revealed:[0]});let releaseLeaving,leavingCommitted;const leavingReady=new Promise(resolve=>leavingCommitted=resolve);const leavingResponse=new Promise(resolve=>releaseLeaving=resolve);
@@ -497,7 +497,7 @@ async function finishWithInfo(game,endpoint,action,result) {
   await bonusGame.context.close();ok('actual pass-link bonus, separate Tower wallet and reload recovery of a committed first reveal');
   for(const width of [320,375,430,1280]) {
    const vault=await member({revealed:[0]},{width,height:900},true);
-   const grant=await vault.context.request.post(base+'/api/guess-36/review-token',{data:{date:today()},headers:{origin:base}});assert.equal(grant.status(),200);
+   const grant=await vault.context.request.post(base+'/api/guess-36/review-token',{data:{date:today()},headers:{origin:base,'X-Expected-User-Id':vault.user.id}});assert.equal(grant.status(),200);
    const quests=await openRewards(vault.page);
    const expedition=quests.getByRole('link',{name:'Guess 36',exact:true});
    await expedition.waitFor();

@@ -24,6 +24,7 @@ import { GamePlayBalance } from '@/components/GamePlayBalance';
 import TowerLoader from '@/components/TowerLoader';
 import { TowerRouteLoader, useTowerLoadingComplete } from '@/components/TowerLoadingBoundary';
 import { TowerReviewButton } from '@/components/TowerReviewButton';
+import { useGameFetch } from './GameAccountGuard';
 import type { TowerReviewState } from '@/lib/tower-review';
 import { RewardTicketCard } from '@/components/RewardTicketCard';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
@@ -198,6 +199,7 @@ function attemptMessage(attempt: TowerAttemptState | null, result: PickResult | 
 }
 
 export function TowerClient({ initialState, initialError = '' }: TowerClientProps) {
+  const fetch = useGameFetch();
   const routeLoadingComplete = useTowerLoadingComplete();
   const [state, setState] = useState<TowerState>(initialState ?? {
     enabled: true,
@@ -355,7 +357,7 @@ export function TowerClient({ initialState, initialError = '' }: TowerClientProp
         if (!background) setPendingAction((current) => current === 'refresh' ? null : current);
       }
     }
-  }, []);
+  }, [fetch]);
 
   const resetAttemptId = useRef(activeAttemptId);
   useEffect(() => { resetAttemptId.current = activeAttemptId; }, [activeAttemptId]);

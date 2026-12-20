@@ -3,6 +3,7 @@ import { use, useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Ticket } from 'lucide-react';
 import type { ExpeditionEligibility } from '@/lib/guess-36-bonuses';
 import styles from './expedition-review.module.css';
+import { useGameFetch } from './GameAccountGuard';
 
 export type PassDestination = 'deal' | 'passes' | 'token';
 
@@ -10,6 +11,7 @@ export function ExpeditionReviewButton({ review, recoveryKey, disabled, onGrante
   destination?: PassDestination | Promise<PassDestination>; stale?: boolean;
   review: ExpeditionEligibility['review']; recoveryKey: string | null; disabled?: boolean; onGranted: () => void;
 }) {
+  const fetch = useGameFetch();
   const resolved = typeof offer === 'string' ? offer : use(offer);
   const destination = stale && resolved === 'deal' ? 'passes' : resolved;
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [claimed, setClaimed] = useState('');

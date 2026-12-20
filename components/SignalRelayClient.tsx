@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { ArrowLeft, Check, ExternalLink, Gamepad2, LoaderCircle, Lock, RotateCcw, X } from 'lucide-react';
-import { Suspense, use, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Suspense, use, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { GameAccountGuard, GameAccountRejected, useGameFetch } from './GameAccountGuard';
 import { getSignalRelayStage, type SignalRelayAction, type SignalRelayState } from '@/lib/signal-relay-rules';
 import BalloonLatex, { balloonInk, balloonTone } from './BalloonLatex';
 import BalloonPedal, { airArrivalMs } from './BalloonPedal';
@@ -94,7 +95,19 @@ function DailyBalloon({ vrOffer, claimable, busy, disabled, claimed, confirmed, 
   </div>;
 }
 
-export default function SignalRelayClient({ userId, initialState, vrOffer, initialPaused = false }: { initialPaused?: boolean; userId?: string; initialState?: SignalRelayState; vrOffer?: VrOffer }) {
+type BalloonProps = { initialPaused?: boolean; userId?: string; initialState?: SignalRelayState; vrOffer?: VrOffer };
+
+export default function SignalRelayClient(props: BalloonProps) {
+  return <GameAccountGuard key={props.userId} userId={props.userId ?? null}>
+    <BalloonGame {...props} />
+  </GameAccountGuard>;
+}
+
+function BalloonGame({ userId, initialState, vrOffer, initialPaused = false }: BalloonProps) {
+  const gameFetch = useGameFetch();
+  const [stale, setStale] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const notifyTabs = useRef<() => void>(() => {});
   const [state, setState] = useState(initialState);
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [recovery, setRecovery] = useState<SignalRelayAction | null>(null);
@@ -113,6 +126,33 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
   const pumpRef = useRef<HTMLButtonElement>(null);
   const resultRef = useRef<HTMLHeadingElement>(null);
   const readyRef = useRef<HTMLParagraphElement>(null);
+
+  // Send only an invalidation. The receiving tab gets its own authenticated state.
+  useEffect(() => {
+    if (!userId) return;
+    const name = 'emiguild:balloon-changed:' + userId;
+    let channel: BroadcastChannel | undefined;
+    try { channel = new BroadcastChannel(name); } catch { /* Use storage events instead. */ }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === name && event.newValue) setStale(true);
+    };
+    if (channel) channel.onmessage = () => setStale(true);
+    else window.addEventListener('storage', onStorage);
+    notifyTabs.current = () => {
+      try {
+        if (channel) channel.postMessage('changed');
+        else {
+          localStorage.setItem(name, '1');
+          localStorage.removeItem(name);
+        }
+      } catch { /* Tab communication is optional in private browsing. */ }
+    };
+    return () => {
+      notifyTabs.current = () => {};
+      channel?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [userId]);
 
   useEffect(() => {
     const update = () => setPageVisible(document.visibilityState === 'visible');
@@ -133,23 +173,17 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
     focusTarget.current = null;
   }, [pending, dismissedRunId]);
 
-  const resetAt = state?.nextResetAt;
-  const serverNow = state?.serverNow;
-  useEffect(() => {
-    if (!resetAt || !serverNow || recovery || needsRefresh) return;
-    const timer = window.setTimeout(() => {
-      if (!inFlight.current) void refresh();
-    }, Math.max(0, Date.parse(resetAt) - Date.parse(serverNow)) + 100);
-    return () => window.clearTimeout(timer);
-  }, [resetAt, serverNow, recovery, needsRefresh]);
-
-  async function refresh() {
+  const lastBalanceRead = useRef(-Infinity);
+  const refresh = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
+    lastBalanceRead.current = performance.now();
+    setSyncing(true);
+    setStale(false);
     setPending(true);
     setError('');
     try {
-      const response = await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+      const response = await gameFetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
       if (!response.ok) throw new Error();
       setState(await response.json() as SignalRelayState);
       setImpact(current => ({ ...current, kind: '', bonus: 0 }));
@@ -158,10 +192,20 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
       setError('Could not check your round. Try again.');
       setNeedsRefresh(true);
     } finally {
+      setSyncing(false);
       inFlight.current = false;
       setPending(false);
     }
-  }
+  }, [gameFetch]);
+
+  const resetAt = state?.nextResetAt;
+  const serverNow = state?.serverNow;
+  useEffect(() => {
+    if (!resetAt || !serverNow || recovery || needsRefresh) return;
+    const timer = window.setTimeout(() => setStale(true),
+      Math.max(0, Date.parse(resetAt) - Date.parse(serverNow)) + 100);
+    return () => window.clearTimeout(timer);
+  }, [resetAt, serverNow, recovery, needsRefresh]);
 
   const startPending = pending && !replaying && recovery?.action === 'start';
   const pumping = pending && !replaying && (recovery?.action === 'relay' || startPending);
@@ -179,13 +223,17 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
   const minutes = run?.returnMinutes ?? 0;
   const paused = state?.paused ?? initialPaused;
   const canStart = !paused && (state?.tokenCount ?? 0) > 0;
-  const unavailable = pending || !!recovery || !recoveryReady || needsRefresh;
-  const lastBalanceRead = useRef(-Infinity);
+  const blocked = pending || !!recovery || !recoveryReady || needsRefresh;
+  const unavailable = blocked || stale;
+  useEffect(() => {
+    if (!stale || !pageVisible || blocked) return;
+    const timer = window.setTimeout(() => { if (!document.hidden) void refresh(); }, 100);
+    return () => window.clearTimeout(timer);
+  }, [stale, pageVisible, blocked, refresh]);
   useEffect(() => {
     if (!userId || !state || active || canStart || unavailable) return;
     const onReturn = () => {
       if (document.hidden || inFlight.current || performance.now() - lastBalanceRead.current < 5000) return;
-      lastBalanceRead.current = performance.now();
       void refresh();
     };
     window.addEventListener('focus', onReturn);
@@ -194,7 +242,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
-  }, [userId, state, active, canStart, unavailable]);
+  }, [userId, state, active, canStart, unavailable, refresh]);
   const checkInHint = !paused && <div className={styles.checkInHint}>+1 token per booking check-in</div>;
   const freshPop = popped && impact.kind === 'pop';
   const lostMinutes = popped && run.proof ? getSignalRelayStage(run.proof.rules, cleared)?.returnMinutes ?? 0 : 0;
@@ -214,7 +262,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
     setPending(true);
     setError('');
     try {
-      const response = await fetch(`${endpoint}/review-token`, {
+      const response = await gameFetch(`${endpoint}/review-token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ date: state.review.date }),
@@ -230,6 +278,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
         throw new Error(next.error ?? 'Could not confirm your Balloon Token.');
       }
       setState(current => preserveRewardTickets(next as SignalRelayState, current));
+      notifyTabs.current();
       if (next.review.claimed) setConfirmedDay(next.review.date);
       if (done && run && next.tokenCount > 0) {
         setDismissedRunId(run.id);
@@ -260,7 +309,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
     savePending(userId, action);
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await gameFetch(endpoint, {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
@@ -285,6 +334,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
         return;
       }
       const next = result as SignalRelayState;
+      notifyTabs.current();
       setState(current => preserveRewardTickets(next, current));
       const updated = next.run;
       if (updated?.status === 'ACTIVE') focusTarget.current = 'pump';
@@ -305,7 +355,11 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
           bonus: clearedPump ? Math.max(0, updated.returnMinutes - previousMinutes) : 0,
         }));
       }
-    } catch {
+    } catch (cause) {
+      if (cause instanceof GameAccountRejected && !isReplay && readPending(userId)?.requestId === action.requestId) {
+        savePending(userId, null);
+        return;
+      }
       setError('Could not confirm your last action. Check the result to continue.');
     } finally {
       inFlight.current = false;
@@ -361,7 +415,7 @@ export default function SignalRelayClient({ userId, initialState, vrOffer, initi
             <h1 id="balloon-title" className={`${styles.title} font-orbitron`}>Balloon Pump</h1>
           </div>
           <div className={styles.controls}>
-            {userId && state && <GamePlayBalance game="Balloon Pump" count={state.tokenCount} />}
+            {userId && state && <GamePlayBalance game="Balloon Pump" count={stale || syncing || needsRefresh ? null : state.tokenCount} />}
             <BalloonPumpInfo paused={paused} />
           </div>
         </header>

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { auth } from '@/auth';
 import Guess36MinesClient from '@/components/Guess36MinesClient';
+import { GameAccountGuard } from '@/components/GameAccountGuard';
 import { getMineState } from '@/lib/guess-36-mines';
 import { applyRenewalPrices } from '@/lib/pass-offers';
 import { loadPassPricing } from '@/lib/pass-pricing';
@@ -54,7 +55,9 @@ export default async function Guess36Page() {
       <main className="guess-36-page">
         <div className="guess-36-shell">
           <GameNavigation />
-          <Guess36MinesClient initialState={state} destination={destination} />
+          <GameAccountGuard userId={userId}>
+            <Guess36MinesClient initialState={state} destination={destination} />
+          </GameAccountGuard>
         </div>
       </main>
     );
@@ -64,7 +67,9 @@ export default async function Guess36Page() {
       <main className="guess-36-page">
         <div className="guess-36-shell">
           <GameNavigation />
-          <Guess36MinesClient initialError="Guess 36 could not load. Please refresh once." />
+          <GameAccountGuard userId={userId}>
+            <Guess36MinesClient initialError="Guess 36 could not load. Please refresh once." />
+          </GameAccountGuard>
         </div>
       </main>
     );

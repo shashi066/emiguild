@@ -373,7 +373,7 @@ async function checkFirstPumpPop(browser, endpoint) {
     assertStableBounds(readyBoard, await boardBounds(page), 'Board on exhausted reset');
     const denied = await page.request.post(endpoint, {
       data: { action: 'start', requestId: randomUUID(), commitment: state.commitment, clientSeed: 'b'.repeat(64) },
-      headers: { Origin: base },
+      headers: { 'X-Expected-User-Id': (await (await page.request.get(base + '/api/auth/session')).json()).user.id, Origin: base },
     });
     assert.equal(denied.status(), 409);
     assert.equal((await denied.json()).code, 'NO_TOKEN');
@@ -422,7 +422,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
 
   const secondAttempt = await admin.request.post(endpoint, {
     data: { action: 'start', requestId: randomUUID(), commitment: used.commitment, clientSeed: 'b'.repeat(64) },
-    headers: { Origin: base },
+    headers: { 'X-Expected-User-Id': (await (await admin.request.get(base + '/api/auth/session')).json()).user.id, Origin: base },
   });
   assert.equal(secondAttempt.status(), 409);
   assert.equal((await secondAttempt.json()).code, 'NO_TOKEN');
@@ -548,7 +548,8 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     await checkGuestSignIn(browser);
-    const page = await browser.newPage({ viewport: { width: 320, height: 760 }, reducedMotion: 'reduce' });
+    const playerContext = await browser.newContext({ viewport: { width: 320, height: 760 }, reducedMotion: 'reduce' });
+    const page = await playerContext.newPage();
     const balloonHydrationWarnings = [];
     page.on('console', message => {
       const text = message.text();
@@ -608,7 +609,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.ok(await page.locator('[data-balloon-board]').evaluate(board =>
       [...board.querySelectorAll('*')].every(node => getComputedStyle(node).animationName === 'none')));
     assert.equal(await page.getByRole('region', { name: 'Balloon Pump', exact: true }).getByRole('form').count(), 0);
-    assert.equal((await page.request.post(endpoint, { data: { action: 'start' }, headers: { Origin: 'http://localhost:1' } })).status(), 403);
+    assert.equal((await page.request.post(endpoint, { data: { action: 'start' }, headers: { 'X-Expected-User-Id': (await (await page.request.get(base + '/api/auth/session')).json()).user.id, Origin: 'http://localhost:1' } })).status(), 403);
     const idleCollect = page.getByRole('button', { name: 'Collect', exact: true });
     for (const width of [320, 375, 1440]) {
       await page.setViewportSize({ width, height: 900 });
@@ -659,6 +660,17 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     const initialWidth = await poseWidth(balloon);
     const initialPaintedWidth = await paintedBalloonWidth(canvas);
     assert.ok(initialPaintedWidth >= 125 && initialPaintedWidth <= 150, 'The 400px canvas starts with a small upright balloon');
+    const sibling = await playerContext.newPage();
+    await sibling.goto(base + gamePath);
+    const siblingBalance = sibling.getByLabel('Balloon Pump token balance').locator('strong');
+    await siblingBalance.filter({ hasText: /^1$/ }).waitFor();
+    await sibling.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    let siblingReads = 0;
+    sibling.on('request', req => { if (req.url() === endpoint && req.method() === 'GET') siblingReads++; });
+    await page.bringToFront();
     await controlPumps(page, [true]);
     let posts = 0;
     page.on('request', request => { if (request.url() === endpoint && request.method() === 'POST') posts += 1; });
@@ -688,6 +700,19 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     const keep = page.getByRole('button', { name: 'Collect 1 min', exact: true });
     const advance = page.getByRole('button', { name: 'Pump', exact: true });
     await keep.waitFor();
+    await siblingBalance.filter({ hasText: '—' }).waitFor({ state: 'attached' });
+    assert.equal(siblingReads, 0);
+    await sibling.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await sibling.bringToFront();
+    await siblingBalance.filter({ hasText: /^0$/ }).waitFor();
+    assert.equal(siblingReads, 1);
+    await sibling.close();
+    await page.bringToFront();
+    console.log('PASS hidden Balloon tab issued no reads and refreshed once on return.');
     const pumpDescription = await advance.evaluate(button =>
       button.getAttribute('aria-describedby')?.split(/\s+/)
         .map(id => document.getElementById(id)?.textContent).join(' '));
@@ -897,7 +922,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(exhausted.dailyAttempt, 'used');
     const deniedRetry = await lossPage.request.post(endpoint, {
       data: { action: 'start', requestId: randomUUID(), commitment: exhausted.commitment, clientSeed: 'b'.repeat(64) },
-      headers: { Origin: base },
+      headers: { 'X-Expected-User-Id': (await (await lossPage.request.get(base + '/api/auth/session')).json()).user.id, Origin: base },
     });
     assert.equal(deniedRetry.status(), 409);
     assert.equal((await deniedRetry.json()).code, 'NO_TOKEN');
