@@ -2,7 +2,7 @@
 
 import { TournamentLoadError, useTournamentLoading } from '@/components/TournamentLoadingBoundary';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
@@ -11,6 +11,7 @@ import {
   Lock, Unlock, Play, Check, LogIn,
 } from 'lucide-react';
 import Loading from './loading';
+import { useTournamentFetch } from '../TournamentVisibilityBoundary';
 
 interface Tournament {
   id: string;
@@ -35,6 +36,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; 
 };
 
 export default function TournamentOverviewPage() {
+  const tournamentFetch = useTournamentFetch();
   const { id } = useParams<{ id: string }>();
   const { data: session } = useSession();
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -44,13 +46,11 @@ export default function TournamentOverviewPage() {
   const [registering, setRegistering] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
 
-  useEffect(() => { fetchTournament(); }, [id]);
-
-  async function fetchTournament() {
+  const fetchTournament = useCallback(async () => {
     setLoading(true);
     setLoadError(false);
     try {
-      const res = await fetch(`/api/tournaments/${id}`);
+      const res = await tournamentFetch(`/api/tournaments/${id}`);
       if (!res.ok) throw new Error('Tournament request failed');
       const data = await res.json();
       setTournament(data.tournament);
@@ -59,19 +59,26 @@ export default function TournamentOverviewPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [id, tournamentFetch]);
+
+  useEffect(() => { void fetchTournament(); }, [fetchTournament]);
 
   async function handleRegister() {
     setRegistering(true);
     setRegError(null);
-    const res = await fetch(`/api/tournaments/${id}/register`, { method: 'POST' });
-    if (!res.ok) {
-      const data = await res.json();
-      setRegError(data.error || 'Failed to register');
-    } else {
-      fetchTournament();
+    try {
+      const res = await tournamentFetch(`/api/tournaments/${id}/register`, { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json();
+        setRegError(data.error || 'Failed to register');
+      } else {
+        await fetchTournament();
+      }
+    } catch {
+      setRegError('Could not register right now. Please try again.');
+    } finally {
+      setRegistering(false);
     }
-    setRegistering(false);
   }
 
   async function handleWithdraw() {

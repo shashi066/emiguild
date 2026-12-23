@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { MINES_ENABLED_KEY } from '../../lib/guess-36-mines';
 import { prisma } from '../../lib/prisma';
 import { ensureArmoryDefaults } from '../../lib/armory';
 import { sendPlayerEmail, sendAdminTest, recoverInterrupted } from '../../lib/lifecycle/delivery';
@@ -16,7 +17,7 @@ test('durable send limit, concurrent requests, read-only evaluation and unsubscr
  const options = { now, testMode:true, secret:'s'.repeat(32), siteUrl:'https://emiguild.in', transport: async () => { calls++; return { status:'ACCEPTED' as const }; } };
  try {
   await ensureArmoryDefaults();
-  for (const key of ['armory_enabled','daily_spin_enabled','guess_36_enabled','lifecycle_comeback_email','lifecycle_email_digest']) await set(key,'true');
+  for (const key of ['armory_enabled','daily_spin_enabled',MINES_ENABLED_KEY,'lifecycle_comeback_email','lifecycle_email_digest']) await set(key,'true');
   await prisma.lootItem.create({ data:{ id:user.id+'-loot', name:'Test', weight:1 } });
   const preview = await loadEmailEvaluation(user.id,now,{transportAvailable:true});
   assert.equal(preview?.preview.selected,'COMEBACK');

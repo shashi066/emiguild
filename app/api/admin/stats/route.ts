@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
-import { getAdminRevenue } from '@/lib/admin-revenue';
+import { countRevenueRentals, getAdminRevenue } from '@/lib/admin-revenue';
+import { hasRevenueAccess } from '@/lib/revenue-access';
 import { getTodayString } from '@/lib/utils';
 
 export async function GET() {
@@ -21,7 +22,9 @@ export async function GET() {
     prisma.booking.count({ where: { status: 'PENDING' } }),
     prisma.user.count({ where: { role: 'USER' } }),
     prisma.station.count({ where: { isActive: true } }),
-    getAdminRevenue(),
+    hasRevenueAccess(session).then(async unlocked => unlocked ? getAdminRevenue() : {
+      revenue: null, bookingRevenue: null, rentalRevenue: null, rentalCount: await countRevenueRentals(),
+    }),
   ]);
 
   return NextResponse.json({
@@ -34,5 +37,5 @@ export async function GET() {
     bookingRevenue: revenue.bookingRevenue,
     rentalRevenue: revenue.rentalRevenue,
     rentalCount: revenue.rentalCount,
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

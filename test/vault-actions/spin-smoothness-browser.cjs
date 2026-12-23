@@ -32,7 +32,7 @@ async function bundle() {
       }).observe(document.getElementById('root'),{subtree:true,childList:true,attributes:true});
     ` },
     bundle: true, platform: 'browser', format: 'iife', write: false, outdir: 'spin-memory-output',
-    jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.module.css': 'local-css' },
+    jsx: 'automatic', define: { 'process.env': '{}', 'process.env.NODE_ENV': '"production"' }, loader: { '.module.css': 'local-css' },
     plugins: [{ name: 'signed-in-fixture', setup(b) {
       b.onResolve({ filter: /^next-auth\/react$/ }, () => ({ path: 'session', namespace: 'fixture' }));
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ loader: 'js', contents: 'export const useSession=()=>({data:{user:{id:"fixture-owner"}},status:"authenticated"});' }));

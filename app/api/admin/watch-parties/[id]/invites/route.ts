@@ -1,5 +1,6 @@
 import { after, NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
+import { isCustomerFeatureVisible } from '@/lib/customer-feature-visibility-server';
 import { notifyUserWatchPartyInvite } from '@/lib/notify';
 import {
   cancelWatchPartyInvite,
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if (recipients.length > 0) {
       after(async () => {
+        if (!await isCustomerFeatureVisible('watchParty')) return;
         await Promise.all(recipients.map((invite) => notifyUserWatchPartyInvite({
           customerName: invite.userName,
           customerEmail: invite.userEmail,

@@ -9,6 +9,7 @@ import { validateAdminWalkinTime } from './admin-walkin-time';
 import { validatePublicBookingTime } from './public-booking-time';
 import { loadActiveSpecialOpening } from './special-opening-server';
 import { hasBookingConflict, isVenueAtCapacityDuring, meetsStationMinimumDuration } from './booking-availability';
+import { loadBookingAvailability } from './booking-availability-server';
 import { addHours } from './utils';
 import { audit, receipt, requestIdSchema, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
 import { isPsvr2Station, sharedScreenBookings, stationSessionPrice, stationSlotStep } from './station-booking';
@@ -101,12 +102,12 @@ export async function editHappyBooking(actorId: string, bookingId: string, raw: 
         throw new RewardError('PRICE_CHANGED', 'The PSVR2 price changed. Review the current price before saving.', 409);
       }
       const endTime = addHours(body.startTime, body.duration);
-      const [others, capacity, controller] = await Promise.all([
-        tx.booking.findMany({ where: { id: { not: bookingId }, date: body.date, status: { not: 'CANCELLED' } }, select: { stationId: true, startTime: true, endTime: true, station: { select: { bookingProfile: true } } } }),
-        tx.setting.findUnique({ where: { key: 'venue_capacity' } }), tx.setting.findUnique({ where: { key: 'controller_price' } }),
+      const [{ bookings: others, capacitySetting }, controller] = await Promise.all([
+        loadBookingAvailability(tx, { date: body.date, stationId: body.stationId, stationOnly: psvr2, excludeBookingId: bookingId }),
+        controllers > 0 ? tx.setting.findUnique({ where: { key: 'controller_price' } }) : null,
       ]);
       const interval = { startTime: body.startTime, endTime };
-      if (hasBookingConflict(interval, others.filter(b => b.stationId === body.stationId)) || (!psvr2 && isVenueAtCapacityDuring(interval, sharedScreenBookings(others), capacity?.value))) throw new RewardError('BOOKING_CONFLICT', 'This session is unavailable.', 409);
+      if (hasBookingConflict(interval, others.filter(b => b.stationId === body.stationId)) || (!psvr2 && isVenueAtCapacityDuring(interval, sharedScreenBookings(others), capacitySetting?.value))) throw new RewardError('BOOKING_CONFLICT', 'This session is unavailable.', 409);
       if (mode !== 'STANDARD' && mode !== 'GUILD' && ((body.discount ?? 0) !== 0 || body.appliedBenefitType)) throw new RewardError('BENEFIT_STACKING', 'Choose only one booking benefit.');
       if (mode !== 'HOUR_PASS' && body.hourPassId) throw new RewardError('BENEFIT_STACKING', 'Choose only one booking benefit.');
       if (mode !== 'GUILD' && body.appliedBenefitType) throw new RewardError('BENEFIT_STACKING', 'Choose only one booking benefit.');

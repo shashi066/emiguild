@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { prisma } from '../../lib/prisma';
 import {
   archiveCompletedWatchParties,
@@ -32,8 +32,30 @@ import {
   purchaseEmicReward,
 } from '../../lib/emic-rewards';
 import { GUILD_PLAN_SETTING_KEY } from '../../lib/guild-membership';
+import { CUSTOMER_FEATURE_SETTING_KEYS } from '../../lib/customer-feature-visibility';
 
 const DAY = 24 * 60 * 60 * 1000;
+const featureKeys = [CUSTOMER_FEATURE_SETTING_KEYS.emicRewards, CUSTOMER_FEATURE_SETTING_KEYS.watchParty];
+let savedFeatureSettings: { key: string; value: string }[] = [];
+
+async function setPublicFeatures(value: string) {
+  for (const key of featureKeys) {
+    await prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+  }
+}
+
+before(async () => {
+  savedFeatureSettings = await prisma.setting.findMany({ where: { key: { in: featureKeys } }, select: { key: true, value: true } });
+  await setPublicFeatures('true');
+});
+
+after(async () => {
+  for (const key of featureKeys) {
+    const previous = savedFeatureSettings.find(setting => setting.key === key);
+    if (previous) await prisma.setting.update({ where: { key }, data: { value: previous.value } });
+    else await prisma.setting.deleteMany({ where: { key } });
+  }
+});
 
 test('builds a safe Watch Party invite email with event details and optional Fan Pick copy', () => {
   const email = buildWatchPartyInviteEmail({
@@ -132,6 +154,52 @@ function hasWatchPartyError(code: string, message: string) {
     return candidate?.code === code && candidate?.message === message;
   };
 }
+
+test('hidden features block new customer actions while preserving existing counter and settlement work', async () => {
+  const suffix = `visibility-${Date.now()}`;
+  const { admin, user } = await makeUsers(suffix);
+  const balance = async () => (await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { watchPartyCoins: true } })).watchPartyCoins;
+  try {
+    await prisma.user.update({ where: { id: user.id }, data: { watchPartyCoins: 20_000 } });
+    const [order] = (await purchaseEmicReward(user.id, 'DRINK_20')).orders;
+    const fulfillmentOrder = (await purchaseEmicReward(user.id, 'DRINK_20')).orders.find(item => item.id !== order.id);
+    assert.ok(fulfillmentOrder);
+    const entered = await makeParty(admin.id, `${suffix}-entered`);
+    const waiting = await makeParty(admin.id, `${suffix}-waiting`);
+    const cancelled = await makeParty(admin.id, `${suffix}-cancelled`);
+    for (const party of [entered, waiting, cancelled]) {
+      await inviteWatchPartyUsers(admin.id, party.id, [user.id]);
+    }
+    await checkInWatchPartyInvite(admin.id, entered.id, user.id);
+    await enterWatchParty(user.id, entered.id);
+    await submitWatchPartyPrediction(user.id, entered.id, 'HOME', 10);
+
+    await setPublicFeatures('false');
+    await checkInWatchPartyInvite(admin.id, waiting.id, user.id);
+    await cancelWatchPartyInvite(admin.id, cancelled.id, user.id);
+    const previousBalance = await balance();
+    await assert.rejects(purchaseEmicReward(user.id, 'DRINK_20'), { code: 'FEATURE_HIDDEN', status: 404 });
+    await assert.rejects(enterWatchParty(user.id, waiting.id), { code: 'FEATURE_HIDDEN', status: 404 });
+    await assert.rejects(submitWatchPartyPrediction(user.id, waiting.id, 'HOME', 10), { code: 'FEATURE_HIDDEN', status: 404 });
+    await assert.rejects(inviteWatchPartyUsers(admin.id, cancelled.id, [user.id]), { code: 'FEATURE_HIDDEN', status: 409 });
+    assert.equal(await prisma.watchPartyInvite.count({ where: { partyId: cancelled.id } }), 0);
+    assert.equal(await balance(), previousBalance);
+    assert.equal(await prisma.watchPartyShopOrder.count({ where: { userId: user.id } }), 2);
+    assert.equal(await prisma.watchPartyPrediction.count({ where: { userId: user.id } }), 1);
+    assert.equal((await prisma.watchPartyInvite.findUniqueOrThrow({ where: { partyId_userId: { partyId: waiting.id, userId: user.id } } })).enteredAt, null);
+
+    assert.equal((await cancelEmicRewardOrder(admin.id, order.id)).status, 'CANCELLED');
+    assert.equal(await balance(), previousBalance + 2_000);
+    assert.equal((await markEmicRewardGiven(admin.id, fulfillmentOrder.id)).status, 'GIVEN');
+    assert.equal((await settleWatchParty(admin.id, entered.id, 'HOME')).predictionStatus, 'SETTLED');
+
+    await setPublicFeatures('true');
+    assert.equal((await enterWatchParty(user.id, waiting.id)).invite.entered, true);
+  } finally {
+    await setPublicFeatures('true');
+    await cleanup(suffix);
+  }
+});
 
 test('interprets admin datetime-local kickoff as IST before storage', async () => {
   const suffix = `ist-kickoff-${Date.now()}`;

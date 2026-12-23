@@ -10,6 +10,7 @@ import { flushSync } from 'react-dom';
 import { MessageCircle, X, ArrowLeft, RotateCcw, Send } from 'lucide-react';
 import type { AssistantAllowance, AssistantCard, AssistantLink, AssistantMessage, BookingQuote, GuidedState, GuidedView } from '@/types/assistant';
 import { PUBLIC_HELP_LINKS } from '@/lib/assistant/public-help';
+import { isCustomerFeatureHrefVisible, type CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 import { changeSelection, dateLabel, timeLabel, priceLabel, guidedStateSchema, HOME_OPTIONS } from '@/lib/assistant/flow-state';
 import { AssistantEventParser } from '@/lib/assistant/stream';
 import { clearChatMemory, readChatMemory, writeChatMemory } from '@/lib/assistant/chat-memory';
@@ -19,8 +20,10 @@ import { formatSessionDuration, isPsvr2Station, PSVR2_PACKAGES } from '@/lib/sta
 const HOME: GuidedView = { state: { task: 'HOME' }, title: 'What would you like to do?', options: HOME_OPTIONS };
 const PENDING = 'emi-assistant-pending';
 
-function AnswerLinks({ links }: { links: AssistantLink[] }) {
-  return <div className="emi-link-grid">{links.map((link) => link.kind === 'internal' || !link.kind
+function AnswerLinks({ links, visibility }: { links: AssistantLink[]; visibility: CustomerFeatureVisibility }) {
+  const visibleLinks = links.filter(link => isCustomerFeatureHrefVisible(link.href, visibility));
+  if (!visibleLinks.length) return null;
+  return <div className="emi-link-grid">{visibleLinks.map((link) => link.kind === 'internal' || !link.kind
     ? <Link key={link.href} href={link.href}>{link.label}</Link>
     : <a key={link.href} href={link.href} {...(link.kind === 'external' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{link.label}</a>)}</div>;
 }
@@ -91,7 +94,7 @@ function NextFilters({ view, busy, navigate }: { view: GuidedView; busy: boolean
   </form>;
 }
 
-export function EmiAssistant() {
+export function EmiAssistant({ visibility }: { visibility: CustomerFeatureVisibility }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, status: sessionStatus } = useSession();
@@ -433,7 +436,7 @@ export function EmiAssistant() {
         <div className={`emi-options ${view.state.task === 'HOME' ? 'emi-options-home' : ''}`}>{view.options.map((option, i) => <button key={`${option.label}-${i}`} disabled={disabled} onClick={() => void navigate(option.state)}><strong>{option.label}</strong>{option.detail && <span>{option.detail}</span>}</button>)}</div>
         {view.customGame && <form className="emi-fields" onSubmit={(event) => { event.preventDefault(); void navigate({ ...view.state, notes: customGame.trim(), gameChosen: true, query: undefined }); }}><label>Other game request<input value={customGame} maxLength={160} onChange={(e) => setCustomGame(e.target.value)} placeholder="Optional" /></label><button disabled={disabled || !customGame.trim()}>Use this request</button></form>}
         <div className="emi-chat-log" role="log" aria-label="Emiily AI conversation" aria-live="polite">
-          {messages.map((message, index) => <div key={index} className={`emi-message ${message.role}`}><span className="emi-sr-only">{message.role === 'user' ? 'You' : 'Emiily'}</span><p className="emi-bubble">{message.content}</p>{message.links?.length ? <AnswerLinks links={message.links} /> : null}{message.role === 'assistant' && index === messages.length - 1 && retryText && <button className="btn btn-secondary btn-sm" disabled={disabled || !session?.user?.id || allowance?.remaining === 0} onClick={() => void send(retryText)}>Retry AI request</button>}</div>)}
+          {messages.map((message, index) => <div key={index} className={`emi-message ${message.role}`}><span className="emi-sr-only">{message.role === 'user' ? 'You' : 'Emiily'}</span><p className="emi-bubble">{message.content}</p>{message.links?.length ? <AnswerLinks links={message.links} visibility={visibility} /> : null}{message.role === 'assistant' && index === messages.length - 1 && retryText && <button className="btn btn-secondary btn-sm" disabled={disabled || !session?.user?.id || allowance?.remaining === 0} onClick={() => void send(retryText)}>Retry AI request</button>}</div>)}
           {chatBusy && <div className="emi-message assistant" role="status" aria-label="Emiily is typing"><span className="emi-sr-only">Emiily is typing…</span><div className="emi-typing" aria-hidden="true"><span /><span /><span /></div></div>}
           <div ref={chatEnd} />
         </div>

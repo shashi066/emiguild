@@ -2,6 +2,7 @@ import NextAuth from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
+import { revokeRevenueAccess } from '@/lib/revenue-revoke';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   providers: [
@@ -44,6 +45,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (user) {
         token.id = user.id;
         token.role = (user as { role: string }).role;
+        if (token.role === 'ADMIN') token.revenueSessionId = crypto.randomUUID();
         token.phone = (user as { phone?: string }).phone;
       }
       return token;
@@ -52,9 +54,19 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (token) {
         session.user.id = token.id as string;
         session.user.role = token.role as string;
+        if (typeof token.revenueSessionId === 'string') session.user.revenueSessionId = token.revenueSessionId;
         session.user.phone = token.phone as string | null;
       }
       return session;
+    },
+  },
+  events: {
+    async signOut(message) {
+      if (!('token' in message)) return;
+      const token = message.token;
+      if (typeof token?.id === 'string' && typeof token.revenueSessionId === 'string') {
+        await revokeRevenueAccess(token.id, token.revenueSessionId);
+      }
     },
   },
   pages: {

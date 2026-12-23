@@ -1,0 +1,114 @@
+.showcase {
+  --center: #96bdff;
+  width: 100%;
+}
+.junction {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 80px;
+  padding: 20px 0;
+}
+.junction svg, .split {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  fill: none;
+  color: var(--center);
+  pointer-events: none;
+  opacity: .8;
+}
+.showcase .junction h2 {
+  position: relative;
+  margin: 0;
+  padding: 8px 13px;
+  font: 650 clamp(.69rem, 2.9vw, .77rem)/1.15 Outfit, sans-serif;
+  color: #c7defd;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: .11em;
+  background: #131f38;
+  border: 1px solid #52749a;
+  border-radius: 8px;
+}
+.keys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px var(--gap);
+}
+.key {
+  --signal: var(--trace);
+  position: relative;
+  grid-column: span 2;
+  display: grid;
+  align-items: center;
+  min-height: clamp(78px, 21vw, 92px);
+  padding: 10px 3px;
+  border: 1px solid #304663;
+  border-radius: 10px;
+  color: #e2eafb;
+  background: linear-gradient(165deg, #172844, #0c1428 80%);
+  box-shadow: inset 0 1px #ffffff0c, 0 2px #030916;
+}
+.key:nth-child(even) { --signal: var(--pulse); }
+.keys[data-three] .key:last-child { grid-column: 2 / span 2; --signal: var(--center); }
+.key > span {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  font: 550 clamp(.85rem, 3.6vw, .96rem)/1.16 Outfit, sans-serif;
+  overflow-wrap: anywhere;
+}
+.key > span svg { color: var(--signal); }
+.key::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: calc(50% - 7px);
+  width: 14px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--signal);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--signal) 30%, transparent);
+}
+.keys:not([data-three]) .key:nth-child(-n+2)::after {
+  content: '';
+  position: absolute;
+  top: calc(100% + 1px);
+  left: calc(50% - .5px);
+  width: 1px;
+  height: 24px;
+  background: var(--signal);
+  opacity: .75;
+  box-shadow: 5px 0 color-mix(in srgb, var(--signal) 30%, transparent), -5px 0 color-mix(in srgb, var(--signal) 30%, transparent);
+  pointer-events: none;
+}
+/* Join the two upper keys above the centered Artifacts key. */
+.split {
+  inset: auto auto calc(100% + 1px) 50%;
+  transform: translateX(-50%);
+  width: calc(200% + var(--gap) + 4px);
+  height: 24px;
+}
+.key:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.key:active { border-color: var(--signal); background: #192c49; }
+@media (hover: hover) {
+  .key:hover { border-color: var(--signal); }
+}
+.signal { opacity: 0; }
+@keyframes connect {
+  0% { stroke-dashoffset: .16; opacity: 0; }
+  15%, 85% { opacity: 1; }
+  100% { stroke-dashoffset: -1; opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .signal {
+    stroke-dasharray: .16 1;
+    animation: connect .74s .76s ease-in-out;
+  }
+  .key { transition: border-color .15s; }
+  .key > span { transition: transform .1s; }
+  .key:active > span { transform: translateY(2px); }
+}

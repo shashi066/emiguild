@@ -17,3 +17,18 @@ npx tsx --test test/revenue/revenue.test.ts
 The suite covers source/status eligibility, discounts, inclusive date ranges,
 multi-day rentals, unscheduled history, edits/cancellation, empty totals,
 read-only aggregation, IST boundaries and API authorization.
+
+## Revenue lock
+
+Apply the revenue access migration before deployment. Admins with older sessions
+must sign in again. The booking mail settings GMAIL_USER and GMAIL_APP_PASSWORD
+send codes to a single owner mailbox in ADMIN_NOTIFY_EMAIL. Missing credentials
+or multiple recipients keep amounts locked. Individual transaction prices remain visible.
+
+Run these checks with the SQLite Prisma client. Both use temporary databases and
+simulated email. The browser suite needs Chrome and port 3029 available.
+
+```powershell
+node --import tsx --test test/revenue/access.test.ts
+node scripts/verify-revenue-lock.mjs
+```

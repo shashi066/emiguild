@@ -1,3 +1,4 @@
+import { checkGameAccount } from '@/lib/game-account';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { friendlyTowerError, pickTowerCard } from '@/lib/tower';
@@ -9,6 +10,8 @@ export async function POST(req: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const changed = checkGameAccount(req, session.user.id);
+  if (changed) return changed;
 
   try {
     const body = await req.json();

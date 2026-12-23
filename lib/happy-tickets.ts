@@ -2,25 +2,37 @@ import { getNextIstMidnight } from './guess-36-clock';
 import { happyBalance, happyBalanceSelect } from './happy-balance';
 import { readHappySettings, writeHappySettings } from './happy-config';
 import { prisma } from './prisma';
+import { CUSTOMER_FEATURE_SETTING_KEYS } from './customer-feature-visibility';
+import { isCustomerFeatureVisible } from './customer-feature-visibility-server';
 import { HAPPY_COOLDOWN_MS, happyConfigSchema, happyExpiry, readHappyConfig, hasHappyWindow, happyBookingProblem, type HappyConfig } from './happy-ticket-rules';
-import { audit, featureEnabled, getFeatureFlags, receipt, requireCurrentUser, RewardError, requestIdSchema, rewardTransaction, saveReceipt, type RewardTx } from './november';
+import { audit, featureEnabled, receipt, requireCurrentUser, RewardError, requestIdSchema, rewardTransaction, saveReceipt, type RewardTx } from './november';
 
 export async function happyPoolState(userId?: string, now = new Date()) {
   const owner = { userId: userId ?? '' };
-  const [pool, flags, account, bankedCount, nextReset] = await Promise.all([
+  const settingsRead = prisma.setting.findMany({
+    where: { key: { in: ['happy_tickets_enabled', 'guild_resets_enabled', CUSTOMER_FEATURE_SETTING_KEYS.happyTickets] } },
+    select: { key: true, value: true },
+  }).then(flags => new Map(flags.map(({ key, value }) => [key, value])));
+  if (!userId && (await settingsRead).get(CUSTOMER_FEATURE_SETTING_KEYS.happyTickets) !== 'true') {
+    throw new RewardError('HAPPY_TICKETS_HIDDEN', 'Happy Tickets are temporarily unavailable.', 404);
+  }
+
+  const [pool, settings, account, bankedCount, nextReset] = await Promise.all([
     readHappySettings(),
-    getFeatureFlags(['happy_tickets_enabled', 'guild_resets_enabled']),
+    settingsRead,
     userId ? prisma.user.findUnique({ where: { id: userId }, select: { ...happyBalanceSelect, happyLastRefillId: true, happyLastRefillAt: true } }) : Promise.resolve(null),
     userId ? prisma.guildReset.count({ where: { ...owner, kind: 'BANKED', status: 'PENDING', expiresAt: { gt: now } } }) : Promise.resolve(0),
     userId ? prisma.guildReset.findFirst({ where: { ...owner, kind: 'BANKED', status: 'PENDING', expiresAt: { gt: now } }, orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }], select: { id: true, expiresAt: true } }) : Promise.resolve(null),
   ]);
   if (userId && !account) throw new RewardError('FORBIDDEN', 'Forbidden', 403);
+  const visible = settings.get(CUSTOMER_FEATURE_SETTING_KEYS.happyTickets) === 'true';
   const rules = pool.config;
   const balance = account ? happyBalance(account, now) : null;
   return { available: balance?.available ?? 0, capacity: 5, version: balance?.version ?? 0, nextStockChangeAt: account ? getNextIstMidnight(now).toISOString() : null,
-    banked: { count: bankedCount, next: nextReset, enabled: flags.guild_resets_enabled },
+    banked: { count: bankedCount, next: nextReset, enabled: visible && settings.get('guild_resets_enabled') !== 'false' },
     lastRefill: account?.happyLastRefillId && account.happyLastRefillAt ? { id: account.happyLastRefillId, createdAt: account.happyLastRefillAt } : null,
-    enabled: flags.happy_tickets_enabled && rules.stationIds.length > 0, rules, noEligibleWindow: !hasHappyWindow(rules, now), serverNow: now.toISOString() };
+    enabled: visible && settings.get('happy_tickets_enabled') !== 'false' && rules.stationIds.length > 0,
+    rules, noEligibleWindow: !hasHappyWindow(rules, now), serverNow: now.toISOString() };
 }
 export async function happyWallet(userId: string, now = new Date()) {
   const [account, tickets] = await Promise.all([
@@ -32,6 +44,7 @@ export async function happyWallet(userId: string, now = new Date()) {
 }
 async function claimRate(userId: string, now: Date) {
   const allowed = await rewardTransaction(async tx => {
+    if (!await isCustomerFeatureVisible('happyTickets', tx)) throw new RewardError('CLAIMS_PAUSED', 'Happy Ticket claims are paused.', 403);
     const row = await tx.user.findUnique({ where: { id: userId }, select: { happyRateWindowAt: true, happyRateCount: true } });
     if (!row) throw new RewardError('FORBIDDEN', 'Forbidden', 403);
     const reset = !row.happyRateWindowAt || now.getTime() - row.happyRateWindowAt.getTime() >= 60_000;
@@ -49,7 +62,9 @@ export async function claimHappyTicket(userId: string, requestId: string, now = 
   return rewardTransaction(async tx => {
     const replay = await receipt<any>(tx, userId, 'HAPPY_CLAIM', requestId, {});
     if (replay) return replay;
-    if (!await featureEnabled('happy_tickets_enabled', tx)) throw new RewardError('CLAIMS_PAUSED', 'Happy Ticket claims are paused.', 403);
+    if (!await isCustomerFeatureVisible('happyTickets', tx) || !await featureEnabled('happy_tickets_enabled', tx)) {
+      throw new RewardError('CLAIMS_PAUSED', 'Happy Ticket claims are paused.', 403);
+    }
     const { config: rules } = await readHappySettings(tx);
     if (!rules.stationIds.length) throw new RewardError('NOT_CONFIGURED', 'Happy Tickets will be available after station setup.', 409);
     const account = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: happyBalanceSelect });

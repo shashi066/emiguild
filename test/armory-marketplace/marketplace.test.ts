@@ -19,14 +19,27 @@ import {
   getArmoryMarketplaceConfig,
   getArmoryMarketplaceGemAccount,
   getArmoryMarketplaceState,
+  MARKETPLACE_SETTING_KEYS,
   searchArmoryMarketplaceGemUsers,
   updateArmoryMarketplaceConfig,
 } from '../../lib/armory-marketplace';
 import {
   claimArmorySet,
+  getArmoryState,
   ensureArmoryDefaults,
   searchArmoryInventoryUsers,
 } from '../../lib/armory';
+
+test('missing marketplace toggle defaults to disabled', async () => {
+  const key = MARKETPLACE_SETTING_KEYS.enabled;
+  const previous = await prisma.setting.findUnique({ where: { key } });
+  if (previous) await prisma.setting.delete({ where: { key } });
+  try {
+    assert.equal((await getArmoryMarketplaceConfig()).enabled, false);
+  } finally {
+    if (previous) await prisma.setting.create({ data: previous });
+  }
+});
 
 test('marketplace timing and equipped-copy rules are exact', () => {
   const now = new Date('2026-07-23T10:00:00.000Z');
@@ -460,7 +473,10 @@ test('admin controls preserve listing snapshots and audit Gem adjustments', asyn
     );
     const userState = await getArmoryMarketplaceState(buyer.id);
     assert.equal(userState.marketplaceEnabled, false);
-    assert.equal(userState.listings[0]?.canAccept, false);
+    assert.deepEqual(userState.listings, []);
+    assert.deepEqual(userState.history, []);
+    assert.equal((await getArmoryState(seller.id)).withdrawal?.id, listing.id);
+    assert.equal((await getArmoryState(buyer.id)).withdrawal, null);
 
     const adminState = await getArmoryMarketplaceAdminState({
       status: 'OPEN',
@@ -480,7 +496,7 @@ test('admin controls preserve listing snapshots and audit Gem adjustments', asyn
     assert.equal(artifactState.listings[0].id, listing.id);
 
     const cancellationResults = await Promise.allSettled([
-      cancelArmoryTradeListingAsAdmin(listing.id),
+      cancelArmoryTradeListing(seller.id, listing.id),
       cancelArmoryTradeListingAsAdmin(listing.id),
     ]);
     assert.equal(

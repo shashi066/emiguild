@@ -1,12 +1,21 @@
-import { requireCurrentUser } from './november';
+import { readForgeTokens, spendForgeToken, grantForgeCheckInToken } from './forge-tokens';
+import { validAscension, ASCENSION_TIERS, ASCENSION_SLOTS, ASCENSION_KEY, OLD_ASCENSION_KEY, DIFFICULTIES, parseAscension, type Difficulty } from './ascension-settings';
+import { drawAscension, pickAscensionArtifact, pickReforgeSlot } from './ascension';
+import { strikeThunder, type ThunderSettings } from './thunder-forge';
+import { drawForgeCards } from './forge-cards';
+
+import { requireCurrentUser, RewardError } from './november';
+import { mineTicketExpiry } from './guess-36-mines-rules';
 import { FUSION_ODDS, FUSION_VERSION, type FusionTier } from './armory-fusion-rules';
 import { armoryTransaction } from './armory-transaction';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
 import { encryptNumber } from '@/lib/crypto';
-import { expireArmoryTradeListings } from '@/lib/armory-marketplace';
+import { expireArmoryTradeListings, MARKETPLACE_SETTING_KEYS } from '@/lib/armory-marketplace';
 import { getIstDateKey, getNextIstMidnight } from '@/lib/armory-clock';
+import { towerCheckInTokenData } from '@/lib/tower-check-in-token';
+import { grantBalloonCheckInToken } from './signal-relay';
 
 export const ARMORY_SLOTS = ['HEADGEAR', 'ARMOR', 'GLOVES', 'BOOTS'] as const;
 export type ArmorySlot = typeof ARMORY_SLOTS[number];
@@ -14,6 +23,7 @@ export type ArmorySlot = typeof ARMORY_SLOTS[number];
 export const ARMORY_SETTING_KEYS = [
   'armory_enabled',
   'armory_fusion_enabled',
+  'armory_craft_enabled',
 ] as const;
 
 export const DEFAULT_ARMORY_SETS = [
@@ -49,6 +59,7 @@ let armoryForgeConfigCache: {
   enabled: boolean;
   sets: Array<{
     id: string;
+    rarity: string;
     dropPercentage: number;
     artifacts: Array<{
       id: string;
@@ -245,9 +256,9 @@ function makeTicketCode() {
   return `ARM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
-async function getSettingsMap() {
+async function getSettingsMap(keys: readonly string[] = ARMORY_SETTING_KEYS) {
   const settings = await prisma.setting.findMany({
-    where: { key: { in: [...ARMORY_SETTING_KEYS] } },
+    where: { key: { in: [...keys] } },
   });
   return settings.reduce((map, setting) => ({ ...map, [setting.key]: setting.value }), {} as Record<string, string>);
 }
@@ -265,6 +276,7 @@ async function getArmoryForgeConfig() {
       where: { active: true, dropPercentage: { gt: 0 }, artifacts: { some: { active: true, slotDropPercentage: { gt: 0 } } } },
       select: {
         id: true,
+        rarity: true,
         dropPercentage: true,
         artifacts: {
           where: { active: true, slotDropPercentage: { gt: 0 } },
@@ -415,17 +427,30 @@ function serializeArmoryArtifact<T extends { slotDropPercentage?: number | null;
   };
 }
 
+function playerSet(set: any) {
+  const copy = { ...set };
+  delete copy.dropPercentage;
+  return copy;
+}
+
+function playerArtifact(artifact: any) {
+  const copy = { ...artifact };
+  delete copy.slotDropPercentage;
+  if (artifact.set) copy.set = playerSet(artifact.set);
+  return copy;
+}
+
 function serializeInventoryRow<T extends { artifact?: any }>(row: T) {
   return {
     ...row,
-    ...(row.artifact ? { artifact: serializeArmoryArtifact(row.artifact) } : {}),
+    ...(row.artifact ? { artifact: playerArtifact(row.artifact) } : {}),
   };
 }
 
 function serializeLoadout(loadout: Record<string, any | null>) {
   return ARMORY_SLOTS.reduce((next, slot) => ({
     ...next,
-    [slot]: loadout?.[slot] ? serializeArmoryArtifact(loadout[slot]) : null,
+    [slot]: loadout?.[slot] ? playerArtifact(loadout[slot]) : null,
   }), {} as Record<ArmorySlot, any | null>);
 }
 
@@ -433,26 +458,27 @@ export function serializeArmoryState(state: any) {
   return {
     ...state,
     sets: (state.sets ?? []).map((set: any) => ({
-      ...serializeArmorySet(set),
+      ...playerSet(set),
       rewards: set.rewards ?? [],
     })),
-    artifacts: (state.artifacts ?? []).map(serializeArmoryArtifact),
+    artifacts: (state.artifacts ?? []).map(playerArtifact),
     inventory: (state.inventory ?? []).map(serializeInventoryRow),
     loadout: serializeLoadout(state.loadout ?? {}),
     forge: {
       ...state.forge,
+      round: state.forge?.round ? serializeArmoryActionResult(state.forge.round) : null,
       todayClaim: state.forge?.todayClaim
         ? {
           ...state.forge.todayClaim,
           artifact: state.forge.todayClaim.artifact
-            ? serializeArmoryArtifact(state.forge.todayClaim.artifact)
+            ? playerArtifact(state.forge.todayClaim.artifact)
             : state.forge.todayClaim.artifact,
         }
         : state.forge?.todayClaim,
     },
     progress: {
       ...state.progress,
-      completeSet: state.progress?.completeSet ? serializeArmorySet(state.progress.completeSet) : state.progress?.completeSet,
+      completeSet: state.progress?.completeSet ? playerSet(state.progress.completeSet) : state.progress?.completeSet,
     },
   };
 }
@@ -471,26 +497,37 @@ export function serializeArmoryAdminConfig(config: any) {
 
 export function serializeArmoryActionResult(result: any) {
   if (!result) return result;
+  const publicResult = { ...result };
+  delete publicResult.rescue;
+  delete publicResult.bronze;
   return {
-    ...result,
-    ...(result.selected ? { selected: serializeArmoryArtifact(result.selected) } : {}),
-    ...(result.crafted ? { crafted: serializeArmoryArtifact(result.crafted) } : {}),
+    ...publicResult,
+    ...(result.selected ? { selected: playerArtifact(result.selected) } : {}),
+    ...(result.crafted ? { crafted: playerArtifact(result.crafted) } : {}),
     ...(result.todayClaim?.artifact
-      ? { todayClaim: { ...result.todayClaim, artifact: serializeArmoryArtifact(result.todayClaim.artifact) } }
+      ? { todayClaim: { ...result.todayClaim, artifact: playerArtifact(result.todayClaim.artifact) } }
       : {}),
-    ...(result.ticket?.set ? { ticket: { ...result.ticket, set: serializeArmorySet(result.ticket.set) } } : {}),
+    ...(result.ticket?.set ? { ticket: { ...result.ticket, set: playerSet(result.ticket.set) } } : {}),
   };
 }
 
+// Never enable repeat awards outside the disposable local preview database.
+async function currentListing(userId: string) {
+  const listing = await prisma.armoryTradeListing.findFirst({
+    where: { sellerId: userId, status: 'OPEN' },
+    select: { id: true, expiresAt: true, offeredArtifactId: true },
+  });
+  if (!listing || listing.expiresAt > new Date()) return listing;
+  await expireArmoryTradeListings({ sellerId: userId, listingId: listing.id });
+  return null;
+}
+
 export async function getArmoryState(userId: string) {
-  await Promise.all([
-    ensureArmoryDefaults(),
-    expireArmoryTradeListings({ sellerId: userId }),
-  ]);
+  const [, listing] = await Promise.all([ensureArmoryDefaults(), currentListing(userId)]);
   const serverNow = new Date();
   const today = getArmoryToday(serverNow);
-  const [settings, user, sets, artifacts, inventory, loadout, todayClaim, tickets] = await Promise.all([
-    getSettingsMap(),
+  const [settings, user, sets, artifacts, inventory, loadout, legacyClaim, tickets, receipts, balance] = await Promise.all([
+    getSettingsMap([...ARMORY_SETTING_KEYS, MARKETPLACE_SETTING_KEYS.enabled, ASCENSION_KEY, OLD_ASCENSION_KEY]),
     prisma.user.findUnique({
       where: { id: userId },
       select: { guildGems: true },
@@ -527,10 +564,30 @@ export async function getArmoryState(userId: string) {
       orderBy: { id: 'desc' },
       take: 20,
     }),
+    prisma.rewardReceipt.findMany({
+      where: { actorId: userId, OR: [
+        { operation: 'THUNDER_FORGE', requestId: 'thunder_' + today },
+        { operation: 'ARMORY_REFORGE', createdAt: reforgeWindow(serverNow) },
+      ] },
+      select: { operation: true, response: true, requestId: true },
+    }),
+    readForgeTokens(prisma, userId, serverNow),
   ]);
 
-  const fusionSetting = await prisma.setting.findUnique({ where: { key: 'armory_fusion_enabled' } });
+  const saved = readThunder(receipts.find(row => row.operation === 'THUNDER_FORGE') ?? null);
+  const reforgeIds = receipts.filter(row => row.operation === 'ARMORY_REFORGE').map(row => row.requestId);
+  const ascension = parseAscension(settings[ASCENSION_KEY], settings[OLD_ASCENSION_KEY]);
+  const activeTiers = sets.filter(set => set.active && set.dropPercentage > 0).map(set => ({
+    rarity: set.rarity,
+    artifacts: artifacts.filter(item => item.setId === set.id && item.active && item.slotDropPercentage > 0),
+  }));
+  const mode = forgeMode(ascension, activeTiers);
+  const pending = saved?.round.phase === 'pending';
+  const todayClaim = saved ? saved.round.todayClaim : legacyClaim;
+  const claimed = Boolean(todayClaim || saved?.round.phase === 'resolved');
   const enabled = settings.armory_enabled !== 'false';
+  const dailyAvailable = enabled && mode === 'ascension' && !saved && !legacyClaim;
+  const hasDraw = dailyAvailable || balance.tokenCount > 0;
   const equipped = {
     HEADGEAR: loadout?.headgear ?? null,
     ARMOR: loadout?.armor ?? null,
@@ -541,20 +598,36 @@ export async function getArmoryState(userId: string) {
   const completeSet = completeSetId ? sets.find((set) => set.id === completeSetId) ?? null : null;
 
   return {
+    craftEnabled: settings.armory_craft_enabled !== 'false',
+    marketplaceEnabled: settings[MARKETPLACE_SETTING_KEYS.enabled] === 'true',
+    withdrawal: listing && settings[MARKETPLACE_SETTING_KEYS.enabled] !== 'true'
+      ? { id: listing.id, name: artifacts.find(item => item.id === listing.offeredArtifactId)?.name ?? 'artifact' }
+      : null,
     fusion: {
-      enabled: fusionSetting?.value === 'true', odds: FUSION_ODDS, version: FUSION_VERSION,
+      enabled: settings.armory_fusion_enabled === 'true', odds: FUSION_ODDS, version: FUSION_VERSION,
       availableCopies: Object.fromEntries(inventory.map(row => [row.artifactId, Math.max(0, row.quantity - Object.values(equipped).filter(piece => piece?.id === row.artifactId).length)])),
       availableTiers: (Object.keys(FUSION_ODDS) as FusionTier[]).filter(tier => Object.keys(FUSION_ODDS[tier]).every(outputTier => artifacts.some(a => a.active && a.set.active && a.set.rarity === outputTier))),
     },
     today,
     serverNow: serverNow.toISOString(),
     guildGems: user?.guildGems ?? 0,
+    reforge: {
+      enabled: enabled && ascension.enabled && ascension.reforgeEnabled,
+      requestIds: reforgeIds,
+      remaining: Math.max(0, ascension.reforgeLimit - reforgeIds.length),
+    },
     forge: {
       enabled,
-      canForge: enabled && !todayClaim,
-      claimedToday: Boolean(todayClaim),
+      ...balance,
+      dailyAvailable,
+      lastRequestId: saved?.requestId ?? null,
+      thunderEnabled: pending,
+      ascensionEnabled: !pending && ascension.enabled,
+      round: saved?.round ?? null,
+      canForge: enabled && !pending && mode !== 'invalid' && hasDraw,
+      claimedToday: claimed,
       todayClaim,
-      reason: !enabled ? 'disabled' : todayClaim ? 'claimed' : 'ready',
+      reason: !enabled ? 'disabled' : pending ? 'pending' : mode === 'invalid' ? 'disabled' : hasDraw ? 'ready' : 'empty',
       nextResetAt: getNextIstMidnight(serverNow).toISOString(),
     },
     sets,
@@ -577,54 +650,239 @@ export function getForgeConfigurationError(config: { enabled: boolean; sets: Arr
   return null;
 }
 
-export async function getForgeAvailability(userId: string, now: Date = new Date()) {
-  const today = getArmoryToday(now);
-  const [setting, claim, sets] = await Promise.all([
-    prisma.setting.findUnique({ where: { key: 'armory_enabled' } }),
-    prisma.armoryDailyClaim.findUnique({ where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true } }),
-    prisma.armorySet.findMany({
-      where: { active: true, dropPercentage: { gt: 0 }, artifacts: { some: { active: true, slotDropPercentage: { gt: 0 } } } },
-      select: { dropPercentage: true, artifacts: { where: { active: true, slotDropPercentage: { gt: 0 } }, select: { setId: true, slotDropPercentage: true } } },
-    }),
-  ]);
-  const error = getForgeConfigurationError({ enabled: setting?.value !== 'false', sets });
-  return { canForge: !claim && !error, claimedToday: Boolean(claim), enabled: setting?.value !== 'false', today, nextResetAt: getNextIstMidnight(now).toISOString() };
+function readForgeSets() {
+  return prisma.armorySet.findMany({
+    where: { active: true, dropPercentage: { gt: 0 }, artifacts: { some: { active: true, slotDropPercentage: { gt: 0 } } } },
+    select: { rarity: true, dropPercentage: true, artifacts: { where: { active: true, slotDropPercentage: { gt: 0 } }, select: { setId: true, slotType: true, slotDropPercentage: true } } },
+  });
 }
 
-export async function forgeArtifact(userId: string) {
-  const today = getArmoryToday();
+// Share only catalogue data across Home requests. Claims, misses and tokens stay live.
+let homeForgeSets: { sets: Awaited<ReturnType<typeof readForgeSets>>; until: number } | undefined;
+async function getHomeForgeSets() {
+  if (homeForgeSets && homeForgeSets.until > Date.now()) return homeForgeSets.sets;
+  const sets = await readForgeSets();
+  if (sets.length) homeForgeSets = { sets, until: Date.now() + 30_000 };
+  return sets;
+}
+
+export async function getForgeAvailability(userId: string, now: Date = new Date(), homeSettings?: Record<string, string>) {
+  const today = getArmoryToday(now);
+  const [settings, claim, sets, receipt, balance] = await Promise.all([
+    homeSettings ?? getSettingsMap(['armory_enabled', ASCENSION_KEY, OLD_ASCENSION_KEY]),
+    prisma.armoryDailyClaim.findUnique({ where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true } }),
+    homeSettings ? getHomeForgeSets() : readForgeSets(),
+    prisma.rewardReceipt.findUnique(thunderQuery(userId, today)),
+    readForgeTokens(prisma, userId, now),
+  ]);
+  const enabled = settings.armory_enabled !== 'false';
+  const error = getForgeConfigurationError({ enabled, sets });
+  const ascension = parseAscension(settings[ASCENSION_KEY], settings[OLD_ASCENSION_KEY]);
+  const round = readThunder(receipt)?.round;
+  const pending = round?.phase === 'pending';
+  const claimed = Boolean(claim || round?.phase === 'resolved');
+  const mode = forgeMode(ascension, sets);
+  const dailyAvailable = !error && mode === 'ascension' && !round && !claim;
+  return {
+    dailyAvailable,
+    canForge: !error && mode !== 'invalid' && !pending && (dailyAvailable || balance.tokenCount > 0),
+    ...balance, pending: pending && !error, missed: round?.phase === 'resolved' && !round.selected,
+    claimedToday: claimed, enabled, today, nextResetAt: getNextIstMidnight(now).toISOString(),
+  };
+}
+
+type ForgeInput = { difficulty?: Difficulty; action: 'draw' | 'keep' | 'strike'; roundId?: string; requestId?: string; forgeDate?: string; expectFree?: boolean };
+type ForgeArtifact = Awaited<ReturnType<typeof getArmoryForgeConfig>>['sets'][number]['artifacts'][number];
+type ThunderRound = {
+  roundId: string; targeted?: true; cards: string[] | number[]; rarity: string; multiplier?: number; difficulty?: Difficulty; phase: 'pending' | 'resolved';
+  action: ForgeInput['action']; canStrike: boolean;
+  selected: ForgeArtifact | null;
+  todayClaim: { userId: string; claimDate: string; artifactId: string; artifact: ForgeArtifact } | null;
+};
+type ThunderReceipt = { round: ThunderRound; requestId?: string; tokenDraw?: boolean } & (
+  { version?: 1; settings: ThunderSettings; initialCards: string[] }
+  | { version: 2 }
+);
+
+function thunderQuery(actorId: string, today: string) {
+  return {
+    where: { actorId_operation_requestId: { actorId, operation: 'THUNDER_FORGE', requestId: 'thunder_' + today } },
+    select: { id: true, response: true },
+  };
+}
+
+function readThunder(row: { response: string } | null): ThunderReceipt | null {
+  if (!row) return null;
+  const saved = JSON.parse(row.response) as ThunderReceipt;
+  // Legacy hands included odds on the public round as well as the private snapshot.
+  if (saved.version !== 2) {
+    Reflect.deleteProperty(saved.round, 'rescue');
+    Reflect.deleteProperty(saved.round, 'bronze');
+  }
+  return saved;
+}
+
+function readAscension(rows: { key: string; value: string }[]) {
+  return parseAscension(rows.find(row => row.key === ASCENSION_KEY)?.value, rows.find(row => row.key === OLD_ASCENSION_KEY)?.value);
+}
+
+function forgeMode(settings: { enabled: boolean }, sets: { rarity: string; artifacts: { slotType: string }[] }[]) {
+  if (!settings.enabled) return 'legacy';
+  const tiers = new Set(sets.map(set => set.rarity.toUpperCase()));
+  return ASCENSION_TIERS.slice(1).every(tier => tiers.has(tier)) &&
+    sets.every(set => ASCENSION_SLOTS.every(slot => set.artifacts.some(item => item.slotType === slot))) ? 'ascension' : 'invalid';
+}
+
+export async function forgeArtifact(userId: string, input: ForgeInput = { action: 'draw' }) {
+  const now = new Date();
+  const today = getArmoryToday(now);
+  // Bind retries to the IST day shown when the player tapped Draw. The server still owns the day key.
+  if (input.action === 'draw' && input.forgeDate !== undefined && input.forgeDate !== today) {
+    throw new Error('FORGE_DAY_CHANGED');
+  }
   const config = await getArmoryForgeConfig();
   const configurationError = getForgeConfigurationError(config);
   if (configurationError) throw new Error(configurationError);
+  const query = thunderQuery(userId, today);
 
-  const set = pickWeightedSet(config.sets);
-  const selected = pickWeightedArtifact(set.artifacts);
+  return armoryTransaction(async tx => {
+    const drawing = input.action === 'draw';
+    const requestId = input.requestId;
+    const replayKey = drawing && requestId && /^[a-zA-Z0-9_-]{1,80}$/.test(requestId)
+      ? { actorId: userId, operation: 'FORGE_DRAW', requestId } : null;
+    const [row, prior] = await Promise.all([
+      tx.rewardReceipt.findUnique(query),
+      replayKey ? tx.rewardReceipt.findUnique({
+        where: { actorId_operation_requestId: replayKey }, select: { response: true },
+      }) : null,
+    ]);
+    const result = async (round: ThunderRound, replayed: boolean) => ({
+      ...round, dailyAvailable: false, replayed, ...await readForgeTokens(tx, userId, now),
+    });
+    // An older retry must return its original result even after a later draw.
+    if (prior) return result(JSON.parse(prior.response), true);
+    const saved = readThunder(row);
+    if (!drawing && (!saved || saved.round.roundId !== input.roundId)) throw new Error('INVALID_FORGE_ROUND');
+    if (saved && (drawing
+      ? saved.round.phase === 'pending' || requestId === saved.requestId
+      : saved.round.phase === 'resolved')) return result(saved.round, true);
 
-  await armoryTransaction(async (tx) => {
-    const existing = await tx.armoryDailyClaim.findUnique({
-      where: { userId_claimDate: { userId, claimDate: today } },
-    });
-    if (existing) throw new Error('ALREADY_FORGED');
+    // Legacy decisions resolve a previously committed hand without charging a token.
+    const legacyHand = !drawing && saved && saved.version !== 2 ? saved : null;
+    const rows = drawing ? await tx.setting.findMany({
+      where: { key: { in: [ASCENSION_KEY, OLD_ASCENSION_KEY, 'armory_enabled'] } }, select: { key: true, value: true },
+    }) : [];
+    // Another server can pause draws while this instance still has a warm catalogue.
+    if (rows.some(row => row.key === 'armory_enabled' && row.value === 'false')) throw new Error('ARMORY_DISABLED');
+    const settings = readAscension(rows);
+    const mode = legacyHand ? 'thunder' : forgeMode(settings, config.sets);
+    if (mode === 'invalid') throw new Error('BAD_ASCENSION_SETTINGS');
+    if (mode === 'legacy' && input.difficulty) throw new Error('INVALID_FORGE_ROUND');
+    if (mode === 'ascension' && (!input.difficulty || !DIFFICULTIES.includes(input.difficulty))) throw new Error('INVALID_DIFFICULTY');
+    if (drawing && !replayKey) throw new Error('INVALID_FORGE_REQUEST');
+    const roundId = drawing ? crypto.randomUUID() : saved!.round.roundId;
+    // The unique daily receipt records misses too. Pre-receipt wins only have a dated claim.
+    const free = drawing && mode === 'ascension' && !row && !(await tx.armoryDailyClaim.findUnique({
+      where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true },
+    }));
+    if (input.expectFree && !free) throw new Error('DAILY_FORGE_USED');
+    const tokenDraw = drawing && !free;
+    const balance = tokenDraw ? await spendForgeToken(tx, userId, now, roundId) : null;
+    const outcome = legacyHand
+      ? input.action === 'strike' ? strikeThunder(legacyHand.round.cards as string[], legacyHand.settings)
+        : { cards: legacyHand.round.cards, rarity: legacyHand.round.rarity }
+      : mode === 'legacy' ? drawForgeCards(config.sets) : drawAscension(settings, input.difficulty!);
+    const { cards, rarity } = outcome;
+    const claimDate = tokenDraw ? today + ':token:' + roundId : today;
+    let selected: ForgeArtifact | null = null;
+    if (rarity !== 'NONE' && rarity !== 'SHATTERED') {
+      const candidates = config.sets.filter(set => set.rarity.toUpperCase() === rarity);
+      if (!candidates.length) throw new Error('NO_ARTIFACTS');
+      const set = candidates.length === 1 ? candidates[0] : pickWeightedSet(candidates);
+      selected = mode === 'ascension' ? pickAscensionArtifact(set.artifacts, 'slotType' in outcome ? outcome.slotType : null) : pickWeightedArtifact(set.artifacts);
+      await tx.armoryInventory.upsert({
+        where: { userId_artifactId: { userId, artifactId: selected.id } },
+        update: { quantity: { increment: 1 } },
+        create: { userId, artifactId: selected.id, quantity: 1 },
+      });
+      await tx.armoryDailyClaim.create({ data: { userId, claimDate, artifactId: selected.id } });
+    }
+    const todayClaim = selected ? { userId, claimDate, artifactId: selected.id, artifact: selected } : null;
+    const round: ThunderRound = {
+      cards, rarity, roundId, selected, todayClaim, action: input.action,
+      phase: 'resolved', canStrike: false,
+      ...('multiplier' in outcome ? { targeted: true as const, difficulty: input.difficulty, multiplier: outcome.multiplier } : {}),
+    };
+    if (replayKey) {
+      await tx.rewardReceipt.create({ data: {
+        ...replayKey, fingerprint: roundId, response: JSON.stringify(round), createdAt: now,
+      } });
+    }
 
-    await tx.armoryInventory.upsert({
-      where: { userId_artifactId: { userId, artifactId: selected.id } },
-      update: { quantity: { increment: 1 } },
-      create: { userId, artifactId: selected.id, quantity: 1 },
-    });
-    await tx.armoryDailyClaim.create({
-      data: { userId, claimDate: today, artifactId: selected.id },
-    });
+    const snapshot: ThunderReceipt = legacyHand ? { ...legacyHand, round }
+      : { version: 2, tokenDraw, round, requestId: input.requestId };
+    const response = JSON.stringify(snapshot);
+    if (row) {
+      const updated = await tx.rewardReceipt.updateMany({ where: { id: row.id, response: row.response }, data: { response, fingerprint: roundId } });
+      if (!updated.count) throw new Error('INVALID_FORGE_ROUND');
+    } else {
+      await tx.rewardReceipt.create({ data: { ...query.where.actorId_operation_requestId, response, fingerprint: roundId } });
+    }
+    return balance ? { ...round, dailyAvailable: false, replayed: false, ...balance } : result(round, false);
   });
+}
 
-  return {
-    selected,
-    todayClaim: {
-      userId,
-      claimDate: today,
-      artifactId: selected.id,
-      artifact: selected,
-    },
-  };
+function reforgeWindow(now: Date) {
+  const lt = getNextIstMidnight(now);
+  return { gte: new Date(lt.getTime() - 86_400_000), lt };
+}
+
+export async function reforgeArmoryArtifact(userId: string, artifactId: string, requestId: string) {
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(requestId)) throw new Error('REFORGE_CONFLICT');
+  const now = new Date();
+  const operation = 'ARMORY_REFORGE';
+  const key = { actorId: userId, operation, requestId };
+  return armoryTransaction(async tx => {
+    const existing = await tx.rewardReceipt.findUnique({
+      where: { actorId_operation_requestId: key },
+      select: { fingerprint: true, response: true },
+    });
+    if (existing) {
+      if (existing.fingerprint !== artifactId) throw new Error('REFORGE_CONFLICT');
+      return { ...JSON.parse(existing.response), replayed: true };
+    }
+    const rows = await tx.setting.findMany({
+      where: { key: { in: [ASCENSION_KEY, OLD_ASCENSION_KEY, 'armory_enabled'] } }, select: { key: true, value: true },
+    });
+    const settings = readAscension(rows);
+    if (!settings.enabled || !settings.reforgeEnabled || rows.some(row => row.key === 'armory_enabled' && row.value === 'false')) {
+      throw new Error('REFORGE_DISABLED');
+    }
+    const used = await tx.rewardReceipt.count({ where: { actorId: userId, operation, createdAt: reforgeWindow(now) } });
+    if (used >= settings.reforgeLimit) throw new Error('REFORGE_LIMIT');
+    const source = await tx.armoryArtifact.findFirst({
+      where: { id: artifactId, active: true, set: { active: true, dropPercentage: { gt: 0 } } },
+      select: { setId: true },
+    });
+    if (!source) throw new Error('BAD_ARTIFACT');
+    const artifacts = await tx.armoryArtifact.findMany({
+      where: { setId: source.setId, active: true, slotDropPercentage: { gt: 0 } }, include: { set: true },
+    });
+    if (!ASCENSION_SLOTS.every(slot => artifacts.some(item => item.slotType === slot))) throw new Error('BAD_ASCENSION_SETTINGS');
+    const crafted = pickAscensionArtifact(artifacts, pickReforgeSlot(rows.find(row => row.key === OLD_ASCENSION_KEY)?.value));
+    // The protected copy covers both the last copy and any equipped copy.
+    const consumed = await tx.armoryInventory.updateMany({
+      where: { userId, artifactId, quantity: { gte: 4 } }, data: { quantity: { decrement: 3 } },
+    });
+    if (!consumed.count) throw new Error('REFORGE_COPIES');
+    await tx.armoryInventory.upsert({
+      where: { userId_artifactId: { userId, artifactId: crafted.id } },
+      create: { userId, artifactId: crafted.id, quantity: 1 }, update: { quantity: { increment: 1 } },
+    });
+    const result = { crafted, consumedArtifactId: artifactId, consumedQuantity: 3, reforgeRemaining: settings.reforgeLimit - used - 1 };
+    await tx.rewardReceipt.create({ data: { ...key, fingerprint: artifactId, response: JSON.stringify(result), createdAt: now } });
+    return result;
+  });
 }
 
 export async function grantAdminArmoryArtifact(userId: string, setId: string) {
@@ -690,18 +948,39 @@ const checkInBookingInclude = {
   station: { select: { id: true, name: true } },
 } as const;
 
-// Check-in no longer awards Armory artifacts. Historical `checkin_<bookingId>` claims stay in place.
 export async function checkInBooking(bookingId: string, actorId?: string) {
-  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude });
-  if (!booking) throw new Error('BOOKING_NOT_FOUND');
-  if (booking.status === 'CHECKED_IN' && booking.checkedInAt) return booking;
-
-  const checkedInAt = booking.checkedInAt
-    ?? (booking.status === 'CHECKED_IN' ? booking.updatedAt : new Date());
   return armoryTransaction(async (tx) => {
     if (actorId) await requireCurrentUser(actorId, tx, true);
-    await tx.booking.updateMany({ where: { id: bookingId, checkedInAt: null }, data: { status: 'CHECKED_IN', checkedInAt } });
-    return tx.booking.update({ where: { id: bookingId }, data: { status: 'CHECKED_IN' }, include: checkInBookingInclude });
+    const booking = await tx.booking.findUnique({ where: { id: bookingId }, include: checkInBookingInclude });
+    if (!booking) throw new Error('BOOKING_NOT_FOUND');
+    if (booking.status !== 'CONFIRMED' && booking.status !== 'CHECKED_IN') {
+      throw new RewardError('INVALID_STATUS_TRANSITION', 'Only confirmed bookings can be checked in.', 409);
+    }
+    const now = new Date();
+    const firstCheckIn = booking.status === 'CONFIRMED' && !booking.checkedInAt;
+    const alreadyCheckedIn = booking.status === 'CHECKED_IN' && booking.checkedInAt !== null;
+    const checkedInAt = booking.checkedInAt ?? (booking.status === 'CHECKED_IN' ? booking.updatedAt : now);
+    const updated = alreadyCheckedIn ? booking : await tx.booking.update({
+      where: { id: bookingId }, data: { status: 'CHECKED_IN', checkedInAt }, include: checkInBookingInclude,
+    });
+    if (!updated.userId) return { ...updated, guess36TokenGranted: false, towerTokenGranted: false, balloonTokenGranted: false, forgeTokenGranted: false };
+
+    if (firstCheckIn) {
+      await tx.guess36Token.create({ data: {
+        userId: updated.userId, source: 'CHECK_IN', sourceRefId: `CHECK_IN:${updated.id}`,
+        grantedById: actorId, earnedAt: checkedInAt, expiresAt: mineTicketExpiry(checkedInAt),
+      } });
+    }
+
+    const towerToken = towerCheckInTokenData(updated.id, updated.userId, checkedInAt, actorId);
+    // A retry can recover an unexpired grant missed by the old two-request check-in.
+    const canGrantTowerToken = towerToken.expiresAt > now
+      && !await tx.towerToken.findUnique({ where: { checkInId: updated.id }, select: { id: true } });
+    if (canGrantTowerToken) await tx.towerToken.create({ data: towerToken });
+
+    const balloonTokenGranted = firstCheckIn && await grantBalloonCheckInToken(tx, updated.userId, updated.id, checkedInAt);
+    const forgeTokenGranted = firstCheckIn && await grantForgeCheckInToken(tx, updated.userId, updated.id, checkedInAt);
+    return { ...updated, guess36TokenGranted: firstCheckIn, towerTokenGranted: canGrantTowerToken, balloonTokenGranted, forgeTokenGranted };
   });
 }
 
@@ -772,21 +1051,18 @@ export async function craftArmoryArtifact(userId: string, artifactIdValue: strin
   if (!nextArtifact) throw new Error('NO_CRAFT_TARGET');
 
   return armoryTransaction(async tx => {
-  const [inventory, loadout] = await Promise.all([
+  const [inventory, loadout, craftSetting] = await Promise.all([
     tx.armoryInventory.findUnique({
       where: { userId_artifactId: { userId, artifactId: artifact.id } },
       select: { quantity: true },
     }),
     tx.armoryLoadout.findUnique({
       where: { userId },
-      select: {
-        headgearArtifactId: true,
-        armorArtifactId: true,
-        glovesArtifactId: true,
-        bootsArtifactId: true,
-      },
+      select: { headgearArtifactId: true, armorArtifactId: true, glovesArtifactId: true, bootsArtifactId: true },
     }),
+    tx.setting.findUnique({ where: { key: 'armory_craft_enabled' }, select: { value: true } }),
   ]);
+  if (craftSetting?.value === 'false') throw new Error('CRAFT_DISABLED');
   if (!inventory || inventory.quantity < 3) throw new Error('NOT_ENOUGH_DUPLICATES');
 
   const equippedIds = [
@@ -916,23 +1192,36 @@ export async function claimArmorySet(userId: string) {
 export async function getArmoryAdminConfig() {
   await ensureArmoryDefaults();
   const [settings, sets, artifacts, rewards] = await Promise.all([
-    getSettingsMap(),
+    getSettingsMap([...ARMORY_SETTING_KEYS, ASCENSION_KEY, OLD_ASCENSION_KEY]),
     prisma.armorySet.findMany({ orderBy: { displayOrder: 'asc' } }),
     prisma.armoryArtifact.findMany({ include: { set: true }, orderBy: [{ set: { displayOrder: 'asc' } }, { displayOrder: 'asc' }] }),
     prisma.armorySetReward.findMany({ include: { set: true }, orderBy: { set: { displayOrder: 'asc' } } }),
   ]);
-  return { settings, sets, artifacts, rewards };
+  const ascension = parseAscension(settings[ASCENSION_KEY], settings[OLD_ASCENSION_KEY]);
+  delete settings[ASCENSION_KEY];
+  delete settings[OLD_ASCENSION_KEY];
+  return { settings, sets, artifacts, rewards, ascension };
 }
 
 export async function updateArmoryAdminConfig(body: any) {
   await ensureArmoryDefaults();
   const sets = Array.isArray(body.sets) ? body.sets : [];
-  if (!validateDropPercentages(sets)) throw new Error('BAD_DROP_TOTAL');
+  const oddsOnly = body.ascension !== undefined && Object.keys(body).length === 1;
+  if (!oddsOnly && !validateDropPercentages(sets)) throw new Error('BAD_DROP_TOTAL');
   const artifacts = Array.isArray(body.artifacts) ? body.artifacts : [];
-  if (!validateSlotWeights(artifacts)) throw new Error('BAD_SLOT_TOTAL');
+  if (!oddsOnly && !validateSlotWeights(artifacts)) throw new Error('BAD_SLOT_TOTAL');
+  if (body.ascension !== undefined && !validAscension(body.ascension)) throw new Error('BAD_ASCENSION_SETTINGS');
 
   await armoryTransaction(async (tx) => {
     const settings = body.settings ?? {};
+    if (body.ascension !== undefined) {
+      const { enabled, weights, thresholds, reforgeEnabled, reforgeLimit } = body.ascension;
+      const value = JSON.stringify({ enabled, weights, thresholds, reforgeEnabled, reforgeLimit });
+      await tx.setting.upsert({
+        where: { key: ASCENSION_KEY }, update: { value },
+        create: { key: ASCENSION_KEY, value, label: 'Artifact Ascension' },
+      });
+    }
     for (const key of ARMORY_SETTING_KEYS) {
       if (settings[key] !== undefined) {
         await tx.setting.upsert({
@@ -963,6 +1252,18 @@ export async function updateArmoryAdminConfig(body: any) {
       });
     }
 
+    const mode = body.ascension ?? readAscension(await tx.setting.findMany({ where: { key: { in: [ASCENSION_KEY, OLD_ASCENSION_KEY] } }, select: { key: true, value: true } }));
+    if (mode.enabled) {
+      const eligible = await tx.armorySet.findMany({
+        where: { active: true, dropPercentage: { gt: 0 } },
+        select: { rarity: true, artifacts: {
+          where: { active: true, slotDropPercentage: { gt: 0 } }, select: { slotType: true },
+        } },
+      });
+      if (forgeMode(mode, eligible) === 'invalid') {
+        throw new Error('ASCENSION_MISSING_TIERS');
+      }
+    }
     for (const reward of Array.isArray(body.rewards) ? body.rewards : []) {
       await tx.armorySetReward.update({
         where: { setId: reward.setId },
@@ -985,6 +1286,7 @@ export async function updateArmoryAdminConfig(body: any) {
   });
 
   armoryForgeConfigCache = null;
+  homeForgeSets = undefined;
   return getArmoryAdminConfig();
 }
 
@@ -992,7 +1294,7 @@ export async function getArmoryConsumedSets(date?: string) {
   const claimDate = date || getArmoryToday();
   return prisma.armoryTicket.findMany({
     where: {
-      claimDate,
+      claimDate, source: 'ARMORY',
     },
     select: {
       id: true,
@@ -1106,7 +1408,7 @@ export async function redeemArmoryTicket(ticketId: string, now: Date = new Date(
   });
   if (!ticket) throw new Error('TICKET_NOT_FOUND');
   if (ticket.status === 'REDEEMED') throw new Error('TICKET_REDEEMED');
-  const expired = ticket.source === 'TOWER' || ticket.source === 'GUESS_36'
+  const expired = ticket.source === 'TOWER' || ticket.source === 'GUESS_36' || ticket.source === 'SIGNAL_RELAY'
     ? ticket.expiresAt.getTime() <= now.getTime()
     : ticket.claimDate !== getIstDateKey(now);
   if (expired) throw new Error('TICKET_EXPIRED');
@@ -1133,12 +1435,25 @@ export async function redeemArmoryTicket(ticketId: string, now: Date = new Date(
 
 export function friendlyArmoryError(error: unknown) {
   const code = error instanceof Error ? error.message : String(error);
-  const map: Record<string, { error: string; status: number }> = {
+  const map: Record<string, { error: string; status: number; code?: string }> = {
     ARMORY_DISABLED: { error: 'The Armory is closed right now.', status: 403 },
     BOOKING_NOT_FOUND: { error: 'Booking not found.', status: 404 },
     ARMORY_PRISMA_CLIENT_STALE: { error: 'Artifacts needs a dev server restart after Prisma generation.', status: 500 },
+    NO_FORGE_TOKEN: { error: 'You need a Forge Token to draw.', status: 409, code: 'NO_FORGE_TOKEN' },
+    DAILY_FORGE_USED: { error: 'Today’s free draw was already used. Refresh the Forge.', status: 409, code: 'DAILY_FORGE_USED' },
+    INVALID_FORGE_REQUEST: { error: 'Refresh the Forge to start a new draw.', status: 400, code: 'INVALID_FORGE_REQUEST' },
+    INVALID_FORGE_ROUND: { error: 'This round has changed. Refresh your Forge.', status: 409 },
+    FORGE_DAY_CHANGED: { error: 'The date changed at midnight IST. Refresh to check your Forge Tokens.', status: 409, code: 'FORGE_DAY_CHANGED' },
     ALREADY_FORGED: { error: 'You already forged an artifact today.', status: 429 },
     BAD_DROP_TOTAL: { error: 'Active drop percentages must total 100%.', status: 400 },
+    BAD_ASCENSION_SETTINGS: { error: 'Check equipment probabilities and draw totals for each target.', status: 400 },
+    ASCENSION_MISSING_TIERS: { error: 'Ascension needs four active equipment slots with positive weights in each tier. Switch to Classic first.', status: 400 },
+    INVALID_DIFFICULTY: { error: 'Choose an available difficulty.', status: 400 },
+    CRAFT_DISABLED: { error: 'Crafting is paused.', status: 403 },
+    REFORGE_DISABLED: { error: 'Reforge is currently unavailable.', status: 403 },
+    REFORGE_LIMIT: { error: 'No Reforges left today. Try again after midnight IST.', status: 409 },
+    REFORGE_COPIES: { error: 'You need three spare copies plus one to keep.', status: 409 },
+    REFORGE_CONFLICT: { error: 'This request belongs to a different Reforge. Refresh your inventory.', status: 409 },
     BAD_SLOT_TOTAL: { error: 'Active slot weights inside each set must total 100%.', status: 400 },
     NO_ARTIFACTS: { error: 'No artifacts are available right now.', status: 500 },
     BAD_SLOT: { error: 'Invalid equipment slot.', status: 400 },

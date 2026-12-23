@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Award, CheckCircle2, Coffee, Crown, LogIn, ShoppingBag, TicketCheck } from 'lucide-react';
 import { useState } from 'react';
+import CustomerFeatureUnavailable from '@/components/CustomerFeatureUnavailable';
 import { EmicoinAmount } from '@/components/watch-party/EmicoinAmount';
 import { emicRewardCategoryLabel } from '@/lib/watch-party-presentation';
 import { readApiResponse } from '@/lib/read-api-response';
@@ -18,6 +19,7 @@ export function EmicRewardsClient({ initialState, signedIn }: { initialState: Em
   const [tab, setTab] = useState<'passes' | 'drinks' | 'tickets'>('passes');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const visibleItems = state.items.filter((item) => tab === 'drinks' ? item.itemType === 'DRINK' : item.itemType !== 'DRINK');
 
   const redeem = async (itemKey: string) => {
@@ -30,7 +32,11 @@ export function EmicRewardsClient({ initialState, signedIn }: { initialState: Em
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemKey }),
       });
-      const data = await readApiResponse<EmicRewardsState & { error?: string }>(response, 'Could not create this collection ticket.');
+      const data = await readApiResponse<EmicRewardsState & { error?: string; code?: string }>(response, 'Could not create this collection ticket.');
+      if (!response.ok && data.code === 'FEATURE_HIDDEN') {
+        setUnavailable(true);
+        return;
+      }
       if (!response.ok) throw new Error(data.error || 'Could not create this collection ticket.');
       setState(data);
       setTab('tickets');
@@ -40,6 +46,8 @@ export function EmicRewardsClient({ initialState, signedIn }: { initialState: Em
       setBusy('');
     }
   };
+
+  if (unavailable) return <CustomerFeatureUnavailable title="EMIC Rewards" />;
 
   return (
     <section className="emic-rewards-page">

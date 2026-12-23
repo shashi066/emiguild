@@ -55,5 +55,5 @@ test('homepage and spin presentation include rollout and low-motion behavior', (
   assert.match(hero, /ps5RentalStatus !== 'DISABLED'/);
   assert.doesNotMatch(hero, /badge=.*Coming Soon/);
   assert.match(hero, /href="\/ps5-rental"/);
-  assert.match(spin, /winnerGlowIn/);
+  assert.match(spin, /animateDailySpin\([\s\S]*?window\.matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/);
 });

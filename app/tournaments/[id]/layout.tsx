@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { Trophy, LayoutGrid, Users, GitBranch } from 'lucide-react';
+import { useTournamentFetch } from '../TournamentVisibilityBoundary';
 
 interface Tournament {
   id: string;
@@ -28,6 +29,7 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 export default function TournamentLayout({ children }: { children: React.ReactNode }) {
+  const tournamentFetch = useTournamentFetch();
   const { id } = useParams<{ id: string }>();
   const pathname = usePathname();
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -36,14 +38,14 @@ export default function TournamentLayout({ children }: { children: React.ReactNo
   const loadHeader = useCallback(async () => {
     setHeaderError(false);
     try {
-      const response = await fetch(`/api/tournaments/${id}`);
+      const response = await tournamentFetch(`/api/tournaments/${id}`);
       if (!response.ok) throw new Error('Tournament request failed');
       const data = await response.json();
       setTournament(data.tournament);
     } catch {
       setHeaderError(true);
     }
-  }, [id]);
+  }, [id, tournamentFetch]);
 
   useEffect(() => { setTournament(null); void loadHeader(); }, [loadHeader]);
 

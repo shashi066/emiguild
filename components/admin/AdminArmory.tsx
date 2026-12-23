@@ -1,10 +1,12 @@
 'use client';
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { CheckCircle, Shield, Save, AlertCircle, RefreshCw, History, Package, Search, Gift, X, Pencil } from 'lucide-react';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 import { decryptNumber } from '@/lib/crypto';
+import { ForgeTokenGrants } from './Guess36TokenGrants';
+import { DIFFICULTIES, validAscension, type AscensionSettings, type Difficulty } from '@/lib/ascension-rules';
 
 const REWARD_TYPES = ['PERCENT_DISCOUNT', 'FIXED_DISCOUNT', 'GAMING_MINUTES', 'RACING_MINUTES', 'SQUAD_NIGHT', 'BRONZE_PASS'];
 type HistoryType = 'drops' | 'sets' | 'inventory' | 'marketplace';
@@ -28,7 +30,57 @@ const ARMORY_RARITY_COLORS: Record<string, string> = {
   BRONZE: '#d58a52',
 };
 
-type ArmoryConfigEditor = 'forge' | 'drops' | 'artifacts' | 'rewards';
+type ArmoryConfigEditor = 'forge' | 'drops' | 'artifacts' | 'rewards' | 'ascension';
+
+function AscensionEditor({ value, change, defaults }: { defaults: AscensionSettings; value: AscensionSettings; change: (next: AscensionSettings) => void }) {
+  const [difficulty, setDifficulty] = useState<Difficulty>('easy');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const row = (title: string, labels: string[], numbers: number[], update: (next: number[]) => void) => {
+    const sum = Math.round(numbers.reduce((acc, n) => acc + n, 0) * 100) / 100;
+    return <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <legend style={{ marginBottom: 8 }}>{title} <span style={{ color: sum === 100 ? 'var(--color-accent-success)' : '#ff8a8a' }}>
+        {Number.isFinite(sum) ? sum : '—'}% of 100%</span></legend>
+      <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit,minmax(92px,1fr))' }}>
+        {labels.map((name, i) => <label key={name}>
+          <span className="form-label">{name} %</span>
+          <input className="form-input" type="number" min={0} max={100} step="0.01" value={Number.isNaN(numbers[i]) ? '' : numbers[i]}
+            onChange={event => update(numbers.map((old, j) => i === j ? event.target.valueAsNumber : old))} />
+        </label>)}
+      </div>
+    </fieldset>;
+  };
+  const tiers = ['Bronze', 'Silver', 'Gold', 'Platinum'];
+  return <>
+    <label><span className="form-label">Forge mode</span>
+      <select className="form-input" value={value.enabled ? 'ascension' : 'classic'}
+        onChange={event => change({ ...value, enabled: event.target.value === 'ascension' })}>
+        <option value="ascension">Artifact Ascension</option><option value="classic">Classic Forge</option>
+      </select>
+    </label>
+    {value.enabled ? <>
+      <label><span className="form-label">Target rarity</span>
+        <select className="form-input" value={difficulty} onChange={event => setDifficulty(event.target.value as Difficulty)}>
+          {DIFFICULTIES.map((name, i) => <option key={name} value={name}>{tiers[i]}</option>)}
+        </select>
+      </label>
+      {row('Draw odds', ['No item', 'Boots', 'Gloves', 'Armor', 'Headgear'], value.weights[difficulty],
+        numbers => change({ ...value, weights: { ...value.weights, [difficulty]: numbers } }))}
+      <small>Each draw awards at most one piece of the selected rarity. Below 1× earns nothing. Boots start at 1×, gloves at 2×, armor at 3× and headgear at 4×.</small>
+      <label><input type="checkbox" checked={value.reforgeEnabled} onChange={event => change({ ...value, reforgeEnabled: event.target.checked })} /> Allow Reforge</label>
+      {value.reforgeEnabled && <label><span className="form-label">Daily Reforges per player (1–10)</span>
+        <input type="number" min={1} max={10} step={1} className="form-input"
+          value={Number.isNaN(value.reforgeLimit) ? '' : value.reforgeLimit}
+          onChange={event => change({ ...value, reforgeLimit: event.target.valueAsNumber })} />
+      </label>}
+    </> : <small>Classic uses the original set and equipment weights. Each draw awards one artifact.</small>}
+    {!validAscension(value) && <small role="alert">Each rarity must total 100% with up to two decimal places. Set a whole number of daily Reforges from 1 to 10.</small>}
+    {confirmReset ? <div>Reset odds for all four rarities and Reforge settings?
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmReset(false)}>Cancel reset</button>
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => { change(defaults); setConfirmReset(false); }}>Reset draft</button>
+    </div> : <button className="btn btn-ghost btn-sm" type="button" onClick={() => setConfirmReset(true)}>Restore defaults</button>}
+    <small>Save to apply changes to future draws. Existing results stay the same.</small>
+  </>;
+}
 
 type ArmoryConfigModalProps = {
   title: string;
@@ -246,9 +298,11 @@ function decryptArmoryAdminConfig(config: any) {
   };
 }
 
-export function AdminArmory({ initialConfig, initialError = '' }: { initialConfig?: any; initialError?: string }) {
+export function AdminArmory({ defaults, initialConfig, initialError = '' }: { defaults: AscensionSettings; initialConfig?: any; initialError?: string }) {
   const decryptedInitialConfig = initialConfig ? decryptArmoryAdminConfig(initialConfig) : null;
   const [settings, setSettings] = useState<any>(decryptedInitialConfig?.settings ?? {});
+  const [ascension, setAscension] = useState<AscensionSettings>(decryptedInitialConfig?.ascension ?? defaults);
+  const [draftAscension, setDraftAscension] = useState<AscensionSettings>(ascension);
   const [sets, setSets] = useState<any[]>(decryptedInitialConfig?.sets ?? []);
   const [artifacts, setArtifacts] = useState<any[]>(decryptedInitialConfig?.artifacts ?? []);
   const [rewards, setRewards] = useState<any[]>(decryptedInitialConfig?.rewards ?? []);
@@ -269,14 +323,15 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
   const historyRequestRef = useRef(0);
   const editorSavingRef = useRef(false);
 
-  const applyConfig = (config: any) => {
+  const applyConfig = useCallback((config: any) => {
+    setAscension(config.ascension ?? defaults);
     setSettings(config.settings ?? {});
     setSets(config.sets ?? []);
     setArtifacts(config.artifacts ?? []);
     setRewards(config.rewards ?? []);
-  };
+  }, [defaults]);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -290,7 +345,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
     } finally {
       setLoading(false);
     }
-  };
+  }, [applyConfig]);
 
   const loadHistory = async (date: string, type: HistoryType) => {
     const requestId = ++historyRequestRef.current;
@@ -311,7 +366,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
   useEffect(() => {
     if (!initialConfig) load();
     loadHistory(getTodayIST(), 'drops');
-  }, []);
+  }, [initialConfig, load]);
 
   const totalDrop = sets.filter((set) => set.active).reduce((sum, set) => sum + Number(set.dropPercentage || 0), 0);
   const slotTotals = sets.reduce((map, set) => {
@@ -334,6 +389,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
   const draftSlotWeightsOk = sets.every((set) => !set.active || draftSlotTotals[set.id] === 100);
 
   const openEditor = (editor: ArmoryConfigEditor) => {
+    if (editor === 'ascension') setDraftAscension(ascension);
     if (editor === 'forge') setSettingsDraft({ ...settings });
     if (editor === 'drops') setSetsDraft(sets.map((set) => ({ ...set })));
     if (editor === 'artifacts') {
@@ -369,7 +425,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
       const res = await fetch('/api/admin/armory/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(activeEditor === 'ascension' ? { ascension: draftAscension } : {
           settings: patch.settings ?? settings,
           sets: patch.sets ?? sets,
           artifacts: patch.artifacts ?? artifacts,
@@ -438,13 +494,18 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
       <div style={{ display: 'grid', gap: 'var(--space-xl)' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 'var(--space-md)' }}>
           <ArmorySummaryCard title="Forge Settings" onEdit={() => openEditor('forge')}>
-            <span>Daily Forge</span>
+            <span>Forge</span>
             <strong style={{ color: settings.armory_enabled !== 'false' ? 'var(--color-accent-success)' : 'var(--color-text-muted)' }}>
               {settings.armory_enabled !== 'false' ? 'Enabled' : 'Disabled'}
             </strong>
+            <small>Craft ×3 {settings.armory_craft_enabled === 'false' ? 'off' : 'on'} · Fusion {settings.armory_fusion_enabled === 'true' ? 'on' : 'off'}</small>
           </ArmorySummaryCard>
 
-          <ArmorySummaryCard title="Drop Percentages" onEdit={() => openEditor('drops')}>
+          <ArmorySummaryCard title="Forge Mode & Odds" onEdit={() => openEditor('ascension')}>
+            <strong>{ascension.enabled ? 'Artifact Ascension' : 'Classic Forge'}</strong>
+            {ascension.enabled && <small>4 rarity targets · {ascension.reforgeEnabled ? 'Reforge enabled' : 'Reforge off'}</small>}
+          </ArmorySummaryCard>
+          <ArmorySummaryCard title={ascension.enabled ? 'Classic Set Weights' : 'Drop Percentages'} onEdit={() => openEditor('drops')}>
             <strong style={{ color: totalDrop === 100 ? 'var(--color-accent-success)' : '#ff8a8a' }}>
               Active total: {totalDrop}%
             </strong>
@@ -457,7 +518,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
             </div>
           </ArmorySummaryCard>
 
-          <ArmorySummaryCard title="Artifact Availability & Slot Weights" onEdit={() => openEditor('artifacts')}>
+          <ArmorySummaryCard title={ascension.enabled ? 'Availability & Classic Slot Weights' : 'Artifact Availability & Slot Weights'} onEdit={() => openEditor('artifacts')}>
             <span><strong>{artifacts.filter((artifact) => artifact.active).length}</strong> of {artifacts.length} artifacts active</span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {sets.map((set) => (
@@ -480,6 +541,13 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
           </ArmorySummaryCard>
         </div>
 
+        {activeEditor === 'ascension' && (
+          <ArmoryConfigModal title="Forge Mode & Odds" titleId="armory-ascension-editor-title"
+            saving={editorSaving} error={editorError} onClose={closeEditor}
+            saveDisabled={!validAscension(draftAscension)} onSave={() => saveEditor({})}>
+            <AscensionEditor defaults={defaults} value={draftAscension} change={setDraftAscension} />
+          </ArmoryConfigModal>
+        )}
         {activeEditor === 'forge' && (
           <ArmoryConfigModal
             title="Forge Settings"
@@ -490,7 +558,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
             onSave={() => saveEditor({ settings: settingsDraft })}
           >
             <label>
-              <span className="form-label">Daily Forge Enabled</span>
+              <span className="form-label">Forge Enabled</span>
               <select
                 className="form-input"
                 value={settingsDraft.armory_enabled ?? 'true'}
@@ -506,7 +574,15 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
                 <option value="false">Disabled</option>
                 <option value="true">Enabled</option>
               </select>
-              <small>Separate from Daily Forge. Existing crafting and rewards remain available.</small>
+              <small>Disabling hides Lucky Fusion and stops new fusions.</small>
+            </label>
+            <label>
+              <span className="form-label">Craft ×3</span>
+              <select className="form-input" value={settingsDraft.armory_craft_enabled ?? 'true'} onChange={event => setSettingsDraft((current: any) => ({ ...current, armory_craft_enabled: event.target.value }))}>
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </select>
+              <small>Upgrade three identical pieces to the next rarity. This setting is independent of Forge.</small>
             </label>
           </ArmoryConfigModal>
         )}
@@ -554,7 +630,7 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
 
         {activeEditor === 'artifacts' && (
           <ArmoryConfigModal
-            title="Artifact Availability & Slot Weights"
+            title={ascension.enabled ? 'Availability & Classic Slot Weights' : 'Artifact Availability & Slot Weights'}
             titleId="armory-artifacts-editor-title"
             size="wide"
             saving={editorSaving}
@@ -672,6 +748,8 @@ export function AdminArmory({ initialConfig, initialError = '' }: { initialConfi
           </div>
           </ArmoryConfigModal>
         )}
+
+        <ForgeTokenGrants enabled={settings.armory_enabled !== 'false'} />
 
         <div className="card" style={tableCardStyle}>
           <h2 style={{ fontSize: '1.2rem', marginBottom: 'var(--space-md)' }}>
@@ -819,11 +897,11 @@ function UserInventoryHistory({ sets, artifacts }: { sets: any[]; artifacts: any
   const searchRequestRef = useRef(0);
   const grantButtonRef = useRef<HTMLButtonElement>(null);
 
-  const closeGrantDialog = () => {
+  const closeGrantDialog = useCallback(() => {
     if (granting) return;
     setGrantDialogOpen(false);
     window.requestAnimationFrame(() => grantButtonRef.current?.focus());
-  };
+  }, [granting]);
 
   useEffect(() => {
     const query = search.trim();
@@ -859,7 +937,7 @@ function UserInventoryHistory({ sets, artifacts }: { sets: any[]; artifacts: any
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [grantDialogOpen, granting]);
+  }, [grantDialogOpen, closeGrantDialog]);
 
   const loadInventory = async (userId: string) => {
     setInventoryLoading(true);
@@ -1114,7 +1192,7 @@ function UserInventoryHistory({ sets, artifacts }: { sets: any[]; artifacts: any
               Grant a random {selectedSet.rarity.charAt(0) + selectedSet.rarity.slice(1).toLowerCase()} artifact?
             </h3>
             <p id="armory-grant-description">
-              One artifact will be added to <strong>{inventory.name}</strong>. This does not use their Daily Forge.
+              One artifact will be added to <strong>{inventory.name}</strong>. This does not spend a Forge Token.
             </p>
             <div className="armory-grant-odds" aria-label="Random artifact slot odds">
               <span>Boots <strong>40%</strong></span>

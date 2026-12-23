@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
+import { lifecycleJson } from '@/lib/lifecycle/http';
+import { canReadTournaments, tournamentHiddenResponse } from '@/lib/tournament-visibility';
 
 export async function GET() {
+  if (!await canReadTournaments()) return tournamentHiddenResponse();
   const tournaments = await prisma.tournament.findMany({
     include: {
       _count: { select: { players: true, matches: true } },
     },
     orderBy: { createdAt: 'desc' },
   });
-  return NextResponse.json({ tournaments });
+  return lifecycleJson({ tournaments });
 }
 
 export async function POST(req: NextRequest) {

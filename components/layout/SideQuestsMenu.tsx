@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { customerFeatureForHref, type CustomerFeatureVisibility } from '@/lib/customer-feature-visibility';
 import {
   ArrowRight,
   Castle,
@@ -12,8 +13,8 @@ import {
   Ticket,
   Target,
   RotateCw,
+  PartyPopper,
   Shield,
-  Trophy,
   Tv,
 } from 'lucide-react';
 
@@ -21,11 +22,11 @@ const CLOSE_DELAY_MS = 125;
 
 const SIDE_QUESTS = [
   {
-    href: '/tournaments',
-    title: 'Tournaments',
-    subtitle: 'Join competitions and track brackets',
-    icon: Trophy,
-    accent: 'side-quest-accent-violet',
+    href: '/balloon-pump',
+    title: 'Balloon Pump',
+    subtitle: 'Pump to win gaming minutes',
+    icon: PartyPopper,
+    accent: 'side-quest-accent-cyan',
   },
   {
     href: '/guess-36',
@@ -87,16 +88,23 @@ const SIDE_QUESTS = [
 
 type SideQuestsMenuProps = {
   pathname: string;
+  visibility: CustomerFeatureVisibility;
+  signalRelayPilot?: boolean;
 };
 
-export function SideQuestsMenu({ pathname }: SideQuestsMenuProps) {
+export function SideQuestsMenu({ pathname, visibility, signalRelayPilot = false }: SideQuestsMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLLIElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openedByClickRef = useRef(false);
 
-  const isActive = SIDE_QUESTS.some(({ href }) => (
+  const visibleQuests = SIDE_QUESTS.filter(({ href }) => {
+    if (href === '/balloon-pump') return signalRelayPilot;
+    const feature = customerFeatureForHref(href);
+    return !feature || visibility[feature];
+  });
+  const isActive = visibleQuests.some(({ href }) => (
     pathname === href || pathname.startsWith(`${href}/`)
   ));
 
@@ -210,7 +218,7 @@ export function SideQuestsMenu({ pathname }: SideQuestsMenuProps) {
       >
         <nav className="container side-quests-panel-inner" aria-label="Side Quests">
           <ul className="side-quests-grid">
-            {SIDE_QUESTS.map((quest) => {
+            {visibleQuests.map((quest) => {
               const Icon = quest.icon;
               const questActive = pathname === quest.href || pathname.startsWith(`${quest.href}/`);
 

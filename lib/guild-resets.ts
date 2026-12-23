@@ -3,6 +3,7 @@ import { getIstDateKey } from './guess-36-clock';
 import { randomUUID } from 'node:crypto';
 import { bankedExpiry } from './happy-ticket-rules';
 import { audit, featureEnabled, receipt, requireCurrentUser, RewardError, rewardTransaction, saveReceipt } from './november';
+import { isCustomerFeatureVisible } from './customer-feature-visibility-server';
 export type ResetInput = { requestId: string; action: 'FORCE' | 'BANK' | 'CANCEL'; reason: string; grantId?: string; expectedAccounts?: number };
 
 export async function activateBankedReset(actorId: string, input: { requestId: string; resetId: string; version: number }, now = new Date()) {
@@ -11,7 +12,9 @@ export async function activateBankedReset(actorId: string, input: { requestId: s
     await requireCurrentUser(actorId, tx);
     const replay = await receipt<{ available: number; resetId: string; version: number }>(tx, actorId, 'HAPPY_RESET', requestId, payload);
     if (replay) return replay;
-    if (!await featureEnabled('guild_resets_enabled', tx)) throw new RewardError('RESETS_PAUSED', 'Guild Resets are paused.', 403);
+    if (!await isCustomerFeatureVisible('happyTickets', tx) || !await featureEnabled('guild_resets_enabled', tx)) {
+      throw new RewardError('RESETS_PAUSED', 'Guild Resets are paused.', 403);
+    }
     const reset = await tx.guildReset.findFirst({ where: { id: input.resetId, userId: actorId, kind: 'BANKED' } });
     if (!reset || reset.status !== 'PENDING') throw new RewardError('RESET_UNAVAILABLE', 'This reset is not available in your account.', 409);
     if (!reset.expiresAt || reset.expiresAt <= now) throw new RewardError('RESET_EXPIRED', 'This banked reset expired.', 410);

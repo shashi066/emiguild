@@ -13,7 +13,7 @@ import {
   availableTradeCopies,
 } from '@/lib/armory-marketplace-rules';
 
-const MARKETPLACE_SETTING_KEYS = {
+export const MARKETPLACE_SETTING_KEYS = {
   enabled: 'armory_marketplace_enabled',
   gemCost: 'armory_trade_gem_cost',
   durationHours: 'armory_trade_duration_hours',
@@ -157,7 +157,7 @@ export async function getArmoryMarketplaceConfig() {
   const settings = new Map(rows.map((row) => [row.key, row.value]));
 
   return {
-    enabled: settings.get(MARKETPLACE_SETTING_KEYS.enabled) !== 'false',
+    enabled: settings.get(MARKETPLACE_SETTING_KEYS.enabled) === 'true',
     gemCost: parseBoundedInteger(
       settings.get(MARKETPLACE_SETTING_KEYS.gemCost),
       DEFAULT_ARMORY_TRADE_GEM_COST,
@@ -320,10 +320,23 @@ export async function expireArmoryTradeListings(options: ExpireOptions = {}) {
 }
 
 export async function getArmoryMarketplaceState(userId: string) {
-  await expireArmoryTradeListings();
+  const [config] = await Promise.all([
+    getArmoryMarketplaceConfig(),
+    expireArmoryTradeListings(),
+  ]);
+  // A seller may cancel an existing listing after the exchange closes.
+  // Return their balance without exposing any listings or trade history.
+  if (!config.enabled) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { guildGems: true } });
+    if (!user) throw new ArmoryMarketplaceError('USER_NOT_FOUND', 'User not found.', 404);
+    return {
+      marketplaceEnabled: false, guildGems: user.guildGems,
+      gemCost: config.gemCost, durationHours: config.durationHours,
+      listings: [], myListing: null, history: [], inventory: [], artifacts: [],
+    };
+  }
 
   const [
-    config,
     user,
     listings,
     history,
@@ -331,7 +344,6 @@ export async function getArmoryMarketplaceState(userId: string) {
     loadout,
     artifacts,
   ] = await Promise.all([
-    getArmoryMarketplaceConfig(),
     prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, guildGems: true },

@@ -5,6 +5,7 @@ import { TournamentRouteLoader, TournamentLoadError, useTournamentLoading } from
 import { useEffect, useState, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import { Swords, Check, Shield } from 'lucide-react';
+import { useTournamentFetch } from '../../TournamentVisibilityBoundary';
 
 interface Player { id: string; name: string; }
 interface Match {
@@ -55,11 +56,12 @@ export default function MatchesPage() {
   useTournamentLoading(loading);
   const [activeRound, setActiveRound] = useState<number | null>(null);
 
+  const tournamentFetch = useTournamentFetch();
   const fetchTournament = useCallback(async () => {
     setLoading(true);
     setLoadError(false);
     try {
-      const res = await fetch(`/api/tournaments/${id}`);
+      const res = await tournamentFetch(`/api/tournaments/${id}`);
       if (!res.ok) throw new Error('Tournament request failed');
       const data = await res.json();
       setTournament(data.tournament);
@@ -75,7 +77,7 @@ export default function MatchesPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, tournamentFetch]);
 
   useEffect(() => { void fetchTournament(); }, [fetchTournament]);
 

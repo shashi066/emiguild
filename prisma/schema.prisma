@@ -11,6 +11,7 @@ datasource db {
 }
 
 model User {
+  revenueAccess RevenueAccess[]
   legendaryPity Int @default(0)
   happyTickets HappyTicket[]
   happyAvailable Int @default(5)
@@ -52,6 +53,9 @@ model User {
   armoryLoadout                 ArmoryLoadout?
   armoryDailyClaims             ArmoryDailyClaim[]
   armoryTickets                 ArmoryTicket[]
+  signalRelayRuns               SignalRelayRun[]
+  guess36Tokens                 Guess36Token[]         @relation("Guess36TokenOwner")
+  guess36TokensGranted          Guess36Token[]         @relation("Guess36TokenGrantor")
   towerTokens                   TowerToken[]           @relation("TowerTokenOwner")
   towerTokensGranted            TowerToken[]           @relation("TowerTokenGrantor")
   towerAttempts                 TowerAttempt[]
@@ -75,6 +79,29 @@ model User {
   lifecycleEmailState LifecycleEmailState?
   lifecycleEmailDeliveries LifecycleEmailDelivery[]
   @@map("users")
+}
+
+model RevenueAccess {
+  sessionKey    String   @id
+  userId        String
+  recipientKey  String
+  codeDigest    String?
+  codeExpiresAt DateTime?
+  expiresAt     DateTime?
+  idleExpiresAt DateTime?
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("revenue_access")
+}
+
+model RevenueThrottle {
+  key         String    @id
+  sentAt      String
+  failures    Int       @default(0)
+  lockedUntil DateTime?
+
+  @@map("revenue_throttles")
 }
 
 model Station {
@@ -133,6 +160,7 @@ model Booking {
   userPass UserPass?        @relation(fields: [userPassId], references: [id], onDelete: SetNull)
   fnbItems BookingFnbItem[]
 
+  @@index([date, stationId])
   @@map("bookings")
 }
 
@@ -350,6 +378,7 @@ model Guess36Entry {
   attemptKey String @default("FREE")
   reviewReceiptId String? @unique
   reviewReceipt RewardReceipt? @relation(fields: [reviewReceiptId], references: [id], onDelete: Restrict)
+  spentToken Guess36Token?
 
   @@unique([roundId, userId, attemptKey])
   @@index([roundId, selectionType, selectionValue])
@@ -581,6 +610,47 @@ model ArmoryTicket {
   @@index([claimDate])
   @@unique([source, sourceRefId])
   @@map("armory_tickets")
+}
+
+model SignalRelayRun {
+  id               String    @id
+  userId           String
+  day              String
+  status           String
+  version          Int
+  stage            Int
+  commitment       String
+  serverSeed       String
+  clientSeed       String
+  rulesSnapshot    String
+  expiresAt        DateTime
+  settlesAt        DateTime
+  startedAt        DateTime
+  settledAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, day, startedAt])
+  @@map("signal_relay_runs")
+}
+
+model Guess36Token {
+  id          String    @id @default(cuid())
+  userId      String
+  source      String
+  sourceRefId String    @unique
+  grantedById String?
+  earnedAt    DateTime  @default(now())
+  expiresAt   DateTime
+  usedAt      DateTime?
+  spentRunId  String?   @unique
+
+  user      User          @relation("Guess36TokenOwner", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User?         @relation("Guess36TokenGrantor", fields: [grantedById], references: [id], onDelete: SetNull)
+  spentRun  Guess36Entry? @relation(fields: [spentRunId], references: [id], onDelete: SetNull)
+
+  @@index([userId, usedAt, expiresAt])
+  @@map("guess_36_tokens")
 }
 
 model TowerToken {

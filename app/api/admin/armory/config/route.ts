@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isSameOrigin } from '@/lib/lifecycle/http';
 import { auth } from '@/auth';
 import { friendlyArmoryError, getArmoryAdminConfig, serializeArmoryAdminConfig, updateArmoryAdminConfig } from '@/lib/armory';
 
@@ -26,6 +27,7 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
+    if (!isSameOrigin(req)) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
     const body = await req.json();
     const config = await updateArmoryAdminConfig(body);
     return NextResponse.json(serializeArmoryAdminConfig(config), { headers: { 'Cache-Control': 'no-store' } });

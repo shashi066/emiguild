@@ -11,6 +11,7 @@ import {
   formatCurrency, formatDate, formatTime,
   getTimeSlotsForDate, getDurationOptions, isSlotAvailable,
 } from '@/lib/utils';
+import { RevenueToggle, useRevenueAccess } from '@/components/admin/RevenueAccess';
 import { decryptPhone } from '@/lib/crypto';
 import {
   GuildMembershipRecord,
@@ -99,27 +100,6 @@ const STATUS_TRANSITIONS: Record<string, string[]> = {
   CANCELLED:  [],
   COMPLETED:  [],
 };
-
-function towerTokenGrantNotice(data: any) {
-  const expired = Boolean(data?.expired);
-  const expiresAt = data?.expiresAt
-    ? new Date(data.expiresAt).toLocaleString('en-IN', {
-      timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
-    })
-    : '';
-  if (expired) {
-    return {
-      text: data.created
-        ? 'Tower Token was stored, but its claim window has already expired.'
-        : 'Tower Token already exists, but its claim window has expired.',
-      success: false,
-    };
-  }
-  if (data?.created) {
-    return { text: `Tower Token added${expiresAt ? `. Expires ${expiresAt}` : ' until the end of the next day'}.`, success: true };
-  }
-  return { text: `Tower Token already stored${expiresAt ? `. Expires ${expiresAt}` : ''}.`, success: true };
-}
 
 // ── Edit Modal ────────────────────────────────────────────────────────────────
 function EditModal({
@@ -1069,6 +1049,8 @@ function BookingFnbModal({
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function AdminBookingsPage() {
+  const { unlocked, hide, checking } = useRevenueAccess();
+  const bookingRead = useRef(0);
   const [bookings, setBookings]         = useState<Booking[]>([]);
   const [total, setTotal]               = useState(0);
   const [dayRevenue, setDayRevenue]     = useState<{ date: string; amount: number } | null>(null);
@@ -1112,7 +1094,9 @@ export default function AdminBookingsPage() {
 
   useEffect(() => { void refreshStations().catch(() => {}); }, [refreshStations]);
 
+  const revenueVisible = useRef(unlocked);
   const fetchBookings = useCallback(async () => {
+    const request = ++bookingRead.current;
     setLoading(true);
     setError('');
     try {
@@ -1121,8 +1105,11 @@ export default function AdminBookingsPage() {
       if (statusFilter) params.set('status',      statusFilter);
       if (dateFilter)   params.set('date',        dateFilter);
       if (typeFilter)   params.set('bookingType', typeFilter);
-      const res = await fetch(`/api/bookings?${params}`);
+      const res = await fetch(`/api/bookings?${params}`, { cache: 'no-store' });
       const data = await res.json();
+      if (request !== bookingRead.current) return;
+      const readRevenue = !!dateFilter && revenueVisible.current;
+      if (readRevenue && (res.status === 401 || res.status === 403 || (res.ok && data.dayRevenue === null))) hide();
       setBookings((data.bookings ?? []).map((booking: Booking) => ({
         ...booking,
         customerPhone: decryptPhone(booking.customerPhone),
@@ -1135,18 +1122,28 @@ export default function AdminBookingsPage() {
           : null,
       );
       setDayRevenue(
-        dateFilter && typeof data.dayRevenue === 'number'
+        readRevenue && typeof data.dayRevenue === 'number'
           ? { date: dateFilter, amount: data.dayRevenue }
           : null,
       );
     } catch {
-      setError('Failed to load bookings.');
+      if (request === bookingRead.current) setError('Failed to load bookings.');
     } finally {
-      setLoading(false);
+      if (request === bookingRead.current) setLoading(false);
     }
-  }, [search, statusFilter, dateFilter, typeFilter]);
+  }, [search, statusFilter, dateFilter, typeFilter, hide]);
 
   useEffect(() => {
+    const justUnlocked = unlocked && !revenueVisible.current;
+    revenueVisible.current = unlocked;
+    if (!unlocked) setDayRevenue(null);
+    // Locking only clears the total. Keep the table and any pending filter read intact.
+    if (justUnlocked && dateFilter) void fetchBookings();
+  }, [unlocked, dateFilter, fetchBookings]);
+
+  useEffect(() => {
+    bookingRead.current++;
+    setDayRevenue(null);
     const timer = setTimeout(fetchBookings, 300);
     return () => clearTimeout(timer);
   }, [fetchBookings]);
@@ -1183,31 +1180,13 @@ export default function AdminBookingsPage() {
           ));
         }
         if (newStatus === 'CHECKED_IN') {
-          try {
-            const towerRes = await fetch('/api/tower/grant-token', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ checkInId: id }),
-            });
-            const towerData = await towerRes.json();
-            if (towerRes.ok) {
-              const tokenNotice = towerTokenGrantNotice(towerData);
-              setNotice((current) => ({
-                text: `${current?.text ? `${current.text} ` : 'Checked in. '}${tokenNotice.text}`,
-                success: tokenNotice.success,
-              }));
-            } else {
-              setNotice((current) => ({
-                text: `${current?.text ? `${current.text} ` : 'Checked in.'} Tower Token was not added: ${towerData.error ?? 'the grant failed.'} Grant one manually from Admin > Tower.`,
-                success: false,
-              }));
-            }
-          } catch {
-            setNotice((current) => ({
-              text: `${current?.text ? `${current.text} ` : 'Checked in.'} Tower Token grant failed. Grant one manually from Admin > Tower.`,
-              success: false,
-            }));
-          }
+          const games = [
+            ...(data.booking?.towerTokenGranted ? ['Tower'] : []),
+            ...(data.booking?.guess36TokenGranted ? ['Guess 36'] : []),
+            ...(data.booking?.balloonTokenGranted ? ['Balloon Pump'] : []),
+            ...(data.booking?.forgeTokenGranted ? ['Forge'] : []),
+          ];
+          setNotice({ text: games.length ? `Checked in. ${new Intl.ListFormat('en').format(games)} ${games.length === 1 ? 'token' : 'tokens'} added.` : 'Checked in.', success: true });
         }
         return true;
       }
@@ -1285,9 +1264,12 @@ export default function AdminBookingsPage() {
           <h1 className="page-title">All Bookings</h1>
           <p className="page-subtitle">{total} total bookings found</p>
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={fetchBookings} id="refresh-bookings-btn">
-          <RefreshCw size={16} /> Refresh
-        </button>
+        <div className="revenue-actions">
+          <RevenueToggle />
+          <button className="btn btn-ghost btn-sm" onClick={fetchBookings} id="refresh-bookings-btn">
+            <RefreshCw size={16} /> Refresh
+          </button>
+        </div>
       </div>
 
       {error && <div className="alert alert-error" style={{ marginBottom: 'var(--space-lg)' }}><AlertCircle size={16} /> {error}</div>}
@@ -1346,9 +1328,9 @@ export default function AdminBookingsPage() {
             }}
           >
             <IndianRupee size={14} style={{ color: 'var(--color-accent-success)' }} />
-            <span>Day Earned</span>
+            <span>Day Gaming Total</span>
             <strong style={{ color: 'var(--color-accent-success)', fontFamily: 'Orbitron, sans-serif', fontSize: '0.8rem' }}>
-              {dayRevenue?.date === dateFilter ? formatCurrency(dayRevenue.amount) : '...'}
+              {!unlocked || checking ? '••••' : dayRevenue?.date === dateFilter ? formatCurrency(dayRevenue.amount) : '...'}
             </strong>
           </div>
         )}

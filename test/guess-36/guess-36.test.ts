@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma';
 import { redeemArmoryTicket } from '../../lib/armory';
 import { getEmicRewards, purchaseEmicReward } from '../../lib/emic-rewards';
 import { EMIC_UNIT_FACTOR } from '../../lib/emic';
+import { CUSTOMER_FEATURE_SETTING_KEYS } from '../../lib/customer-feature-visibility';
 import { addIstDateDays, getGuess36EntryCutoff, getIstMidnight } from '../../lib/guess-36-clock';
 import { DEFAULT_GUESS_36_MODES, DEFAULT_GUESS_36_REWARDS, normalizeGuess36Modes } from '../../lib/guess-36-rules';
 import type { Guess36Selection } from '../../lib/guess-36-types';
@@ -15,7 +16,8 @@ import {
   getGuess36Config, getGuess36Current, Guess36Error, redeemGuess36Ticket, updateGuess36Config,
 } from '../../lib/guess-36';
 
-const keys = ['guess_36_enabled', 'guess_36_rewards', 'guess_36_modes'];
+const emicRewardsVisibility = CUSTOMER_FEATURE_SETTING_KEYS.emicRewards;
+const keys = ['guess_36_enabled', 'guess_36_rewards', 'guess_36_modes', emicRewardsVisibility];
 const users: { id: string; role: string }[] = [];
 let savedSettings: { key: string; value: string; label: string | null }[] = [];
 let baseDate = '2081-01-01';
@@ -36,6 +38,7 @@ before(async () => {
   await prisma.setting.update({ where: { key: keys[0] }, data: { value: 'true' } });
   await prisma.setting.update({ where: { key: keys[1] }, data: { value: JSON.stringify(DEFAULT_GUESS_36_REWARDS) } });
   await prisma.setting.update({ where: { key: keys[2] }, data: { value: JSON.stringify(DEFAULT_GUESS_36_MODES) } });
+  await prisma.setting.upsert({ where: { key: emicRewardsVisibility }, create: { key: emicRewardsVisibility, value: 'true' }, update: { value: 'true' } });
 });
 
 after(async () => {

@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
-import { auth } from '../../../../../auth';
-import { prisma } from '../../../../../lib/prisma';
+import { auth } from '@/auth';
+import { prisma } from '@/lib/prisma';
+import { isCustomerFeatureVisible } from '@/lib/customer-feature-visibility-server';
 import { encryptPhone } from '@/lib/crypto';
+import { runSerializableTransaction } from '@/lib/prisma-transaction';
+import { tournamentHiddenResponse } from '@/lib/tournament-visibility';
 
 // POST /api/tournaments/[id]/register  — logged-in user self-registers
 export async function POST(
@@ -9,60 +12,36 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth();
-  if (!session?.user?.id) {
+  const userId = session?.user?.id;
+  if (!userId) {
     return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
   }
 
   const { id } = await params;
   try {
+    return await runSerializableTransaction(async tx => {
+      if (!await isCustomerFeatureVisible('tournaments', tx)) return tournamentHiddenResponse(409);
+      const tournament = await tx.tournament.findUnique({
+        where: { id },
+        select: { status: true, maxPlayers: true, _count: { select: { players: true } } },
+      });
+      if (!tournament) return NextResponse.json({ error: 'Tournament not found' }, { status: 404 });
+      if (tournament.status !== 'REGISTRATION_OPEN') return NextResponse.json({ error: 'Registration is not open' }, { status: 400 });
+      if (tournament._count.players >= tournament.maxPlayers) return NextResponse.json({ error: 'Tournament is full' }, { status: 400 });
 
-  // Get tournament
-  const tournament = await prisma.tournament.findUnique({
-    where: { id },
-    include: { _count: { select: { players: true } } },
-  });
+      const existing = await tx.tournamentPlayer.findFirst({ where: { tournamentId: id, userId }, select: { id: true } });
+      if (existing) return NextResponse.json({ error: 'Already registered' }, { status: 400 });
 
-  if (!tournament) {
-    return NextResponse.json({ error: 'Tournament not found' }, { status: 404 });
-  }
-  if (tournament.status !== 'REGISTRATION_OPEN') {
-    return NextResponse.json({ error: 'Registration is not open' }, { status: 400 });
-  }
-  if (tournament._count.players >= tournament.maxPlayers) {
-    return NextResponse.json({ error: 'Tournament is full' }, { status: 400 });
-  }
-
-  // Check if already registered
-  const existing = await prisma.tournamentPlayer.findFirst({
-    where: { tournamentId: id, userId: session.user.id },
-  });
-  if (existing) {
-    return NextResponse.json({ error: 'Already registered' }, { status: 400 });
-  }
-
-  // Get current player count for seed
-  const count = await prisma.tournamentPlayer.count({ where: { tournamentId: id } });
-
-  // Fetch user for phone
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: { phone: true }
-  });
-
-  const player = await prisma.tournamentPlayer.create({
-    data: {
-      tournamentId: id,
-      userId: session.user.id,
-      name: session.user.name || 'Player',
-      phone: user?.phone || null,
-      seed: count,
-    },
-  });
-
-  return NextResponse.json({ player: { ...player, phone: encryptPhone(player.phone) } }, { status: 201 });
-  } catch (error: any) {
-    console.error("REGISTER ERROR:", error);
-    return NextResponse.json({ error: error.message || 'Internal error' }, { status: 500 });
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { phone: true } });
+      if (!user) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
+      const player = await tx.tournamentPlayer.create({
+        data: { tournamentId: id, userId, name: session.user.name || 'Player', phone: user.phone, seed: tournament._count.players },
+      });
+      return NextResponse.json({ player: { ...player, phone: encryptPhone(player.phone) } }, { status: 201 });
+    });
+  } catch (error) {
+    console.error('Tournament registration failed:', error);
+    return NextResponse.json({ error: 'Could not register right now. Please try again.' }, { status: 500 });
   }
 }
 

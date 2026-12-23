@@ -1,9 +1,10 @@
 'use client';
+import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { ForgeCards, forgeRevealMs } from './ForgeCards';
 import { rarityTheme, slotLabel, artifactImagePath, ArtifactSigil } from './armory-visuals';
 import './forge-reveal.css';
-export function ForgeReveal({ artifact, saving, onEquip, onKeep, embedded = false }: { artifact: any; saving: boolean; onEquip?: () => void; onKeep?: () => void; embedded?: boolean }) {
+export function ForgeReveal({ cards, artifact, saving, onEquip, onKeep, embedded = false }: { cards?: readonly string[]; artifact: any; saving: boolean; onEquip?: () => void; onKeep?: () => void; embedded?: boolean }) {
   const theme = rarityTheme(artifact?.set?.rarity);
   const [revealReady, setRevealReady] = useState(false);
   const artifactId = artifact?.id;
@@ -14,22 +15,21 @@ export function ForgeReveal({ artifact, saving, onEquip, onKeep, embedded = fals
       return;
     }
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduceMotion) {
+    if (!cards || reduceMotion) {
       setRevealReady(true);
       return;
     }
-    const id = window.setTimeout(() => setRevealReady(true), 120);
+    const id = window.setTimeout(() => setRevealReady(true), forgeRevealMs);
     return () => window.clearTimeout(id);
-  }, [artifactId]);
+  }, [artifactId, cards]);
 
   return (
-    <div className={`forge-reveal-layer ${revealReady ? 'reveal-ready' : ''} ${embedded ? 'forge-embedded' : ''}`} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : 'Artifact acquired'} style={{ ['--reveal-color' as any]: theme.color, ['--reveal-soft' as any]: theme.soft }}>
+    <div className={`forge-reveal-layer ${revealReady ? 'reveal-ready' : ''} ${embedded ? 'forge-embedded' : ''}`} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : revealReady ? 'Artifact acquired' : 'Artifact Forge'} style={{ ['--reveal-color' as any]: theme.color, ['--reveal-soft' as any]: theme.soft }}>
       <section className="forge-reveal-scene">
-        <div className="forge-charge">
-          <span className="forge-spinner"><Sparkles size={30} /></span>
-          <span>Forging</span>
+        {(cards || !artifact) && <ForgeCards cards={cards} />}
+        <div className="reveal-rarity" aria-live="polite">
+          {revealReady ? (cards ? `Lowest rarity - ${theme.label}` : `${theme.label} Artifact`) : 'Artifact Forge'}
         </div>
-        {artifact && <div className="reveal-rarity"><span>{theme.label} Artifact</span></div>}
         {revealReady && artifact && (
           <div className="reveal-art-wrap">
             <div className="reveal-lines" />
@@ -62,7 +62,7 @@ function ArtifactArtwork({ artifact }: { artifact: any }) {
   return (
     <div className="reveal-art">
       {path && !imageFailed ? (
-        <img src={path} alt="" width="320" height="320" loading="eager" decoding="async" onError={() => setImageFailed(true)} />
+        <Image unoptimized src={path} alt="" width={320} height={320} loading="eager" decoding="async" onError={() => setImageFailed(true)} />
       ) : (
         <ArtifactSigil artifact={artifact} size="lg" />
       )}

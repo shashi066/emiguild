@@ -9,6 +9,7 @@ import { useHomeRevealed } from '@/components/HomeLoadingBoundary';
 import HeroButton from '@/components/HeroButton';
 import Psvr2Icon from '@/components/Psvr2Icon';
 import { CAFE_PHONE_HREF } from '@/lib/cafe-contact';
+import { getIstDateKey } from '@/lib/armory-clock';
 import { popupActionHref, type HomePopupConfig, type HomePopupStartingRate } from '@/lib/home-popup';
 import type { DailyPassDeal } from '@/lib/pass-deal';
 import { passCheckoutPath, rememberPassAutoPay } from '@/lib/pass-offers';
@@ -30,7 +31,15 @@ type PopupContent = {
   purchaseMode?: PromoPurchaseMode;
 };
 
-/** Opens on every home visit (founder decision, 2 Dec 2026); the hero button reopens it. */
+const LAST_SHOWN = 'emiguild:home-popup:last-shown';
+let lastShownInMemory: string | undefined;
+
+function markShown(day: string) {
+  lastShownInMemory = day;
+  try { localStorage.setItem(LAST_SHOWN, day); } catch { /* Storage may be blocked. */ }
+}
+
+/** Limit automatic openings only. The deal button always works. */
 export default function HomePopup(props: PopupContent) {
   const revealed = useHomeRevealed();
   const [open, setOpen] = useState(false);
@@ -38,15 +47,27 @@ export default function HomePopup(props: PopupContent) {
   const [dismissed, setDismissed] = useState(false);
   const titleId = useId();
   const enabled = props.deal !== null || props.config.enabled;
+  const frequency = props.config.frequency;
+  const day = getIstDateKey(new Date(props.serverNow));
 
   useEffect(() => {
     if (!enabled || !revealed || dismissed) {
       setOpen(false);
       return;
     }
-    const timer = window.setTimeout(() => setOpen(true), OPEN_DELAY_MS);
+    if (open || manualOpen) return;
+    const timer = window.setTimeout(() => {
+      if (frequency === 'daily') {
+        if (lastShownInMemory === day) return;
+        try {
+          if (localStorage.getItem(LAST_SHOWN) === day) return;
+        } catch { /* Fall back to the current document. */ }
+      }
+      markShown(day);
+      setOpen(true);
+    }, OPEN_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [enabled, revealed, dismissed]);
+  }, [enabled, revealed, dismissed, frequency, day, open, manualOpen]);
 
   const close = () => {
     setDismissed(true);
@@ -57,7 +78,7 @@ export default function HomePopup(props: PopupContent) {
   return <>
     {/* With no deal the button goes to /passes; the GTA slide still opens by itself. */}
     <HeroButton label={props.deal ? "Today's Pass Deal" : 'Monthly Passes'} icon={Award} variant="pass"
-      href={props.deal ? undefined : '/passes'} onClick={props.deal ? () => setManualOpen(true) : undefined} />
+      href={props.deal ? undefined : '/passes'} onClick={props.deal ? () => { markShown(day); setManualOpen(true); } : undefined} />
     {enabled && (manualOpen || (revealed && open)) && createPortal(<AdminModalShell onClose={close} labelledBy={titleId} lightweight
       dialogClassName={`${styles.dialog} ${props.deal ? styles.wideDialog : ''}`}>
       <HomePopupCard {...props} titleId={titleId} onClose={close} />

@@ -99,6 +99,9 @@ export function LuckyFusion({ state, userId, busy, onBusy, refresh }: {
     } catch { if (alive.current) setError('Could not check fusion. Your request is saved; try recovery again.'); }
     finally { lock.current = false; if (alive.current) { setWorking(false); onBusy(false); } }
   }
+  // A saved request can still recover its receipt when new fusions are hidden.
+  if (!state.fusion?.enabled && !pending && !received && !working) return null;
+
   const rows = state.inventory.filter(r => r.artifact.active && r.artifact.set.active && r.artifact.set.rarity === tier && available(r) > 0);
   const canReview = !disabled && state.fusion?.enabled && poolReady && total === 3 && (tier !== 'PLATINUM' || Boolean(choice));
   const icons = { HEADGEAR: Crown, ARMOR: Shield, GLOVES: Hand, BOOTS: Footprints };

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { caseInsensitiveContains } from '@/lib/prisma-search';
 import { runSerializableTransaction } from '@/lib/prisma-transaction';
 import { displayEmicFromUnits, EMIC_UNIT_FACTOR, getEmicBalanceUnits } from '@/lib/emic';
+import { isCustomerFeatureVisible } from '@/lib/customer-feature-visibility-server';
 import {
   F1_2026_COMPETITION,
   F1_2026_DRIVERS,
@@ -728,6 +729,9 @@ export async function inviteWatchPartyUsers(adminId: string, partyId: string, us
   }
 
   return runSerializableTransaction(async (tx) => {
+    if (!await isCustomerFeatureVisible('watchParty', tx)) {
+      throw new WatchPartyError('FEATURE_HIDDEN', 'Show Watch Party in Customer Features before sending invites.', 409);
+    }
     const party = await tx.watchParty.findUnique({ where: { id: partyId } });
     if (!party || party.status === 'ARCHIVED') {
       throw new WatchPartyError('PARTY_NOT_FOUND', 'Watch party not found.', 404);
@@ -849,6 +853,9 @@ export async function checkInWatchPartyInvite(adminId: string, partyId: string, 
 
 export async function enterWatchParty(userId: string, partyId: string) {
   await runSerializableTransaction(async (tx) => {
+    if (!await isCustomerFeatureVisible('watchParty', tx)) {
+      throw new WatchPartyError('FEATURE_HIDDEN', 'Watch Party is unavailable right now.', 404);
+    }
     const invite = await tx.watchPartyInvite.findUnique({
       where: { partyId_userId: { partyId, userId } },
       include: { party: true },
@@ -891,9 +898,11 @@ export async function submitWatchPartyPrediction(
   optionKey: string,
   stakeCoins: unknown,
 ) {
-  const stakeUnits = coinUnitsFromCoins(stakeCoins);
-
   await runSerializableTransaction(async (tx) => {
+    if (!await isCustomerFeatureVisible('watchParty', tx)) {
+      throw new WatchPartyError('FEATURE_HIDDEN', 'Watch Party is unavailable right now.', 404);
+    }
+    const stakeUnits = coinUnitsFromCoins(stakeCoins);
     const [invite, party] = await Promise.all([
       tx.watchPartyInvite.findUnique({
         where: { partyId_userId: { partyId, userId } },

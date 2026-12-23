@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Activity, ArrowLeft, Award, CheckCircle2, Clock, Coins, Lock, Phone, Search, Trophy, Tv } from 'lucide-react';
+import CustomerFeatureUnavailable from '@/components/CustomerFeatureUnavailable';
 import { EmicoinAmount } from '@/components/watch-party/EmicoinAmount';
 import InfoGuideModal from '@/components/InfoGuideModal';
 import InfoGuideButton from '@/components/InfoGuideButton';
@@ -113,6 +114,7 @@ export function WatchPartyDetailClient({
   const [selectedOptionKey, setSelectedOptionKey] = useState(initialParty.prediction?.optionKey ?? '');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const [notice, setNotice] = useState('');
   const [guideOpen, setGuideOpen] = useState(false);
   const [optionSearch, setOptionSearch] = useState('');
@@ -126,7 +128,11 @@ export function WatchPartyDetailClient({
     setError('');
     try {
       const res = await fetch(`/api/watch-parties/${party.id}/enter`, { method: 'POST' });
-      const data = await readApiResponse<{ party: WatchPartyDetail; error?: string }>(res, 'Entry failed.');
+      const data = await readApiResponse<{ party: WatchPartyDetail; error?: string; code?: string }>(res, 'Entry failed.');
+      if (!res.ok && data.code === 'FEATURE_HIDDEN') {
+        setUnavailable(true);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Entry failed.');
       setParty(data.party);
       setNotice('Entry confirmed.');
@@ -151,7 +157,11 @@ export function WatchPartyDetailClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ optionKey, stakeCoins }),
       });
-      const data = await readApiResponse<{ party: WatchPartyDetail; error?: string }>(res, 'Could not confirm your Fan Pick. Please try again.');
+      const data = await readApiResponse<{ party: WatchPartyDetail; error?: string; code?: string }>(res, 'Could not confirm your Fan Pick. Please try again.');
+      if (!res.ok && data.code === 'FEATURE_HIDDEN') {
+        setUnavailable(true);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Could not confirm your Fan Pick. Please try again.');
       setParty(data.party);
       setSelectedOptionKey(data.party.prediction?.optionKey ?? optionKey);
@@ -162,6 +172,8 @@ export function WatchPartyDetailClient({
       setBusy('');
     }
   };
+
+  if (unavailable) return <CustomerFeatureUnavailable title="Watch Party" />;
 
   const hasPrediction = Boolean(party.prediction);
   const walletCoins = party.walletCoins;

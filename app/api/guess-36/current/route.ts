@@ -1,3 +1,4 @@
+import { checkGameAccount } from '@/lib/game-account';
 import { auth } from '@/auth';
 import { getMineState } from '@/lib/guess-36-mines';
 import { lifecycleJson } from '@/lib/lifecycle/http';
@@ -7,6 +8,8 @@ const query = z.object({ inspect: z.string().min(1).max(100).optional(), recover
 export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
  const session = await auth();
+ const changed = checkGameAccount(request, session?.user?.id, true);
+ if (changed) return changed;
  try {
   const params = new URL(request.url).searchParams;
   if (params.getAll('inspect').length > 1 || params.getAll('recover').length > 1 || params.getAll('startRequest').length > 1) return lifecycleJson({ error: 'Choose one run.' }, 400);

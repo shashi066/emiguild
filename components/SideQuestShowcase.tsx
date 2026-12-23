@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Castle, RotateCw, Hammer, Target, Gift, Trophy } from 'lucide-react';
+import { Castle, RotateCw, Hammer, Target, Gift } from 'lucide-react';
+import { BalloonIcon } from './BalloonIcon';
 import styles from './side-quest-showcase.module.css';
 
 const quests = [
@@ -11,10 +12,11 @@ const quests = [
   { name: 'Artifacts', href: '/armory', icon: Hammer },
   { name: 'Guess 36', href: '/guess-36', icon: Target },
   { name: 'Guild Drop', href: '/draws', icon: Gift },
-  { name: 'Tournament', href: '/tournaments', icon: Trophy },
-
 ];
-export default function SideQuestShowcase() {
+const balloonPump = { name: 'Balloon Pump', href: '/balloon-pump', icon: BalloonIcon };
+
+export default function SideQuestShowcase({ signalRelayPilot }: { signalRelayPilot: boolean }) {
+  const visibleQuests = signalRelayPilot ? [...quests, balloonPump] : quests;
   const root = useRef<HTMLElement>(null);
   const [running, setRunning] = useState(false);
   useEffect(() => {
@@ -36,10 +38,11 @@ export default function SideQuestShowcase() {
     <div className={styles.wheel}>
       <div className={styles.track} aria-hidden="true" />
       <div className={styles.hub} aria-hidden="true"><span>EMI</span><strong>GUILD</strong></div>
-      <nav className={styles.orbit} aria-label="Side quests">{quests.map((quest, i) => {
+      <nav className={styles.orbit} aria-label="Side quests">{visibleQuests.map((quest, i) => {
         const Icon = quest.icon;
-        return <Link href={quest.href} key={quest.href} className={styles.satellite} style={{ '--angle': `${i * 60 - 90}deg`, '--counter-angle': `${90 - i * 60}deg` } as React.CSSProperties}>
-          <span className={styles.label}><Icon size={24} aria-hidden="true" /><span className={styles.name}>{quest.name}</span></span>
+        const angle = i * 360 / visibleQuests.length - 90;
+        return <Link href={quest.href} key={quest.href} aria-label={quest.name} className={styles.satellite} style={{ '--angle': `${angle}deg`, '--counter-angle': `${-angle}deg` } as React.CSSProperties}>
+          <span className={styles.label}><Icon size={24} aria-hidden="true" /><span className={styles.name}>{quest === balloonPump ? 'Balloon' : quest.name}</span></span>
         </Link>;
       })}</nav>
     </div>

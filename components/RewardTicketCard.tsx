@@ -1,4 +1,6 @@
+import Link from 'next/link';
 import {
+  ArrowUpRight,
   Clock3,
   Gamepad2,
   Percent,
@@ -16,7 +18,7 @@ const ICONS: Record<RewardTicketKind, typeof Ticket> = {
   reward: Ticket,
 };
 
-export function RewardTicketCard({ ticket }: { ticket: RewardTicketDisplay }) {
+export function RewardTicketCard({ ticket, inVault = false }: { ticket: RewardTicketDisplay; inVault?: boolean }) {
   const Icon = ICONS[ticket.kind];
 
   return (
@@ -30,6 +32,11 @@ export function RewardTicketCard({ ticket }: { ticket: RewardTicketDisplay }) {
         <h3>{ticket.description}</h3>
       </div>
       <footer><Clock3 size={14} aria-hidden="true" /> {ticket.expiry}</footer>
+      {inVault && <Link prefetch={false} href={'/vault#ticket-' + encodeURIComponent(ticket.id)}
+        aria-label={'View ' + ticket.description + ' in My Rewards'}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44, justifySelf: 'start', color: '#72eaff', fontSize: '.875rem', fontWeight: 600 }}>
+        View in My Rewards <ArrowUpRight size={16} aria-hidden />
+      </Link>}
       <style jsx>{`
         .reward-ticket-card { min-width: 0; min-height: 148px; display: grid; align-content: space-between; gap: 10px; padding: 13px 14px; border: 1px solid #2a384b; border-left: 3px solid #94a3b8; border-radius: 7px; background: #101824; color: var(--color-text-primary); }
         .reward-ticket-card.discount { border-left-color: #66c58f; }

@@ -1,6 +1,7 @@
 'use client';
 
 import { Info, X, Zap, type LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
 
 export type InfoGuideStepVisual =
@@ -22,6 +23,7 @@ export type InfoGuideModalProps = {
   onClose: () => void;
   closeLabel?: string;
   lightweight?: boolean;
+  children?: ReactNode;
 };
 
 export function InfoGuideModal({
@@ -33,6 +35,7 @@ export function InfoGuideModal({
   onClose,
   closeLabel = `Close ${eyebrow}`,
   lightweight = false,
+  children,
 }: InfoGuideModalProps) {
   const subtitleId = `${titleId}-subtitle`;
 
@@ -84,6 +87,7 @@ export function InfoGuideModal({
           })}
         </ol>
 
+        {children}
         <div className="info-guide-actions">
           <button type="button" className="info-guide-confirm" onClick={onClose}>Got It</button>
         </div>

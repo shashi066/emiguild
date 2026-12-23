@@ -1,4 +1,5 @@
 import { ArmoryClient } from '@/components/ArmoryClient';
+import { GameAccountGuard } from '@/components/GameAccountGuard';
 import { auth } from '@/auth';
 import { getArmoryState, serializeArmoryState } from '@/lib/armory';
 
@@ -10,17 +11,18 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function ArmoryPage() {
-  const session = await auth();
-
-  if (!session?.user?.id) {
-    return <ArmoryClient />;
+  const userId = (await auth())?.user?.id ?? null;
+  let initialState;
+  let initialError = '';
+  if (userId) {
+    try {
+      initialState = JSON.parse(JSON.stringify(serializeArmoryState(await getArmoryState(userId))));
+    } catch (error) {
+      console.error('Artifacts server state failed:', error);
+      initialError = 'Artifacts are taking longer than expected. Please refresh once.';
+    }
   }
-
-  try {
-    const initialState = await getArmoryState(session.user.id);
-    return <ArmoryClient initialState={JSON.parse(JSON.stringify(serializeArmoryState(initialState)))} />;
-  } catch (error) {
-    console.error('Artifacts server state failed:', error);
-    return <ArmoryClient initialError="Artifacts are taking longer than expected. Please refresh once." />;
-  }
+  return <GameAccountGuard userId={userId}>
+    <ArmoryClient initialState={initialState} initialError={initialError} />
+  </GameAccountGuard>;
 }

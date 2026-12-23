@@ -48,7 +48,7 @@ test('any single activity suppresses comeback but still permits a digest', () =>
 test('shared deadlines appear once and different deadlines stay with their cards', () => {
   const candidate = evaluate().comeback.candidate!;
   assert.equal(candidate.presentation!.deadlineNotes.length, 1);
-  assert.match(candidate.presentation!.deadlineNotes[0], /Daily Spin \+ Daily Forge/);
+  assert.match(candidate.presentation!.deadlineNotes[0], /Daily Spin \+ Artifact Forge/);
   assert.equal(candidate.presentation!.cards.filter((card) => card.deadline).length, 1);
   const state = evaluate().state;
   const at = state.games[0].deadline!.at;

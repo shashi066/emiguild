@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
+import { lifecycleJson } from '@/lib/lifecycle/http';
+import { canReadTournaments, tournamentHiddenResponse } from '@/lib/tournament-visibility';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  if (!await canReadTournaments()) return tournamentHiddenResponse();
   const { id } = await params;
   const tournament = await prisma.tournament.findUnique({
     where: { id },
@@ -21,10 +24,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   });
 
   if (!tournament) {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    return lifecycleJson({ error: 'Not found' }, 404);
   }
 
-  return NextResponse.json({ tournament });
+  return lifecycleJson({ tournament });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

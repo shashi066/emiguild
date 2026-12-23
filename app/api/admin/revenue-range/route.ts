@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { getAdminRevenue } from '@/lib/admin-revenue';
 import { rentalDateSchema } from '@/lib/ps5-rental';
+import { hasRevenueAccess } from '@/lib/revenue-access';
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -21,11 +22,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Start date must be before end date.' }, { status: 400 });
   }
 
+  if (!await hasRevenueAccess(session)) {
+    return NextResponse.json({ error: 'Unlock revenue to see this range.', code: 'REVENUE_LOCKED' },
+      { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
+  }
   const revenue = await getAdminRevenue({ from, to });
 
   return NextResponse.json({
     from,
     to,
     ...revenue,
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
