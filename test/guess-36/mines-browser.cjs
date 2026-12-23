@@ -421,7 +421,18 @@ async function finishWithInfo(game,endpoint,action,result) {
   // Commit from the other authenticated device without changing browser focus.
   const remotePick=await devices.context.request.post(base+'/api/guess-36/reveal',{data:{date:today(),index:1,runId:devices.entry.id,version:devices.entry.mineVersion},headers:{origin:base,'X-Expected-User-Id':devices.user.id}});assert.equal(remotePick.status(),200);
   await tile(second,2).click();await second.getByRole('button',{name:'Check result',exact:true}).waitFor();assert.equal(await tile(second,3).isEnabled(),false);await second.getByRole('button',{name:'Check result',exact:true}).click();await tile(second,1,'loot').waitFor();await second.getByRole('button',{name:'Collect 30 min',exact:true}).click();await second.getByRole('button',{name:'View ticket',exact:true}).waitFor();await returnToTab(devices.page);await devices.page.getByRole('button',{name:'View ticket',exact:true}).waitFor();assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:devices.entry.id}}),1);await secondContext.close();await devices.context.close();ok('two real devices recover stale versions and share one committed reward ticket');
-  const session=await member({revealed:[0]});await session.context.clearCookies();await noReload(session,async()=>{await tile(session.page,1).click();await session.page.getByRole('button',{name:'Check result',exact:true}).waitFor();await session.page.getByRole('button',{name:'Check result',exact:true}).click();await session.page.getByRole('link',{name:'Sign in to play',exact:true}).waitFor();});assert.equal(await session.page.getByRole('button',{name:/^Tile /}).count(),0);await session.context.close();ok('expired session hides the board through in-place recovery');
+  const session = await member({revealed:[0]});
+  const beforeExpiry = session.counts();
+  await session.context.clearCookies();
+  const rejected = session.page.waitForResponse(response => response.url().endsWith('/api/guess-36/reveal'));
+  await tile(session.page,1).click();
+  assert.equal((await rejected).status(),401);
+  await session.page.getByRole('link',{name:'Sign in to play',exact:true}).waitFor();
+  assert.equal(await session.page.getByRole('button',{name:/^Tile /}).count(),0);
+  assert.equal(session.counts().documents,beforeExpiry.documents+1,'account guard reloads the signed-out page once');
+  assert.equal(session.counts().posts,beforeExpiry.posts+1,'the rejected move is never retried');
+  await session.context.close();
+  ok('expired session clears the board and returns to sign-in without retrying the move');
   const leaving=await member({revealed:[0]});let releaseLeaving,leavingCommitted;const leavingReady=new Promise(resolve=>leavingCommitted=resolve);const leavingResponse=new Promise(resolve=>releaseLeaving=resolve);
   await leaving.page.route('**/api/guess-36/collect',async route=>{const response=await route.fetch();leavingCommitted();await leavingResponse;await route.fulfill({response}).catch(()=>{});});
   await leaving.page.getByRole('button',{name:'Collect 15 min',exact:true}).click();await leavingReady;await leaving.page.getByRole('link',{name:'Back to Home',exact:true}).click();await leaving.page.waitForURL(base+'/');releaseLeaving();await leaving.page.waitForTimeout(250);await leaving.page.goBack();await leaving.page.getByRole('button',{name:'View ticket',exact:true}).waitFor();assert.equal(leaving.counts().posts,1);assert.equal(await prisma.armoryTicket.count({where:{sourceRefId:leaving.entry.id}}),1);await leaving.context.close();ok('navigation during a committed request and Back recover one reward ticket');
