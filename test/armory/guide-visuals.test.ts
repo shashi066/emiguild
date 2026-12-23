@@ -12,7 +12,7 @@ test('gives every Artifacts guide step a lightweight accessible visual', () => {
   assert.notEqual(modalStart, -1);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
-  assert.equal(guide.match(/title: '/g)?.length, 5);
+  assert.equal(guide.match(/^\s*title: /gm)?.length, 5);
   assert.equal(guide.match(/visual: \{ kind: 'icon'/g)?.length, 5);
   for (const icon of ['Sparkles', 'Package', 'Shield', 'Ticket', 'Hammer']) {
     assert.equal(guide.includes(`icon: ${icon}`), true);
@@ -22,7 +22,7 @@ test('gives every Artifacts guide step a lightweight accessible visual', () => {
     'Matching artifact set',
     'Equipped artifact set',
     'Artifact Reward Ticket',
-    'Artifact crafting',
+    'Spare artifacts',
   ]) {
     assert.equal(guide.includes(`label: '${label}'`), true);
   }

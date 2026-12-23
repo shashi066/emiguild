@@ -26,6 +26,7 @@ test('all game routes reject a stale owner before reading or mutating game state
     t.after(() => { mod.exports = original; });
   }
   const actions = [
+    'armory/forge',
     'tower/start', 'tower/pick', 'tower/continue', 'tower/claim', 'tower/review-token',
     'guess-36/reveal', 'guess-36/collect', 'guess-36/review-token',
     'signal-relay', 'signal-relay/review-token',
@@ -42,7 +43,7 @@ test('all game routes reject a stale owner before reading or mutating game state
       assert.match(res.headers.get('cache-control'), /no-store/);
     }
   }
-  for (const path of ['tower/current', 'guess-36/current', 'signal-relay']) {
+  for (const path of ['armory', 'tower/current', 'guess-36/current', 'signal-relay']) {
     const { GET } = require('../app/api/' + path + '/route');
     assert.equal((await GET(request('GET', 'previous'))).status, 409, path);
   }

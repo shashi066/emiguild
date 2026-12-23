@@ -81,15 +81,17 @@ export async function artifactProgress(userId: string, now: Date, includeGoals =
   const details = [`${inventory.reduce((sum, row) => sum + row.quantity, 0)} artifacts owned.`,
     leading ? `${leading.name}: ${leading.count} of 4 matching pieces equipped.` : 'No matching set equipped.',
     reward?.active ? 'Your equipped set is ready to exchange for its reward.' : 'Equip four matching pieces to unlock a set reward.'];
+  const forgeTitle = forge.pending ? 'Finish your Forge draw' : forge.dailyAvailable ? 'Free Forge draw ready' : 'Forge Token ready';
   const items: VaultItem[] = forge.canForge || forge.pending ? [{ id: 'forge', kind: 'forge', sourceRef: `DailyForge:${userId}:${forge.today}`,
-    title: forge.pending ? 'Finish your Forge draw' : 'Forge Token ready',
+    title: forgeTitle,
     description: forge.pending ? 'Your cards are waiting until midnight IST.' : 'Draw your cards for a chance at an artifact.',
-    href: '/armory', action: 'Open Armory', validUntil: forge.pending ? forge.nextResetAt : forge.nextTokenExpiresAt ?? forge.nextResetAt, expires: !forge.pending && !!forge.nextTokenExpiresAt }] : [];
+    href: '/armory', action: 'Open Armory', validUntil: forge.pending || forge.dailyAvailable ? forge.nextResetAt : forge.nextTokenExpiresAt ?? forge.nextResetAt,
+    expires: !forge.pending && !forge.dailyAvailable && !!forge.nextTokenExpiresAt }] : [];
   return { items, game: game('artifacts', {
     status: !forge.enabled ? 'disabled' : forge.pending ? 'active' : forge.canForge || reward?.active ? 'available' : forge.claimedToday ? 'completed' : pieces.length ? 'active' : 'empty',
-    summary: !forge.enabled ? 'Forge is paused' : forge.pending ? 'Finish your Forge draw' : forge.canForge ? 'Forge Token ready'
+    summary: !forge.enabled ? 'Forge is paused' : forge.pending || forge.canForge ? forgeTitle
       : forge.missed ? 'No artifact this round' : forge.claimedToday ? 'Today’s artifact forged' : 'Forge unavailable',
-    facts: { tokenCount: forge.tokenCount, ownedArtifacts: inventory.reduce((sum, row) => sum + row.quantity, 0), dailyAvailable: forge.canForge, usedToday: forge.claimedToday, canClaim: !!reward?.active,
+    facts: { tokenCount: forge.tokenCount, ownedArtifacts: inventory.reduce((sum, row) => sum + row.quantity, 0), dailyAvailable: forge.dailyAvailable, usedToday: forge.claimedToday || forge.missed, canClaim: !!reward?.active,
       slots: Object.entries(equipped).map(([slot, piece]) => ({ slot, name: piece && inventory.some((row) => row.artifactId === piece.id) ? piece.name : null })),
       goals: sets.filter((set) => set.artifacts.length === 4).map((set) => {
         const owned = set.artifacts.filter((piece) => inventory.some((row) => row.artifactId === piece.id)).length;

@@ -31,6 +31,9 @@ test('missing or malformed popup settings fall back to the default GTA slide', (
 test('older saves keep their GTA fields and drop retired deal fields', () => {
   const saved = parseHomePopup(JSON.stringify({ enabled: false, title: 'GTA Weekend', passCards: [{ id: 'gold' }], dealEnabled: true }));
   assert.equal(saved.title, 'GTA Weekend');
+  assert.equal(saved.frequency, 'daily');
+  assert.equal(validateHomePopup({ frequency: 'weekly' }).ok, false);
+  assert.equal(parseHomePopup('{"frequency":"every_visit"}').frequency, 'every_visit');
   assert.equal(saved.enabled, false);
   assert.equal(Object.hasOwn(saved, 'passCards'), false);
   assert.equal(Object.hasOwn(saved, 'dealEnabled'), false);

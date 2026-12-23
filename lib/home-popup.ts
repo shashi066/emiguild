@@ -39,6 +39,7 @@ export function normalizePopupLink(value: string) {
 }
 
 const GTA_DEFAULTS = {
+  frequency: 'daily' as const,
   enabled: true,
   eyebrow: 'Pre-bookings live',
   title: 'GTA 6',
@@ -61,6 +62,7 @@ const GTA_DEFAULTS = {
  * saves, such as `passCards`, are ignored. Missing fields fall back to defaults.
  */
 export const homePopupSchema = z.object({
+  frequency: z.enum(['daily', 'every_visit']).default('daily'),
   enabled: z.boolean().default(GTA_DEFAULTS.enabled),
   eyebrow: text(40).default(GTA_DEFAULTS.eyebrow),
   title: text(60).min(1, 'Title is required.').default(GTA_DEFAULTS.title),

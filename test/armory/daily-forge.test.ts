@@ -191,7 +191,6 @@ test('Ascension token draws and Reforge are independent, private and replay-safe
       name: 'Ascension fixture', email: 'asc-' + crypto.randomUUID() + '@example.test', password: 'test-only',
     } });
     ids.push(user.id);
-    await grant(user.id);
     return user.id;
   }
   const inventory = (userId: string) => prisma.armoryInventory.findMany({ where: { userId } });
@@ -201,6 +200,21 @@ test('Ascension token draws and Reforge are independent, private and replay-safe
   try {
     await configure({ ...DEFAULT_ASCENSION, enabled: true, reforgeEnabled: true, reforgeLimit: 1,
       weights: { ...DEFAULT_ASCENSION.weights, easy: [100, 0, 0, 0, 0], medium: [0, 100, 0, 0, 0], hard: [0, 0, 0, 100, 0], expert: [0, 0, 0, 0, 100] } });
+    await t.test('a pause on another instance blocks warm-cache draws without spending a token', async () => {
+      const id = await player();
+      await draw(id, 'easy');
+      await grant(id);
+      const where = { key: 'armory_enabled' };
+      const { value } = await prisma.setting.findUniqueOrThrow({ where });
+      await prisma.setting.update({ where, data: { value: 'false' } });
+      try {
+        await assert.rejects(draw(id, 'expert'), /ARMORY_DISABLED/);
+        assert.equal((await readForgeTokens(prisma, id, new Date())).tokenCount, 1);
+        assert.deepEqual(await inventory(id), []);
+      } finally {
+        await prisma.setting.update({ where, data: { value } });
+      }
+    });
     await t.test('winning cards determine the slot within the chosen rarity', async () => {
       for (const [mode, rarity, slot, floor] of [['medium', 'SILVER', 'BOOTS', 1], ['hard', 'GOLD', 'ARMOR', 3]] as const) {
         const id = await player();
@@ -233,8 +247,33 @@ test('Ascension token draws and Reforge are independent, private and replay-safe
       assert.doesNotMatch(JSON.stringify(serializeArmoryActionResult(one)), privateKeys);
       assert.equal(await prisma.armoryDailyClaim.count({ where: { userId: id } }), 1);
     });
+    await t.test('a free draw wins once even if two tabs submit different requests with a token available', async () => {
+      const id = await player();
+      await grant(id);
+      assert.equal((await getArmoryState(id)).forge.dailyAvailable, true);
+      const free = (requestId: string) =>
+        forgeArtifact(id, { action: 'draw', difficulty: 'expert', expectFree: true, requestId });
+      const requests = [crypto.randomUUID(), crypto.randomUUID()];
+      const actions = await Promise.allSettled(requests.map(free));
+      const winner = actions.findIndex(a => a.status === 'fulfilled');
+      assert.notEqual(winner, -1);
+      const rejected = actions[1 - winner];
+      assert.ok(rejected.status === 'rejected');
+      assert.match(String(rejected.reason), /DAILY_FORGE_USED/);
+      const after = (await getArmoryState(id)).forge;
+      assert.equal(after.dailyAvailable, false);
+      assert.equal(after.tokenCount, 1);
+      assert.equal(after.canForge, true);
+      const replay = await free(requests[winner]);
+      assert.equal(replay.todayClaim?.claimDate, getArmoryToday());
+      assert.equal((await draw(id, 'hard')).tokenCount, 0);
+      assert.equal((await free(requests[winner])).roundId, replay.roundId);
+      assert.equal(await prisma.armoryDailyClaim.count({ where: { userId: id } }), 2);
+    });
     await t.test('distinct draws cannot race for a single token', async () => {
       const id = await player();
+      await grant(id);
+      await draw(id, 'easy');
       const actions = await Promise.allSettled([draw(id, 'expert'), draw(id, 'hard')]);
       assert.equal(actions.filter(a => a.status === 'fulfilled').length, 1);
       assert.equal((await inventory(id)).length, 1);
@@ -243,6 +282,10 @@ test('Ascension token draws and Reforge are independent, private and replay-safe
     await t.test('grant retries, oldest expiry, sequential wins and historical replay', async () => {
       const id = await player();
       const admin = await player();
+      await grant(id);
+      await grant(admin);
+      await draw(admin, 'easy');
+      await draw(id, 'easy');
       await prisma.user.update({ where: { id: admin }, data: { role: 'ADMIN' } });
       const now = new Date();
       const midnight = getNextIstMidnight(now);
@@ -302,7 +345,7 @@ test('Ascension token draws and Reforge are independent, private and replay-safe
       assert.equal((await inventory(id)).length, 0);
       assert.equal(await prisma.armoryDailyClaim.count({ where: { userId: id } }), 0);
       const midnight = new Date((await getForgeAvailability(id)).nextResetAt);
-      assert.equal((await getForgeAvailability(id, midnight)).canForge, false);
+      assert.equal((await getForgeAvailability(id, midnight)).canForge, true);
     });
     await t.test('Reforge preserves the last equipped piece, works at Platinum and cannot charge twice', async () => {
       const userId = await player();

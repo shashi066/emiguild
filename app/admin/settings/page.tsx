@@ -36,7 +36,7 @@ import { PSVR2_PROMOTION_SETTING_KEY, psvr2PromotionSchema, readPsvr2Promotion }
 import { CUSTOMER_FEATURE_LABELS, CUSTOMER_FEATURE_SETTING_KEYS, readCustomerFeatureVisibility, type CustomerFeature } from '@/lib/customer-feature-visibility';
 
 const SETTINGS_SEARCH = {
-  home_popup: ['venue', 'home popup daily pass deal gta announcement whatsapp'],
+  home_popup: ['venue', 'home popup frequency once daily every visit pass deal gta psvr2 announcement whatsapp'],
   customer_features: ['venue', 'customer features visibility show hide emic rewards happy ticket watch party tournaments'],
   psvr2_promotion: ['venue', 'psvr2 playstation vr2 promotion discount offer percentage'],
   ai_config: ['assistant', 'emiily ai api key model daily request limit'],
@@ -261,6 +261,7 @@ export default function AdminSettingsPage() {
   const dailyDeal = dealFromPick(todaysPick, passOffers, payAsYouGoRates);
   const dealOn = parseDealEnabled(settings[PASS_DEAL_ENABLED_KEY]);
   const popupStatus = [
+    homePopup.frequency === 'every_visit' ? 'Every Home visit' : 'Once a day',
     dealOn ? (dailyDeal ? `Deal: ${dailyDeal.offer.name} ${dailyDeal.percent}% off` : 'Deal: no eligible pass') : 'Deal off',
     `${homePopup.title} slide ${homePopup.enabled ? 'on' : 'off'}`,
   ].join(' · ');
@@ -270,7 +271,9 @@ export default function AdminSettingsPage() {
       ?? dealFromPick(pickDailyDeal(eligibleDealOffers(dealDraft.pool, passOffers, payAsYouGoRates), [0, 0.5], payAsYouGoRates), passOffers, payAsYouGoRates)
     : null;
   const updatePopup = (patch: Partial<HomePopupConfig>) => setPopupDraft((previous) => previous && { ...previous, ...patch });
-  const loadPopupPreset = (preset: HomePopupConfig) => setPopupDraft((previous) => previous && { ...preset, enabled: previous.enabled });
+  const loadPopupPreset = (preset: HomePopupConfig) => setPopupDraft((previous) => previous && {
+    ...preset, enabled: previous.enabled, frequency: previous.frequency,
+  });
   const updatePopupPrice = (index: number, patch: Partial<HomePopupConfig['prices'][number]>) => setPopupDraft((previous) => previous && {
     ...previous,
     prices: previous.prices.map((price, priceIndex) => priceIndex === index ? { ...price, ...patch } : price),
@@ -752,6 +755,20 @@ export default function AdminSettingsPage() {
           wide
         >
           <div style={{ display: 'grid', gap: 'var(--space-md)' }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label className="form-label" htmlFor="popup-frequency">Popup frequency</label>
+              <select id="popup-frequency" className="form-input" aria-describedby="popup-frequency-hint"
+                value={popupDraft.frequency} disabled={saving}
+                onChange={event => updatePopup({ frequency: event.target.value === 'every_visit' ? 'every_visit' : 'daily' })}>
+                <option value="daily">Once a day</option>
+                <option value="every_visit">Every Home visit</option>
+              </select>
+              <small id="popup-frequency-hint" className="form-helper">
+                {popupDraft.frequency === 'every_visit'
+                  ? 'The popup opens whenever someone returns to Home or reloads it.'
+                  : 'The popup opens once per browser each day. Resets at midnight IST.'}
+              </small>
+            </div>
             <PopupSwitch label="Daily pass deal" on={dealDraft.enabled}
               hint={`One pass a day at a random ${DEAL_MIN_PERCENT}–${DEAL_MAX_PERCENT}% off what its hours cost at walk-in, never below its floor, ending at midnight IST. Shown first in the popup and at the top of /passes.`}
               onToggle={() => setDealDraft({ ...dealDraft, enabled: !dealDraft.enabled })} />

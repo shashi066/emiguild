@@ -892,13 +892,14 @@ export async function getTowerHomePrompt(userId: string, now: Date = new Date())
         },
       ],
     },
-    select: { status: true, expiresAt: true, attempt: { select: { status: true, runExpiresAt: true } } },
+    select: { status: true, expiresAt: true, attempt: { select: { securedLevel: true, runExpiresAt: true } } },
     // A resumable USED token comes before any spare AVAILABLE tokens.
     orderBy: [{ status: 'desc' }, { expiresAt: 'asc' }, { earnedAt: 'asc' }],
   });
   if (!token) return null;
   return {
     kind: token.attempt ? 'ATTEMPT' as const : 'TOKEN' as const,
+    canCollect: (token.attempt?.securedLevel ?? 0) > 0,
     expiresAt: (token.attempt?.runExpiresAt ?? token.expiresAt).toISOString(),
   };
 }

@@ -110,7 +110,7 @@ test('Vault and lifecycle API integration', { skip: !base }, async (t) => {
       assert.match(history.response.headers.get('cache-control')!, /no-store/);
       const state = await getVaultState(first.id);
       assert.ok(state.items.some(row => row.kind === 'token'));
-      assert.equal(state.items.some(row => row.kind === 'forge'), false, 'No free Forge draw without a token');
+      assert.ok(state.items.some(row => row.kind === 'forge'), 'The first daily Ascension draw needs no token');
       assert.match(result.response.headers.get('cache-control')!, /no-store/);
     });
     await t.test('Vault summary is session scoped and compact', async () => {

@@ -18,6 +18,22 @@ async function route(name) {
   return mod.exports;
 }
 
+test('Forge requires the board owner and still validates the origin and draw payload', async t => {
+  const forge = await route('forge');
+  const request = (owner, origin = 'http://localhost') => new NextRequest('http://localhost/api/armory/forge', {
+    method: 'POST',
+    headers: { origin, 'X-Expected-User-Id': owner, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'invalid' }),
+  });
+  globalThis.__armoryTestSession = { user: { id: 'current' } };
+  t.after(() => { delete globalThis.__armoryTestSession; });
+  const stale = await forge.POST(request('previous'));
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).code, 'ACCOUNT_CHANGED');
+  assert.equal((await forge.POST(request('current', 'https://other.example'))).status, 403);
+  assert.equal((await forge.POST(request('current'))).status, 400);
+});
+
 test('fusion routes enforce session ownership and reject invalid requests', async () => {
   const fusion = await route('fusion');
   const request = (url, body) => new NextRequest(`http://localhost/api/armory/${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

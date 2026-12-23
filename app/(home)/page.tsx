@@ -18,6 +18,7 @@ import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib
 import { StationAvailabilityBoard } from '@/components/StationAvailabilityBoard';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
+import { ASCENSION_KEY, OLD_ASCENSION_KEY } from '@/lib/ascension-rules';
 import { formatCurrency } from '@/lib/utils';
 import {
   formatPublicTimeLabel, getIndiaClock, getSpecialOpeningNotice,
@@ -137,7 +138,7 @@ export default async function HomePage() {
   const homeSettingsPromise = prisma.setting.findMany({
     where: { key: { in: [
       'show_stations_availability', 'ps5_rental_status', 'ps5_rental_enabled',
-      'tower_enabled', 'armory_enabled', 'guess_36_mines_enabled', BALLOON_PUMP_ENABLED_KEY, HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
+      'tower_enabled', 'armory_enabled', ASCENSION_KEY, OLD_ASCENSION_KEY, 'guess_36_mines_enabled', BALLOON_PUMP_ENABLED_KEY, HOME_POPUP_SETTING_KEY, PSVR2_PROMOTION_SETTING_KEY,
     ] } },
     select: { key: true, value: true },
   }).then(rows => Object.fromEntries(rows.map(({ key, value }) => [key, value])));
@@ -150,9 +151,7 @@ export default async function HomePage() {
   });
   const extraPromptsPromise = sessionPromise.then((currentSession) => (
     currentSession?.user?.id ? getExtraGamePrompts(
-      currentSession.user.id, now, homeSettingsPromise.then(settings => settings.guess_36_mines_enabled === 'true'),
-      homeSettingsPromise.then(settings => settings.armory_enabled !== 'false'),
-      balloonListedPromise,
+      currentSession.user.id, now, homeSettingsPromise, balloonListedPromise,
     ) : null
   )).catch((error) => {
     console.error('Game homepage prompts failed:', error);
@@ -177,7 +176,8 @@ export default async function HomePage() {
     passSalesAvailable(),
     getCustomerFeatureVisibility(),
   ]);
-  const towerPrompt = homeSettingsMap.tower_enabled === 'false' ? null : availableTowerPrompt;
+  const towerPaused = homeSettingsMap.tower_enabled === 'false';
+  const towerPrompt = towerPaused && !availableTowerPrompt?.canCollect ? null : availableTowerPrompt;
   const balloonListed = await balloonListedPromise;
   const showStationsAvailability = homeSettingsMap.show_stations_availability !== 'false';
   const ps5RentalStatus = resolvePs5RentalAvailability(homeSettingsMap);
@@ -198,10 +198,14 @@ export default async function HomePage() {
   );
   const towerActive = towerPrompt?.kind === 'ATTEMPT';
   const prompts = [
-    { show: towerPrompt, active: towerActive, href: '/tower', Icon: Castle, name: 'Tower', hint: 'How high can you climb?', action: 'Climb Now' },
-    { show: extraPrompts?.guess36, active: !!extraPrompts?.guess36Active, href: '/guess-36', Icon: Target, name: 'Guess 36', hint: 'Find the hidden loot.', action: 'Play Now' },
-    { show: extraPrompts?.balloon, active: !!extraPrompts?.balloonActive, href: '/balloon-pump', Icon: BalloonIcon, name: 'Balloon', hint: 'Collect before it pops.', action: 'Play Now' },
-    { show: extraPrompts?.forge, active: false, href: '/armory', Icon: Hammer, name: 'Forge', hint: 'Draw an artifact for your set.', action: 'Open Forge' },
+    { show: towerPrompt, active: towerActive, href: '/tower', Icon: Castle, name: 'Tower',
+      heading: towerPaused ? 'Tower Reward Ready' : towerActive ? 'Continue Your Tower' : 'Tower Token Ready',
+      hint: towerPaused ? 'Collect before time runs out.' : 'How high can you climb?',
+      action: towerPaused ? 'Collect' : towerActive ? 'Resume' : 'Climb Now' },
+    { show: extraPrompts?.guess36, active: !!extraPrompts?.guess36Active, href: '/guess-36', Icon: Target, name: 'Guess 36', hint: 'Find the hidden loot.', action: extraPrompts?.guess36Active ? 'Resume' : 'Play Now' },
+    { show: extraPrompts?.balloon, active: !!extraPrompts?.balloonActive, href: '/balloon-pump', Icon: BalloonIcon, name: 'Balloon', hint: 'Collect before it pops.', action: extraPrompts?.balloonActive ? 'Resume' : 'Play Now' },
+    { show: extraPrompts?.forge, free: extraPrompts?.forgeFree, active: false, href: '/armory', Icon: Hammer, name: 'Forge',
+      heading: extraPrompts?.forgeFree ? 'Free Forge Ready' : 'Forge Token Ready', hint: 'Choose a rarity and flip three cards.', action: 'Open Forge' },
   ].filter(prompt => prompt.show).sort((a, b) => Number(b.active) - Number(a.active));
   const single = prompts.length === 1 ? prompts[0] : null;
 
@@ -244,22 +248,22 @@ export default async function HomePage() {
               <Link href={single.href} className="tower-home-banner">
                 <span className="tower-home-banner-visual" aria-hidden="true"><single.Icon size={22} /></span>
                 <span className="tower-home-banner-copy">
-                  <strong>{single.active ? towerActive ? 'Continue Your Tower' : `Continue ${single.name}` : `${single.name} Token Ready`}</strong>
+                  <strong>{single.heading ?? (single.active ? `Continue ${single.name}` : `${single.name} Token Ready`)}</strong>
                   <span>{single.hint}</span>
                 </span>
                 <span className="tower-home-banner-action">
-                  {single.active ? 'Resume' : single.action} <ChevronRight size={17} aria-hidden="true" />
+                  {single.action} <ChevronRight size={17} aria-hidden="true" />
                 </span>
               </Link>
             )}
             {prompts.length > 1 && (
               <nav className="home-game-prompts" aria-labelledby="ready-games-heading">
                 <strong id="ready-games-heading">Ready to play</strong>
-                {prompts.map(({ href, Icon, name, active }) => (
+                {prompts.map(({ href, Icon, name, active, free, action }) => (
                   <Link key={href} href={href} data-resume={active || undefined}>
                     <Icon size={22} aria-hidden="true" />
                     {name}
-                    {active && <small>Resume</small>}
+                    {active ? <small>{action}</small> : free && <small>Free</small>}
                   </Link>
                 ))}
               </nav>

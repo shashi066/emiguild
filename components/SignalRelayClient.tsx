@@ -227,13 +227,26 @@ function BalloonGame({ userId, initialState, vrOffer, initialPaused = false }: B
   const unavailable = blocked || stale;
   useEffect(() => {
     if (!stale || !pageVisible || blocked) return;
-    const timer = window.setTimeout(() => { if (!document.hidden) void refresh(); }, 100);
-    return () => window.clearTimeout(timer);
+    // Side-by-side windows can both be visible. Only the focused one needs the new round.
+    let timer: number | undefined;
+    const onFocus = () => {
+      if (timer !== undefined || document.hidden || !document.hasFocus()) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (!document.hidden && document.hasFocus()) void refresh();
+      }, 100);
+    };
+    window.addEventListener('focus', onFocus);
+    onFocus();
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearTimeout(timer);
+    };
   }, [stale, pageVisible, blocked, refresh]);
   useEffect(() => {
     if (!userId || !state || active || canStart || unavailable) return;
     const onReturn = () => {
-      if (document.hidden || inFlight.current || performance.now() - lastBalanceRead.current < 5000) return;
+      if (document.hidden || !document.hasFocus() || inFlight.current || performance.now() - lastBalanceRead.current < 5000) return;
       void refresh();
     };
     window.addEventListener('focus', onReturn);

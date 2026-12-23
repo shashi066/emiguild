@@ -216,6 +216,7 @@ async function run() {
       await page.goBack();
       await page.waitForFunction(() => typeof window.setPurchaseMode === 'function');
       await page.evaluate(() => window.setPurchaseMode('signed-in'));
+      if (!await buy.isVisible()) await page.getByRole('button', { name: "Today's Pass Deal" }).click();
       await buy.click();
       await page.waitForURL('https://rzp.io/popup-fixture');
       assert.deepEqual(quotes, [
@@ -243,15 +244,18 @@ async function run() {
     await gtaOnly.waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('link', { name: 'Monthly Passes' }).getAttribute('href'), '/passes');
 
-    await page.evaluate(() => { window.setHomeRevealed(false); window.setDealEnabled(true); window.updatePopup({ enabled: true }); });
+    await page.evaluate(() => { window.setHomeRevealed(false); window.setDealEnabled(true); window.updatePopup({ enabled: true, frequency: 'every_visit' }); });
     await page.waitForTimeout(450);
     assert.equal(await carousel.count(), 0, 'home readiness delays the popup');
     await page.evaluate(() => window.setHomeRevealed(true));
     await carousel.waitFor();
     await carousel.getByRole('button', { name: 'Close announcement' }).click();
     await page.reload();
+    await page.waitForTimeout(700);
+    assert.equal(await carousel.count(), 0, 'daily default suppresses automatic reopening on reload');
+    await page.evaluate(() => window.updatePopup({ frequency: 'every_visit' }));
     await carousel.waitFor({ timeout: 5000 });
-    console.log('PASS the popup opens again on every visit (founder decision)');
+    console.log('PASS once per day and every visit popup settings');
     await carousel.getByRole('button', { name: 'Close announcement' }).click();
     const reopen = page.getByRole('button', { name: "Today's Pass Deal" });
     await reopen.click();
@@ -265,6 +269,9 @@ async function run() {
     await carousel.locator('[data-daily-pass="gold"]').waitFor({ timeout: 25000 });
     assert.ok(await carousel.getByText('Gold Pass · 30 hours · ₹2,666', { exact: true }).isVisible(), 'the next IST day brings the next deal');
     console.log('PASS midnight rollover refreshes to the next day\'s deal');
+    await carousel.getByRole('button', { name: 'Close announcement' }).click();
+    await page.reload();
+    await carousel.waitFor({ timeout: 5000 });
     await carousel.getByRole('button', { name: 'Close announcement' }).click();
 
     await page.evaluate(() => { window.setPick({ id: 'silver', percent: 32, price: 1737 }); window.showAdminSettings(); });
@@ -290,6 +297,9 @@ async function run() {
     await page.locator('#edit-setting-home-popup').click();
     assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), 'GTA 6', 'Cancel preserves the current announcement');
     assert.equal(await showAnnouncement.getAttribute('aria-checked'), 'true');
+    const frequency = editor.getByLabel('Popup frequency', { exact: true });
+    assert.equal(await frequency.inputValue(), 'daily');
+    await frequency.selectOption('every_visit');
     assert.equal(await editor.getByLabel(/offer price|regular price/i).count(), 0, 'prices come from the catalogue');
     const pool = editor.getByRole('region', { name: 'Passes in rotation' });
     await pool.getByRole('button', { name: 'Remove Silver Pass' }).click();
@@ -314,6 +324,7 @@ async function run() {
     assert.deepEqual(JSON.parse(saved.pass_deal_pool), ['bronze', 'gold', 'black', 'apex']);
     assert.equal(saved.pass_deal_enabled, 'true');
     const savedPopup = JSON.parse(saved.home_popup);
+    assert.equal(savedPopup.frequency, 'every_visit');
     assert.equal(savedPopup.title, 'PlayStation VR2');
     assert.equal(savedPopup.enabled, true);
     assert.equal(savedPopup.actionType, 'link');

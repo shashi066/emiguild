@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isSameOrigin } from '@/lib/lifecycle/http';
+import { checkGameAccount } from '@/lib/game-account';
 import { auth } from '@/auth';
 import { DIFFICULTIES } from '@/lib/ascension-settings';
 import { forgeArtifact, friendlyArmoryError, serializeArmoryActionResult } from '@/lib/armory';
@@ -8,6 +9,7 @@ import { forgeArtifact, friendlyArmoryError, serializeArmoryActionResult } from 
 const actionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('draw'),
+    expectFree: z.boolean().optional(),
     difficulty: z.enum(DIFFICULTIES).optional(),
     requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(),
     forgeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -22,6 +24,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  const changed = checkGameAccount(request, session.user.id);
+  if (changed) return changed;
   if (!isSameOrigin(request)) return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
   try {
     const text = await request.text();

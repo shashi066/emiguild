@@ -3,11 +3,12 @@
 import { LuckyFusion } from './LuckyFusion';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Ascension, ascensionRevealMs, ReforgeButton, type Deal } from './rewards/Ascension';
+import { Ascension, revealAscension, ReforgeButton, type Deal } from './rewards/Ascension';
 import { ForgeCards, forgeResetMs, forgeRevealMs, strikeImpactMs } from './rewards/ForgeCards';
 import { ForgeReveal } from './rewards/ForgeReveal';
 import { SLOT_META, rarityTheme, slotLabel, artifactImagePath, ArtifactSigil } from './rewards/armory-visuals';
 import { GamePlayBalance, GamePlayExpiry } from './GamePlayBalance';
+import { GameAccountRejected, useGameFetch } from './GameAccountGuard';
 import { waitForRewardReveal } from '@/lib/daily-reward-client';
 import { useSession } from 'next-auth/react';
 import { ArmoryRouteLoader } from './ArmoryLoadingBoundary';
@@ -156,6 +157,7 @@ function updateInventory(inventory: any[], artifact: any, delta: number) {
 
 export function ArmoryClient({ initialState, initialError = '' }: { initialState?: any; initialError?: string }) {
   const { data: session, status } = useSession();
+  const gameFetch = useGameFetch();
   const [state, setState] = useState<any>(initialState ?? null);
   const [loading, setLoading] = useState(!initialState && !initialError);
   const [saving, setSaving] = useState(false);
@@ -165,7 +167,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   const [forgeResult, setForgeResult] = useState<any>(null);
   const [dailyHand, setDailyHand] = useState<readonly string[]>();
   const [deal, setDeal] = useState<Deal>();
-  const drawRequest = useRef<{ requestId: string; forgeDate: string } | null>(null);
+  const drawRequest = useRef<{ requestId: string; forgeDate: string; expectFree: boolean } | null>(null);
   const [thunderAction, setThunderAction] = useState<'draw' | 'keep' | 'strike'>();
   const [dailyActions, setDailyActions] = useState(false);
   const forgeAnimationRef = useRef<AbortController | null>(null);
@@ -205,7 +207,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
 
     const requestRevision = stateMutationRevisionRef.current;
     const request = (async () => {
-      const res = await fetch('/api/armory', { cache: 'no-store' });
+      const res = await gameFetch('/api/armory', { cache: 'no-store' });
       const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Failed to load Artifacts.');
 
@@ -228,7 +230,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     } finally {
       if (stateRequestRef.current === request) stateRequestRef.current = null;
     }
-  }, [calibrateForgeClock]);
+  }, [calibrateForgeClock, gameFetch]);
 
   const load = useCallback(async ({ force = false, background = false }: ArmoryLoadOptions = {}): Promise<ArmoryLoadResult> => {
     if (!force && initialState && stateRef.current) {
@@ -419,20 +421,20 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
     setNotice('');
     try {
       const data = await (async () => {
-          const res = await fetch(url, {
+          const res = await (isForge ? gameFetch : fetch)(url, {
             method: withdrawing ? 'DELETE' : 'POST', headers: body ? { 'Content-Type': 'application/json' } : undefined,
             body: body ? JSON.stringify(body) : undefined,
           });
           const response = await readJson(res);
           if (withdrawing && (res.ok || response.code === 'LISTING_CLOSED')) {
-            const refreshed = await fetch('/api/armory', { cache: 'no-store' });
+            const refreshed = await gameFetch('/api/armory', { cache: 'no-store' });
             if (!refreshed.ok) throw new Error('Refresh to check your inventory.');
             return { state: await readJson(refreshed) };
           }
           if (!res.ok) throw new Error(response.error || 'Artifacts action failed.');
           if ((isForge || body?.action === 'reforge') && response.replayed) {
             // A prior refresh may already include this receipt. Never apply its delta twice.
-            const fresh = await fetch('/api/armory', { cache: 'no-store' });
+            const fresh = await gameFetch('/api/armory', { cache: 'no-store' });
             if (!fresh.ok) throw new Error('Refresh to check your inventory.');
             if (isForge) drawRequest.current = null;
             return { state: await readJson(fresh), crafted: response.crafted };
@@ -444,13 +446,11 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
       if (isForge && data.roundId && body?.action === 'draw') drawRequest.current = null;
       if (isForge && data.difficulty) {
         const delay = Math.max(0, 250 - (performance.now() - actionStartedAt));
-        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          if (delay) await waitForRewardReveal(delay, forgeAnimation.signal);
-          if (forgeAnimation.signal.aborted) return false;
-          setDeal(data);
-          await waitForRewardReveal(ascensionRevealMs, forgeAnimation.signal);
-          if (forgeAnimation.signal.aborted) return false;
+        if (delay && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          await waitForRewardReveal(delay, forgeAnimation.signal);
         }
+        await revealAscension(data, setDeal, forgeAnimation.signal);
+        if (forgeAnimation.signal.aborted) return false;
       } else if (isForge && body?.action === 'strike') {
         if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           setDailyActions(true);
@@ -484,7 +484,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             return {
               ...current,
               forge: {
-                ...current.forge, round: data, canForge, claimedToday: resolved,
+                ...current.forge, round: data, canForge, claimedToday: resolved, dailyAvailable: false,
                 tokenCount: data.tokenCount, nextTokenExpiresAt: data.nextTokenExpiresAt,
                 lastRequestId: body?.requestId,
                 todayClaim: artifact ? { ...data.todayClaim, artifact } : null,
@@ -549,11 +549,12 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
       }
       return true;
     } catch (err: any) {
+      if (err instanceof GameAccountRejected) return false;
       // A committed draw or conversion might have lost its response.
       // Restore inventory from the server instead of spending another set of copies.
       if ((body?.action === 'reforge' || (isForge && body)) && !forgeAnimation.signal.aborted) {
         try {
-          const fresh = await fetch('/api/armory', { cache: 'no-store' });
+          const fresh = await gameFetch('/api/armory', { cache: 'no-store' });
           if (fresh.ok) {
             const snapshot = await readJson(fresh);
             calibrateForgeClock(snapshot);
@@ -670,10 +671,12 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
               setDailyHand(undefined);
               return void load({ force: true });
             }
-            if (!drawRequest.current || drawRequest.current.forgeDate !== state.today) {
+            const expectFree = state.forge.dailyAvailable === true;
+            if (!drawRequest.current || drawRequest.current.forgeDate !== state.today || drawRequest.current.expectFree !== expectFree) {
               drawRequest.current = {
                 requestId: crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'),
                 forgeDate: state.today,
+                expectFree,
               };
             }
             return act('/api/armory/forge', { action: 'draw', difficulty, ...drawRequest.current });
@@ -732,7 +735,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             loadout={state?.loadout ?? {}}
             saving={saving}
             onEquip={equipArtifact}
-            onCraft={craftArtifact}
+            onCraft={state?.craftEnabled === false ? undefined : craftArtifact}
             reforge={state?.reforge}
             onReforge={(artifactId: string, requestId: string) => act('/api/armory/craft', { action: 'reforge', artifactId, requestId })}
           />
@@ -828,7 +831,7 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
           </section>
         </div>
       )}
-      {guideOpen && <ArtifactGuideModal ascension={state?.forge?.ascensionEnabled} thunder={state?.forge?.thunderEnabled} reforge={state?.reforge?.enabled} marketplaceEnabled={state?.marketplaceEnabled === true} onClose={() => setGuideOpen(false)} />}
+      {guideOpen && <ArtifactGuideModal craft={state?.craftEnabled !== false} ascension={state?.forge?.ascensionEnabled} thunder={state?.forge?.thunderEnabled} reforge={state?.reforge?.enabled} marketplaceEnabled={state?.marketplaceEnabled === true} onClose={() => setGuideOpen(false)} />}
       {(revealArtifact) && (
         <ForgeReveal
           artifact={revealArtifact}
@@ -846,14 +849,19 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   );
 }
 
-function ArtifactGuideModal({ onClose, marketplaceEnabled, thunder, ascension, reforge }: { ascension?: boolean; reforge?: boolean; thunder?: boolean; marketplaceEnabled: boolean; onClose: () => void }) {
+function ArtifactGuideModal({ onClose, marketplaceEnabled, thunder, ascension, reforge, craft }: { craft: boolean; ascension?: boolean; reforge?: boolean; thunder?: boolean; marketplaceEnabled: boolean; onClose: () => void }) {
+  const extras = [
+    craft && 'Craft three identical unequipped pieces to upgrade their tier.',
+    reforge && 'Reforge three spare copies for a random piece of the same tier, which can be the same piece again.',
+    marketplaceEnabled && 'List spare pieces in Artifact Exchange.',
+  ].filter(Boolean).join(' ');
   const steps = [
     {
-      title: 'Draw your cards',
+      title: ascension && !thunder ? 'Forge an artifact' : 'Draw your cards',
       description: thunder
         ? 'Finish your saved draw before midnight IST. Strike replaces the lowest card and can lose Bronze.'
         : ascension
-        ? 'Choose a rarity. Each draw costs one Forge Token, including misses. Multiply the three cards. Below 1× wins nothing. Boots start at 1×, gloves at 2×, armor at 3× and headgear at 4×. A check marks a piece you own. Earn tokens at check-in. They expire at the end of the following day (IST).'
+        ? 'Forge once for free each day. Extra attempts cost one Forge Token each, even on a miss. Choose a rarity and multiply the three cards. Below 1× wins nothing. Boots start at 1×, gloves at 2×, armor at 3× and headgear at 4×. A check marks a piece you own. Check-in tokens expire at the end of the following day (IST).'
         : 'Spend one Forge Token per draw. Check-in tokens expire at the end of the following day (IST). The Forge chooses one artifact first. Four cards reveal its tier, shown by the lowest cards. Matching cards give no extra reward.',
       visual: { kind: 'icon', icon: Sparkles, label: 'Forge artifact' },
     },
@@ -872,15 +880,11 @@ function ArtifactGuideModal({ onClose, marketplaceEnabled, thunder, ascension, r
       description: 'Claiming permanently consumes all four equipped pieces and gives you a counter-redeemable reward ticket plus 1 Guild Gem.',
       visual: { kind: 'icon', icon: Ticket, label: 'Artifact Reward Ticket' },
     },
-    {
+    ...(extras ? [{
       title: 'Use duplicate artifacts',
-      description: reforge
-        ? 'Craft three identical unequipped pieces to upgrade their tier. Reforge three spare copies for a random piece of the same tier, which can be the same piece again.'
-        : marketplaceEnabled
-        ? 'Craft 3 unequipped copies of the same artifact into its next rarity, or use extras in Artifact Exchange.'
-        : 'Craft 3 unequipped copies of the same artifact into its next rarity.',
-      visual: { kind: 'icon', icon: Hammer, label: 'Artifact crafting' },
-    },
+      description: extras,
+      visual: { kind: 'icon' as const, icon: Hammer, label: 'Spare artifacts' },
+    }] : []),
   ] as const;
 
   return (
@@ -1213,7 +1217,7 @@ function ArtifactGrid({ inventory, rarityFilter, loadout, saving, onEquip, onCra
                     equippedSlot={getEquippedSlot(loadout, item.artifact.id)}
                     saving={saving}
                     onEquip={() => onEquip(item.artifact)}
-                    reforge={reforge} onReforge={onReforge} onCraft={() => onCraft(item.artifact)}
+                    reforge={reforge} onReforge={onReforge} onCraft={onCraft && (() => onCraft(item.artifact))}
                   />
                 ))}
               </div>
@@ -1233,7 +1237,7 @@ function ArtifactGrid({ inventory, rarityFilter, loadout, saving, onEquip, onCra
           equippedSlot={getEquippedSlot(loadout, item.artifact.id)}
           saving={saving}
           onEquip={() => onEquip(item.artifact)}
-          reforge={reforge} onReforge={onReforge} onCraft={() => onCraft(item.artifact)}
+          reforge={reforge} onReforge={onReforge} onCraft={onCraft && (() => onCraft(item.artifact))}
         />
       ))}
     </div>
@@ -1267,7 +1271,7 @@ function ArtifactCard({ item, equippedSlot, saving, onEquip, onCraft, reforge, o
       }}>
         {equippedSlot ? `Equipped: ${slotLabel(equippedSlot)}` : saving ? 'Saving...' : 'Equip'}
       </button>
-      {nextRarity && (
+      {onCraft && nextRarity && (
         <button type="button" disabled={saving || !canCraft} className={canCraft ? 'craft-pill' : 'craft-pill locked'} onClick={(event) => {
           event.stopPropagation();
           if (canCraft && !saving) onCraft();

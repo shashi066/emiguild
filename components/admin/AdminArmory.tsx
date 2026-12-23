@@ -498,6 +498,7 @@ export function AdminArmory({ defaults, initialConfig, initialError = '' }: { de
             <strong style={{ color: settings.armory_enabled !== 'false' ? 'var(--color-accent-success)' : 'var(--color-text-muted)' }}>
               {settings.armory_enabled !== 'false' ? 'Enabled' : 'Disabled'}
             </strong>
+            <small>Craft ×3 {settings.armory_craft_enabled === 'false' ? 'off' : 'on'} · Fusion {settings.armory_fusion_enabled === 'true' ? 'on' : 'off'}</small>
           </ArmorySummaryCard>
 
           <ArmorySummaryCard title="Forge Mode & Odds" onEdit={() => openEditor('ascension')}>
@@ -573,7 +574,15 @@ export function AdminArmory({ defaults, initialConfig, initialError = '' }: { de
                 <option value="false">Disabled</option>
                 <option value="true">Enabled</option>
               </select>
-              <small>Disabling hides Lucky Fusion and stops new fusions. Forge and crafting stay available.</small>
+              <small>Disabling hides Lucky Fusion and stops new fusions.</small>
+            </label>
+            <label>
+              <span className="form-label">Craft ×3</span>
+              <select className="form-input" value={settingsDraft.armory_craft_enabled ?? 'true'} onChange={event => setSettingsDraft((current: any) => ({ ...current, armory_craft_enabled: event.target.value }))}>
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </select>
+              <small>Upgrade three identical pieces to the next rarity. This setting is independent of Forge.</small>
             </label>
           </ArmoryConfigModal>
         )}

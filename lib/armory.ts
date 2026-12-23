@@ -23,6 +23,7 @@ export type ArmorySlot = typeof ARMORY_SLOTS[number];
 export const ARMORY_SETTING_KEYS = [
   'armory_enabled',
   'armory_fusion_enabled',
+  'armory_craft_enabled',
 ] as const;
 
 export const DEFAULT_ARMORY_SETS = [
@@ -585,6 +586,8 @@ export async function getArmoryState(userId: string) {
   const todayClaim = saved ? saved.round.todayClaim : legacyClaim;
   const claimed = Boolean(todayClaim || saved?.round.phase === 'resolved');
   const enabled = settings.armory_enabled !== 'false';
+  const dailyAvailable = enabled && mode === 'ascension' && !saved && !legacyClaim;
+  const hasDraw = dailyAvailable || balance.tokenCount > 0;
   const equipped = {
     HEADGEAR: loadout?.headgear ?? null,
     ARMOR: loadout?.armor ?? null,
@@ -595,6 +598,7 @@ export async function getArmoryState(userId: string) {
   const completeSet = completeSetId ? sets.find((set) => set.id === completeSetId) ?? null : null;
 
   return {
+    craftEnabled: settings.armory_craft_enabled !== 'false',
     marketplaceEnabled: settings[MARKETPLACE_SETTING_KEYS.enabled] === 'true',
     withdrawal: listing && settings[MARKETPLACE_SETTING_KEYS.enabled] !== 'true'
       ? { id: listing.id, name: artifacts.find(item => item.id === listing.offeredArtifactId)?.name ?? 'artifact' }
@@ -615,14 +619,15 @@ export async function getArmoryState(userId: string) {
     forge: {
       enabled,
       ...balance,
-      lastRequestId: saved?.tokenDraw ? saved.requestId : null,
+      dailyAvailable,
+      lastRequestId: saved?.requestId ?? null,
       thunderEnabled: pending,
       ascensionEnabled: !pending && ascension.enabled,
       round: saved?.round ?? null,
-      canForge: enabled && !pending && mode !== 'invalid' && balance.tokenCount > 0,
+      canForge: enabled && !pending && mode !== 'invalid' && hasDraw,
       claimedToday: claimed,
       todayClaim,
-      reason: !enabled ? 'disabled' : pending ? 'pending' : mode === 'invalid' ? 'disabled' : balance.tokenCount > 0 ? 'ready' : 'empty',
+      reason: !enabled ? 'disabled' : pending ? 'pending' : mode === 'invalid' ? 'disabled' : hasDraw ? 'ready' : 'empty',
       nextResetAt: getNextIstMidnight(serverNow).toISOString(),
     },
     sets,
@@ -645,15 +650,28 @@ export function getForgeConfigurationError(config: { enabled: boolean; sets: Arr
   return null;
 }
 
-export async function getForgeAvailability(userId: string, now: Date = new Date()) {
+function readForgeSets() {
+  return prisma.armorySet.findMany({
+    where: { active: true, dropPercentage: { gt: 0 }, artifacts: { some: { active: true, slotDropPercentage: { gt: 0 } } } },
+    select: { rarity: true, dropPercentage: true, artifacts: { where: { active: true, slotDropPercentage: { gt: 0 } }, select: { setId: true, slotType: true, slotDropPercentage: true } } },
+  });
+}
+
+// Share only catalogue data across Home requests. Claims, misses and tokens stay live.
+let homeForgeSets: { sets: Awaited<ReturnType<typeof readForgeSets>>; until: number } | undefined;
+async function getHomeForgeSets() {
+  if (homeForgeSets && homeForgeSets.until > Date.now()) return homeForgeSets.sets;
+  const sets = await readForgeSets();
+  if (sets.length) homeForgeSets = { sets, until: Date.now() + 30_000 };
+  return sets;
+}
+
+export async function getForgeAvailability(userId: string, now: Date = new Date(), homeSettings?: Record<string, string>) {
   const today = getArmoryToday(now);
   const [settings, claim, sets, receipt, balance] = await Promise.all([
-    getSettingsMap(['armory_enabled', ASCENSION_KEY, OLD_ASCENSION_KEY]),
+    homeSettings ?? getSettingsMap(['armory_enabled', ASCENSION_KEY, OLD_ASCENSION_KEY]),
     prisma.armoryDailyClaim.findUnique({ where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true } }),
-    prisma.armorySet.findMany({
-      where: { active: true, dropPercentage: { gt: 0 }, artifacts: { some: { active: true, slotDropPercentage: { gt: 0 } } } },
-      select: { rarity: true, dropPercentage: true, artifacts: { where: { active: true, slotDropPercentage: { gt: 0 } }, select: { setId: true, slotType: true, slotDropPercentage: true } } },
-    }),
+    homeSettings ? getHomeForgeSets() : readForgeSets(),
     prisma.rewardReceipt.findUnique(thunderQuery(userId, today)),
     readForgeTokens(prisma, userId, now),
   ]);
@@ -663,15 +681,17 @@ export async function getForgeAvailability(userId: string, now: Date = new Date(
   const round = readThunder(receipt)?.round;
   const pending = round?.phase === 'pending';
   const claimed = Boolean(claim || round?.phase === 'resolved');
-  const valid = forgeMode(ascension, sets) !== 'invalid';
+  const mode = forgeMode(ascension, sets);
+  const dailyAvailable = !error && mode === 'ascension' && !round && !claim;
   return {
-    canForge: !error && valid && !pending && balance.tokenCount > 0,
+    dailyAvailable,
+    canForge: !error && mode !== 'invalid' && !pending && (dailyAvailable || balance.tokenCount > 0),
     ...balance, pending: pending && !error, missed: round?.phase === 'resolved' && !round.selected,
     claimedToday: claimed, enabled, today, nextResetAt: getNextIstMidnight(now).toISOString(),
   };
 }
 
-type ForgeInput = { difficulty?: Difficulty; action: 'draw' | 'keep' | 'strike'; roundId?: string; requestId?: string; forgeDate?: string };
+type ForgeInput = { difficulty?: Difficulty; action: 'draw' | 'keep' | 'strike'; roundId?: string; requestId?: string; forgeDate?: string; expectFree?: boolean };
 type ForgeArtifact = Awaited<ReturnType<typeof getArmoryForgeConfig>>['sets'][number]['artifacts'][number];
 type ThunderRound = {
   roundId: string; targeted?: true; cards: string[] | number[]; rarity: string; multiplier?: number; difficulty?: Difficulty; phase: 'pending' | 'resolved';
@@ -737,7 +757,7 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
       }) : null,
     ]);
     const result = async (round: ThunderRound, replayed: boolean) => ({
-      ...round, replayed, ...await readForgeTokens(tx, userId, now),
+      ...round, dailyAvailable: false, replayed, ...await readForgeTokens(tx, userId, now),
     });
     // An older retry must return its original result even after a later draw.
     if (prior) return result(JSON.parse(prior.response), true);
@@ -749,22 +769,31 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
 
     // Legacy decisions resolve a previously committed hand without charging a token.
     const legacyHand = !drawing && saved && saved.version !== 2 ? saved : null;
-    const settings = readAscension(drawing ? await tx.setting.findMany({
-      where: { key: { in: [ASCENSION_KEY, OLD_ASCENSION_KEY] } }, select: { key: true, value: true },
-    }) : []);
+    const rows = drawing ? await tx.setting.findMany({
+      where: { key: { in: [ASCENSION_KEY, OLD_ASCENSION_KEY, 'armory_enabled'] } }, select: { key: true, value: true },
+    }) : [];
+    // Another server can pause draws while this instance still has a warm catalogue.
+    if (rows.some(row => row.key === 'armory_enabled' && row.value === 'false')) throw new Error('ARMORY_DISABLED');
+    const settings = readAscension(rows);
     const mode = legacyHand ? 'thunder' : forgeMode(settings, config.sets);
     if (mode === 'invalid') throw new Error('BAD_ASCENSION_SETTINGS');
     if (mode === 'legacy' && input.difficulty) throw new Error('INVALID_FORGE_ROUND');
     if (mode === 'ascension' && (!input.difficulty || !DIFFICULTIES.includes(input.difficulty))) throw new Error('INVALID_DIFFICULTY');
     if (drawing && !replayKey) throw new Error('INVALID_FORGE_REQUEST');
     const roundId = drawing ? crypto.randomUUID() : saved!.round.roundId;
-    const balance = drawing ? await spendForgeToken(tx, userId, now, roundId) : null;
+    // The unique daily receipt records misses too. Pre-receipt wins only have a dated claim.
+    const free = drawing && mode === 'ascension' && !row && !(await tx.armoryDailyClaim.findUnique({
+      where: { userId_claimDate: { userId, claimDate: today } }, select: { id: true },
+    }));
+    if (input.expectFree && !free) throw new Error('DAILY_FORGE_USED');
+    const tokenDraw = drawing && !free;
+    const balance = tokenDraw ? await spendForgeToken(tx, userId, now, roundId) : null;
     const outcome = legacyHand
       ? input.action === 'strike' ? strikeThunder(legacyHand.round.cards as string[], legacyHand.settings)
         : { cards: legacyHand.round.cards, rarity: legacyHand.round.rarity }
       : mode === 'legacy' ? drawForgeCards(config.sets) : drawAscension(settings, input.difficulty!);
     const { cards, rarity } = outcome;
-    const claimDate = drawing ? today + ':token:' + roundId : today;
+    const claimDate = tokenDraw ? today + ':token:' + roundId : today;
     let selected: ForgeArtifact | null = null;
     if (rarity !== 'NONE' && rarity !== 'SHATTERED') {
       const candidates = config.sets.filter(set => set.rarity.toUpperCase() === rarity);
@@ -791,7 +820,7 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
     }
 
     const snapshot: ThunderReceipt = legacyHand ? { ...legacyHand, round }
-      : { version: 2, tokenDraw: true, round, requestId: input.requestId };
+      : { version: 2, tokenDraw, round, requestId: input.requestId };
     const response = JSON.stringify(snapshot);
     if (row) {
       const updated = await tx.rewardReceipt.updateMany({ where: { id: row.id, response: row.response }, data: { response, fingerprint: roundId } });
@@ -799,7 +828,7 @@ export async function forgeArtifact(userId: string, input: ForgeInput = { action
     } else {
       await tx.rewardReceipt.create({ data: { ...query.where.actorId_operation_requestId, response, fingerprint: roundId } });
     }
-    return balance ? { ...round, replayed: false, ...balance } : result(round, false);
+    return balance ? { ...round, dailyAvailable: false, replayed: false, ...balance } : result(round, false);
   });
 }
 
@@ -1022,21 +1051,18 @@ export async function craftArmoryArtifact(userId: string, artifactIdValue: strin
   if (!nextArtifact) throw new Error('NO_CRAFT_TARGET');
 
   return armoryTransaction(async tx => {
-  const [inventory, loadout] = await Promise.all([
+  const [inventory, loadout, craftSetting] = await Promise.all([
     tx.armoryInventory.findUnique({
       where: { userId_artifactId: { userId, artifactId: artifact.id } },
       select: { quantity: true },
     }),
     tx.armoryLoadout.findUnique({
       where: { userId },
-      select: {
-        headgearArtifactId: true,
-        armorArtifactId: true,
-        glovesArtifactId: true,
-        bootsArtifactId: true,
-      },
+      select: { headgearArtifactId: true, armorArtifactId: true, glovesArtifactId: true, bootsArtifactId: true },
     }),
+    tx.setting.findUnique({ where: { key: 'armory_craft_enabled' }, select: { value: true } }),
   ]);
+  if (craftSetting?.value === 'false') throw new Error('CRAFT_DISABLED');
   if (!inventory || inventory.quantity < 3) throw new Error('NOT_ENOUGH_DUPLICATES');
 
   const equippedIds = [
@@ -1260,6 +1286,7 @@ export async function updateArmoryAdminConfig(body: any) {
   });
 
   armoryForgeConfigCache = null;
+  homeForgeSets = undefined;
   return getArmoryAdminConfig();
 }
 
@@ -1413,6 +1440,7 @@ export function friendlyArmoryError(error: unknown) {
     BOOKING_NOT_FOUND: { error: 'Booking not found.', status: 404 },
     ARMORY_PRISMA_CLIENT_STALE: { error: 'Artifacts needs a dev server restart after Prisma generation.', status: 500 },
     NO_FORGE_TOKEN: { error: 'You need a Forge Token to draw.', status: 409, code: 'NO_FORGE_TOKEN' },
+    DAILY_FORGE_USED: { error: 'Today’s free draw was already used. Refresh the Forge.', status: 409, code: 'DAILY_FORGE_USED' },
     INVALID_FORGE_REQUEST: { error: 'Refresh the Forge to start a new draw.', status: 400, code: 'INVALID_FORGE_REQUEST' },
     INVALID_FORGE_ROUND: { error: 'This round has changed. Refresh your Forge.', status: 409 },
     FORGE_DAY_CHANGED: { error: 'The date changed at midnight IST. Refresh to check your Forge Tokens.', status: 409, code: 'FORGE_DAY_CHANGED' },
@@ -1421,6 +1449,7 @@ export function friendlyArmoryError(error: unknown) {
     BAD_ASCENSION_SETTINGS: { error: 'Check equipment probabilities and draw totals for each target.', status: 400 },
     ASCENSION_MISSING_TIERS: { error: 'Ascension needs four active equipment slots with positive weights in each tier. Switch to Classic first.', status: 400 },
     INVALID_DIFFICULTY: { error: 'Choose an available difficulty.', status: 400 },
+    CRAFT_DISABLED: { error: 'Crafting is paused.', status: 403 },
     REFORGE_DISABLED: { error: 'Reforge is currently unavailable.', status: 403 },
     REFORGE_LIMIT: { error: 'No Reforges left today. Try again after midnight IST.', status: 409 },
     REFORGE_COPIES: { error: 'You need three spare copies plus one to keep.', status: 409 },

@@ -704,15 +704,24 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(siblingReads, 0);
     await sibling.evaluate(() => {
       delete document.hidden;
+      Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
       document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new Event('focus'));
+      // Simulate a second visible window while the player pumps in the first.
+      window.dispatchEvent(new Event('blur'));
     });
     await sibling.bringToFront();
+    await sibling.waitForTimeout(350);
+    assert.equal(siblingReads, 0, 'Visible but unfocused windows must not fetch a round');
+    await sibling.evaluate(() => {
+      delete document.hasFocus;
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await siblingBalance.filter({ hasText: /^0$/ }).waitFor();
     assert.equal(siblingReads, 1);
     await sibling.close();
     await page.bringToFront();
-    console.log('PASS hidden Balloon tab issued no reads and refreshed once on return.');
+    console.log('PASS hidden and unfocused Balloon windows issued no reads and refreshed once on focus.');
     const pumpDescription = await advance.evaluate(button =>
       button.getAttribute('aria-describedby')?.split(/\s+/)
         .map(id => document.getElementById(id)?.textContent).join(' '));

@@ -842,6 +842,10 @@ test('Tower Token inventory, attempts, admin, banner, and Reward Ticket flows', 
       assert.equal((await getTowerHomePrompt(bannerUser.id, baseNow))?.kind, 'TOKEN');
       const attempt = await startTowerAttempt(bannerUser.id, baseNow);
       assert.equal((await getTowerHomePrompt(bannerUser.id, baseNow))?.kind, 'ATTEMPT');
+      assert.equal((await getTowerHomePrompt(bannerUser.id, baseNow))?.canCollect, false);
+      await prisma.towerAttempt.update({ where: { id: attempt.attemptId }, data: { redCards: JSON.stringify(Array(10).fill('A')) } });
+      await pickTowerCard(bannerUser.id, attempt.attemptId, attempt.cards[1].id, baseNow);
+      assert.equal((await getTowerHomePrompt(bannerUser.id, baseNow))?.canCollect, true);
       assert.equal(await getTowerHomePrompt(bannerUser.id, new Date(attempt.runExpiresAt)), null);
     });
 

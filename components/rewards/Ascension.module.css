@@ -12,6 +12,8 @@
   box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 64%,transparent);
 }
 .modes button:focus-visible{outline:2px solid white;outline-offset:1px}
+.lastTarget{display:flex;align-items:center;justify-content:center;gap:6px;margin:0;min-height:52px;color:#aebdd6;font-size:.88rem}
+.lastTarget strong{color:var(--target)}
 .pieces {
   list-style:none;
   display:grid;
@@ -94,10 +96,16 @@
 .status strong,.status small{display:block}
 .status strong{color:white;font-size:1.02rem}
 .status small{margin-top:3px}
-.actions{display:flex;gap:8px}
-.actions button{flex:1 1 auto;min-width:0;min-height:46px;font-size:.9rem;padding:6px}
-.draw{background:#51e4f6;color:#051526;border:none;border-radius:8px;font-weight:800;box-shadow:inset 0 -2px #189db2}
-.draw:disabled{color:#b6d1e6;background:#152238;box-shadow:none;font-variant-numeric:tabular-nums}
+.actions{display:flex;gap:8px;min-height:52px}
+.actions button{flex:1 1 auto;min-width:0;min-height:46px;font-size:.9rem;line-height:1.25;padding:6px}
+.actions .draw{min-height:52px;font:800 1rem/1.25 Orbitron,sans-serif;text-transform:uppercase;text-shadow:0 1px 3px #12245280}
+.actions .draw:disabled{opacity:1;cursor:wait}
+.actions .draw:not(:only-child){font-size:clamp(.72rem,3vw,.88rem);gap:4px;white-space:normal}
+.reset,.tokenHint{min-height:2.25rem;line-height:1.125rem;text-align:center}
+.reset{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--color-accent-warning);font-size:.9rem}
+/* Without reward actions the clock takes the space of both footer rows. */
+.status + .reset{min-height:calc(52px + 12px + 2.25rem)}
+.reset svg{flex:none}
 .dialog{max-width:min(384px,94vw);margin:auto}
 .dialog::backdrop{background:#01040ac9}
 .dialog h2{font-size:1.12rem}
@@ -106,9 +114,21 @@
 @media(min-width:820px){
  .panel{grid-template-columns:1fr 1fr;gap:14px 32px;background:radial-gradient(ellipse at 25% 50%,#172743,transparent 58%),#0c1220}
  .panel header{grid-column:1/-1}
- .stage{grid-area:2/1/6;max-width:336px}
- .modes{align-self:end}
+ .stage{grid-area:2/1/7;max-width:336px}
+ .tokenHint,.reset{grid-column:2}
+ .status + .reset{grid-row:span 2;min-height:calc(52px + 14px + 2.25rem)}
+ .modes,.lastTarget{align-self:end}
  .actions{align-self:start}
+}
+@media (prefers-reduced-motion:reduce) {
+  .pieces li[data-awarded=true] b::before {
+    content:"";
+    position:absolute;
+    inset:-2px -6px;
+    border-radius:5px;
+    border:1px solid var(--target);
+    background:color-mix(in srgb,var(--target) 12%,transparent);
+  }
 }
 @media (prefers-reduced-motion:no-preference) {
   .draw:enabled:active { transform:translateY(2px) }
@@ -146,6 +166,12 @@
   }
   .status[data-fresh=true] .sigil {
     animation:illuminate 320ms ease-out;
+  }
+  .pieces li[data-awarded=true] b {
+    animation:slotArrival 560ms ease-out;
+  }
+  @keyframes slotArrival {
+    35% { transform:translateY(-2px) scale(1.09); filter:drop-shadow(0 0 5px var(--target)) }
   }
   @keyframes reward {
     from { opacity:0; transform:translateY(var(--from)) scale(.91) }
@@ -200,13 +226,9 @@
   }
 }
 
-.tokenHint {text-align:center; color:#aebdd6; font-size:.78rem}
+.tokenHint {color:#aebdd6; font-size:.78rem; align-content:center}
 .panel header {flex-wrap:wrap}
 .panel header>div {margin-left:auto}
 @media(max-width:390px) {
   .panel header h1 {font-size:clamp(.82rem,4.1vw,1rem)}
-}
-@media(min-width:820px) {
-  .stage {grid-area:2/1/7}
-  .tokenHint {grid-column:2}
 }
