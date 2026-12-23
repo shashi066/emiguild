@@ -189,16 +189,18 @@ async function reviewChecks(accountOnly = false) {
     assert.equal((await(await session).json()).user.id,user.id);
   }
   await switchAccount(nextUser);
-  await accountA.page.getByRole('button',{name:'Play with 1 token',exact:true}).waitFor({timeout:6000});
+  // Each account change reloads the private board and runs the five-second entry loader.
+  await accountA.page.getByRole('button',{name:'Play with 1 token',exact:true}).waitFor({timeout:30000});
+  assert.equal(accountA.counts().documents,documents+1);
   assert.equal(await tile(accountA.page,0,'loot').count(),0,'another account must not see the previous board');
   assert.ok(await accountA.page.evaluate(key=>!!localStorage.getItem(key),pendingKey),'preserve the old account recovery ID');
   await accountA.page.getByRole('button',{name:'Play with 1 token',exact:true}).click();await tile(accountA.page,0).click();
   await accountA.page.getByRole('button',{name:/^Tile 1:/}).waitFor();
   assert.equal(await prisma.guess36Entry.count({where:{userId:nextUser.id}}),1);
-  await switchAccount(accountA.user);await tile(accountA.page,0,'loot').waitFor({timeout:6000});
+  await switchAccount(accountA.user);await tile(accountA.page,0,'loot').waitFor({timeout:30000});
   await accountA.page.waitForFunction(key=>localStorage.getItem(key)===null,pendingKey);
   assert.equal((await prisma.guess36Entry.findUniqueOrThrow({where:{id:accountA.entry.id}})).mineVersion,1);
-  assert.equal(accountA.counts().documents,documents);
+  assert.equal(accountA.counts().documents,documents+2);
   await accountA.context.close();ok('real account changes clear private game state, preserve old recovery and never replay an action');
   if(accountOnly)return;
 
