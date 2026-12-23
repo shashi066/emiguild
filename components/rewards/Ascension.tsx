@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { GamePlayBalance, GamePlayExpiry } from '../GamePlayBalance';
 import InfoGuideButton from '../InfoGuideButton';
 import { Check, Clock, Zap } from 'lucide-react';
@@ -84,11 +84,11 @@ type PanelProps = {
   inventory: { quantity: number; artifact: { slotType: string; set: { rarity: string } } }[];
   forge: { round?: Deal; canForge: boolean; dailyAvailable: boolean; tokenCount: number; nextTokenExpiresAt: string | null };
   deal?: Deal; saving: boolean; forging: boolean; showActions: boolean;
-  fusion: ReactNode; onForge: (difficulty: Difficulty) => void;
+  onForge: (difficulty: Difficulty) => void;
   onKeep: () => void; onEquip: (artifact: any) => Promise<boolean>; onGuide: () => void;
 };
 
-export function Ascension({ forge, inventory, deal, saving, forging, showActions, fusion, onForge, onKeep, onEquip, onGuide }: PanelProps) {
+export function Ascension({ forge, inventory, deal, saving, forging, showActions, onForge, onKeep, onEquip, onGuide }: PanelProps) {
   const [mode,setMode] = useState<Difficulty>('easy');
   useEffect(() => {
     try {
@@ -116,8 +116,8 @@ export function Ascension({ forge, inventory, deal, saving, forging, showActions
     : owned.size === ASCENSION_SLOTS.length ? 'All 4 pieces collected' : `${owned.size} of 4 pieces collected`;
   const ref = useRef<HTMLHeadingElement>(null);
   const finish = () => { onKeep(); ref.current?.focus({ preventScroll: true }); };
-  return <section className={s.panel} style={{ '--target': rewardColors[target] } as CSSProperties}>
-    <header><h1 className="font-orbitron" tabIndex={-1} ref={ref}>Artifact Ascension</h1><div>{fusion}<GamePlayBalance game="Artifacts" count={forge.tokenCount} /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div></header>
+  return <section className={`armory-panel ${s.panel}`} style={{ '--target': rewardColors[target] } as CSSProperties}>
+    <header><h1 className="font-orbitron" tabIndex={-1} ref={ref}>Artifact Ascension</h1><div><GamePlayBalance game="Artifacts" count={forge.tokenCount} /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div></header>
     {drawReady ? <div className={s.modes} role="group" aria-label="Target rarity">
       {modes.map((name, index) => <button key={name} type="button" disabled={saving || forging} aria-pressed={difficulty===name} onClick={() => {
         setMode(name);

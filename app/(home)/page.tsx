@@ -204,7 +204,7 @@ export default async function HomePage() {
       action: towerPaused ? 'Collect' : towerActive ? 'Resume' : 'Climb Now' },
     { show: extraPrompts?.guess36, active: !!extraPrompts?.guess36Active, href: '/guess-36', Icon: Target, name: 'Guess 36', hint: 'Find the hidden loot.', action: extraPrompts?.guess36Active ? 'Resume' : 'Play Now' },
     { show: extraPrompts?.balloon, active: !!extraPrompts?.balloonActive, href: '/balloon-pump', Icon: BalloonIcon, name: 'Balloon', hint: 'Collect before it pops.', action: extraPrompts?.balloonActive ? 'Resume' : 'Play Now' },
-    { show: extraPrompts?.forge, free: extraPrompts?.forgeFree, active: false, href: '/armory', Icon: Hammer, name: 'Forge',
+    { show: extraPrompts?.forge, active: false, href: '/armory', Icon: Hammer, name: 'Forge',
       heading: extraPrompts?.forgeFree ? 'Free Forge Ready' : 'Forge Token Ready', hint: 'Choose a rarity and flip three cards.', action: 'Open Forge' },
   ].filter(prompt => prompt.show).sort((a, b) => Number(b.active) - Number(a.active));
   const single = prompts.length === 1 ? prompts[0] : null;
@@ -259,11 +259,11 @@ export default async function HomePage() {
             {prompts.length > 1 && (
               <nav className="home-game-prompts" aria-labelledby="ready-games-heading">
                 <strong id="ready-games-heading">Ready to play</strong>
-                {prompts.map(({ href, Icon, name, active, free, action }) => (
+                {prompts.map(({ href, Icon, name, active, action }) => (
                   <Link key={href} href={href} data-resume={active || undefined}>
                     <Icon size={22} aria-hidden="true" />
                     {name}
-                    {active ? <small>{action}</small> : free && <small>Free</small>}
+                    {active && <small>{action}</small>}
                   </Link>
                 ))}
               </nav>
