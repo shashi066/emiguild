@@ -651,7 +651,21 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
   return (
     <main className="armory-rpg">
       <div className="armory-shell">
-        <ArmoryHeader marketplaceEnabled={state?.marketplaceEnabled === true} inventoryTotal={inventoryTotal} guildGems={state?.guildGems ?? 0} />
+        <ArmoryHeader marketplaceEnabled={state?.marketplaceEnabled === true} inventoryTotal={inventoryTotal} guildGems={state?.guildGems ?? 0}
+          fusion={state && (
+            <LuckyFusion
+              state={state}
+              userId={session?.user?.id ?? ''}
+              busy={saving}
+              onBusy={(value) => { stateMutationRevisionRef.current += 1; setSaving(value); }}
+              refresh={async () => {
+                await stateRequestRef.current?.catch(() => undefined);
+                stateMutationRevisionRef.current += 1;
+                await requestArmoryState();
+              }}
+            />
+          )}
+        />
         <DailyForgePanel
           state={state}
           saving={saving}
@@ -682,19 +696,6 @@ export function ArmoryClient({ initialState, initialError = '' }: { initialState
             return act('/api/armory/forge', { action: 'draw', difficulty, ...drawRequest.current });
           }}
           onGuide={() => setGuideOpen(true)}
-          fusion={state && (
-            <LuckyFusion
-              state={state}
-              userId={session?.user?.id ?? ''}
-              busy={saving}
-              onBusy={(value) => { stateMutationRevisionRef.current += 1; setSaving(value); }}
-              refresh={async () => {
-                await stateRequestRef.current?.catch(() => undefined);
-                stateMutationRevisionRef.current += 1;
-                await requestArmoryState();
-              }}
-            />
-          )}
         />
         {error && <div className="armory-error" role="alert">{error}{!state && <button type="button" className="armory-secondary" onClick={() => void load({ force: true })}>Try again</button>}</div>}
         {resetError && <div className="armory-error">{resetError}</div>}
@@ -959,16 +960,17 @@ function RewardPreviewPanel({ sets }: { sets: any[] }) {
   );
 }
 
-function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled }: { marketplaceEnabled: boolean; inventoryTotal: number; guildGems: number }) {
+function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled, fusion }: { fusion: ReactNode; marketplaceEnabled: boolean; inventoryTotal: number; guildGems: number }) {
   return (
     <header className="armory-topbar" data-exchange={marketplaceEnabled}>
       <Link href="/" aria-label="Back" className="armory-back"><ArrowLeft size={16} /> <span>Back</span></Link>
       <div className="topbar-stats">
+        {fusion}
         <a href="#artifact-vault" className="inventory-shortcut" aria-label="Go to inventory">
           <Package size={14} /> {inventoryTotal}
         </a>
         {marketplaceEnabled && (
-          <Link href="/armory/marketplace" className="marketplace-shortcut">
+          <Link href="/armory/marketplace" className="marketplace-shortcut" aria-label="Artifact Exchange" title="Artifact Exchange">
             <Store size={14} /> <b>Artifact Exchange</b>
           </Link>
         )}
@@ -980,7 +982,7 @@ function ArmoryHeader({ inventoryTotal, guildGems, marketplaceEnabled }: { marke
   );
 }
 
-function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forging, cards, showActions, onKeep, onEquip, onForge, onGuide, fusion }: {
+function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forging, cards, showActions, onKeep, onEquip, onForge, onGuide }: {
   state: any;
   saving: boolean;
   forging: boolean;
@@ -993,7 +995,6 @@ function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forgi
   deal?: Deal;
   onForge: (difficulty?: Deal['difficulty']) => void;
   onGuide: () => void;
-  fusion?: ReactNode;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   const result = useRef<HTMLDivElement>(null);
@@ -1016,12 +1017,12 @@ function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forgi
   };
 
   if (state?.forge?.ascensionEnabled && !thunder && state.forge.reason !== 'disabled') {
-    return <Ascension {...{ deal, saving, forging, onForge, onGuide, onEquip, onKeep, showActions, fusion }} forge={state.forge} inventory={state.inventory ?? []} />;
+    return <Ascension {...{ deal, saving, forging, onForge, onGuide, onEquip, onKeep, showActions }} forge={state.forge} inventory={state.inventory ?? []} />;
   }
   if (state?.forge?.reason === 'disabled') {
     return (
       <section className="armory-panel forge-disabled-card">
-        <div className="forge-guide-control">{fusion}<GamePlayBalance count={state.forge.tokenCount} game="Artifacts" /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div>
+        <div className="forge-guide-control"><GamePlayBalance count={state.forge.tokenCount} game="Artifacts" /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div>
         <Sparkles size={48} />
         <h2>Forge Disabled</h2>
         <p>The Forge feature is currently disabled by the administrator.</p>
@@ -1033,7 +1034,7 @@ function DailyForgePanel({ deal, thunderAction, onDecision, state, saving, forgi
   const accent = theme.label === 'Bronze' ? '#ffb47e' : theme.color;
   return (
     <section className={forging ? 'forge-panel forging' : 'forge-panel'}>
-      <div className="forge-guide-control">{fusion}<GamePlayBalance count={state.forge.tokenCount} game="Artifacts" /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div>
+      <div className="forge-guide-control"><GamePlayBalance count={state.forge.tokenCount} game="Artifacts" /><InfoGuideButton onClick={onGuide} ariaLabel="Open How Artifacts Work guide" /></div>
       <h1 className="font-orbitron" ref={title} tabIndex={-1}>{thunder ? 'Thunder Forge' : 'Classic Forge'}</h1>
       <div className="forge-hand" aria-busy={forging}>
         <ForgeCards compact awarded={Boolean(ready)} cards={thunder || forging || ready ? hand : undefined}
@@ -1291,15 +1292,14 @@ function ArmoryStyles() {
       .armory-shell { width: min(1140px, 100%); margin: 0 auto; display: grid; gap: var(--space-md); }
       .armory-panel, .forge-panel { border: 1px solid rgba(231,206,137,0.18); border-radius: 8px; background: #0c1220; }
       .armory-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; }
-      .armory-back, .topbar-stats span, .inventory-shortcut, .marketplace-shortcut, .filter, .mini-action, .armory-secondary, .armory-primary { min-height: 44px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; text-decoration: none; border: 1px solid rgba(255,255,255,0.14); color: var(--color-text-primary); background: rgba(255,255,255,0.04); padding: 0 12px; font-weight: 800; letter-spacing: 0; }
+      .armory-back, .topbar-stats > .gem-balance, .inventory-shortcut, .marketplace-shortcut, .filter, .mini-action, .armory-secondary, .armory-primary { min-height: 44px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; text-decoration: none; border: 1px solid rgba(255,255,255,0.14); color: var(--color-text-primary); background: rgba(255,255,255,0.04); padding: 0 12px; font-weight: 800; letter-spacing: 0; }
       .armory-back { justify-self: start; }
-      .armory-topbar[data-exchange="false"] .topbar-stats { display:flex; flex-wrap:nowrap; align-items:center; }
       .armory-topbar[data-exchange="false"] .armory-back { width:auto; padding-inline:12px; }
       .armory-topbar[data-exchange="false"] .armory-back span { display:inline; }
-      .topbar-stats { display: flex; gap: 8px; overflow: hidden; }
-      .topbar-stats span, .inventory-shortcut, .marketplace-shortcut { min-height: 38px; white-space: nowrap; font-size: 0.82rem; }
+      .topbar-stats { display: flex; gap: 8px; align-items: center; }
+      .topbar-stats > .gem-balance, .inventory-shortcut, .marketplace-shortcut { min-height: 44px; white-space: nowrap; font-size: 0.82rem; }
       .marketplace-shortcut { color: #8ee8ff; border-color: rgba(142,232,255,0.24); }
-      .gem-balance { color: #c7b7ff; }
+      .topbar-stats > .gem-balance { color: #c7b7ff; }
       .inventory-panel { scroll-margin-top: 12px; }
       .armory-primary { background: #ffd66e; color: #171008; border-color: rgba(255,214,110,0.5); }
       .armory-secondary { background: rgba(97,232,255,0.08); border-color: rgba(97,232,255,0.24); color: #dff8ff; }
@@ -1374,6 +1374,8 @@ function ArmoryStyles() {
         .armory-rpg .topbar-stats { display:flex; gap:6px; flex:1; justify-content:flex-end; }
         .armory-rpg .topbar-stats > * { min-height:44px; gap:4px; padding-inline:6px; font-size:.78rem; min-width:44px; }
         .armory-rpg .marketplace-shortcut { flex:1; max-width:174px; white-space:nowrap; }
+        .topbar-stats:has(button) .marketplace-shortcut { flex:0 0 44px; }
+        .topbar-stats:has(button) .marketplace-shortcut b { display:none; }
       }
       .forge-disabled-card { position: relative; text-align: center; padding: var(--space-2xl); }
       .forge-disabled-card > svg { color: var(--color-text-muted); margin: 0 auto var(--space-md); }
@@ -1463,6 +1465,10 @@ function ArmoryStyles() {
       .auth-panel { max-width: 560px; margin: 0 auto; padding: var(--space-lg); text-align: center; justify-items: center; }
       @media (max-width: 980px) { .artifact-grid, .reward-preview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
       @media (max-width: 720px) { .armory-rpg { padding-left: 10px; padding-right: 10px; } .armory-topbar { align-items: flex-start; } .topbar-stats { flex-wrap: wrap; justify-content: flex-end; } .forge-action { min-width: 0; } .artifact-grid, .reward-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .reveal-actions { grid-template-columns: 1fr; } }
+      @media (max-width: 440px) {
+        .armory-topbar:has(.topbar-stats button) .armory-back { width:44px; padding:0; }
+        .armory-topbar:has(.topbar-stats button) .armory-back span { display:none; }
+      }
       @media (max-width: 380px) { .artifact-grid, .reward-preview-grid { grid-template-columns: 1fr; } .loadout-stage { grid-template-columns: 1fr; } .marketplace-shortcut { padding: 0 8px; white-space: normal; text-align: center; line-height: 1.05; } .claim-confirm-card { padding: 16px 12px 12px; } .claim-confirm-actions { grid-template-columns: 1fr; } }
       @media (prefers-reduced-motion: reduce) { .forge-reveal-layer, .reveal-rarity, .reveal-art-wrap, .reveal-copy, .reveal-actions, .armory-action-layer, .armory-action-orb::before { animation: none; } }
     `}</style>

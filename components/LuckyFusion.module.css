@@ -59,3 +59,7 @@
 @media(max-width:360px) { .recipe { gap:6px; } .slot { min-height:44px; } .card { padding:12px; } .tiers button { font-size:.72rem; } }
 
 @media(max-width:380px) { .launcherLabel { display:none; } .launcher { width:44px; padding:0; } }
+
+@media (max-width: 420px) {
+  :global(.armory-topbar[data-exchange="true"]) .launcherLabel { display:none; }
+}
