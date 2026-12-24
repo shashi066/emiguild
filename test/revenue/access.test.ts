@@ -27,8 +27,10 @@ const codes: string[] = [];
 let mailDown = false;
 const original = nodemailer.createTransport;
 nodemailer.createTransport = (() => ({
-  async sendMail(message: { to: string; text: string }) {
-    assert.equal(message.to, 'owner@example.test');
+  async sendMail(message: { from: string; to: string; text: string }) {
+    assert.equal(message.to, 'sender@example.test');
+    assert.equal(message.from, '"EmiGuild" <sender@example.test>');
+    assert.ok(!('cc' in message) && !('bcc' in message));
     if (mailDown) throw new Error('Offline');
     const code = message.text.match(/\b\d{6}\b/)?.[0];
     assert.ok(code);
@@ -137,7 +139,22 @@ test('cooldown, rolling send budget and failure lockout span logins and resends'
   assert.equal((await act(s, 'request')).status, 200);
 });
 
-test('failed delivery, ambiguous recipients and stale admin roles fail closed', async () => {
+test('different admins use only the business mailbox regardless of booking recipients', async () => {
+  const original = process.env.ADMIN_NOTIFY_EMAIL;
+  try {
+    for (const recipients of ['', 'staff@example.test,manager@example.test']) {
+      process.env.ADMIN_NOTIFY_EMAIL = recipients;
+      const s = await admin();
+      const sent = await act(s, 'request');
+      assert.equal(sent.status, 200);
+      assert.equal(sent.body.maskedEmail, 's***@example.test');
+      assert.equal((await act(s, 'verify', latest())).status, 200);
+      assert.equal(await allowed(s), true);
+    }
+  } finally { process.env.ADMIN_NOTIFY_EMAIL = original; }
+});
+
+test('failed delivery, missing sender credentials and stale admin roles fail closed', async () => {
   const s = await admin();
   mailDown = true;
   try {
@@ -148,9 +165,12 @@ test('failed delivery, ambiguous recipients and stale admin roles fail closed', 
   await act(other, 'request');
   await act(other, 'verify', latest());
   assert.equal(await allowed(other), true);
-  process.env.ADMIN_NOTIFY_EMAIL = 'owner@example.test,manager@example.test';
+  process.env.GMAIL_APP_PASSWORD = '';
   try { assert.equal(await allowed(other), false); }
-  finally { process.env.ADMIN_NOTIFY_EMAIL = 'owner@example.test'; }
+  finally { process.env.GMAIL_APP_PASSWORD = 'dummy'; }
+  process.env.GMAIL_USER = 'sender@example.test,manager@example.test';
+  try { assert.equal((await act(other, 'request')).status, 503); }
+  finally { process.env.GMAIL_USER = 'sender@example.test'; }
   await prisma.user.update({ where: { id: other.user.id }, data: { role: 'USER' } });
   assert.equal(await allowed(other), false);
   assert.equal((await act(other, 'activity')).status, 403);

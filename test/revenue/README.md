@@ -22,8 +22,9 @@ read-only aggregation, IST boundaries and API authorization.
 
 Apply the revenue access migration before deployment. Admins with older sessions
 must sign in again. The booking mail settings GMAIL_USER and GMAIL_APP_PASSWORD
-send codes to a single owner mailbox in ADMIN_NOTIFY_EMAIL. Missing credentials
-or multiple recipients keep amounts locked. Individual transaction prices remain visible.
+send codes only to the GMAIL_USER mailbox for every admin. ADMIN_NOTIFY_EMAIL
+only controls booking alerts. Missing sender credentials keep amounts locked.
+Individual transaction prices remain visible.
 
 Run these checks with the SQLite Prisma client. Both use temporary databases and
 simulated email. The browser suite needs Chrome and port 3029 available.
