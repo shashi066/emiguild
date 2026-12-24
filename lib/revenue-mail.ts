@@ -1,11 +1,11 @@
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
 
-// Booking alerts may have several recipients. Access codes must go to exactly one mailbox.
+// Send codes only to the password-reset sender, never to admin or booking addresses.
 export function getRevenueRecipient(): string | null {
-  const recipient = process.env.ADMIN_NOTIFY_EMAIL?.trim();
-  if (!process.env.GMAIL_USER?.trim() || !process.env.GMAIL_APP_PASSWORD?.trim()
-    || !recipient || /[,;\r\n]/.test(recipient) || !z.string().email().safeParse(recipient).success) return null;
+  const recipient = process.env.GMAIL_USER?.trim();
+  if (!recipient || !process.env.GMAIL_APP_PASSWORD?.trim()
+    || /[,;\r\n]/.test(recipient) || !z.string().email().safeParse(recipient).success) return null;
   return recipient;
 }
 
@@ -15,11 +15,11 @@ export async function sendRevenueOtp(code: string): Promise<void> {
   // Use the booking sender with separate timeouts so a mail outage cannot stall checkout.
   const mail = nodemailer.createTransport({
     service: 'gmail',
-    auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD },
+    auth: { user: to, pass: process.env.GMAIL_APP_PASSWORD },
     connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000,
   });
   const result = await mail.sendMail({
-    from: `"EmiGuild" <${process.env.GMAIL_USER}>`,
+    from: `"EmiGuild" <${to}>`,
     to,
     subject: 'EmiGuild revenue verification',
     text: [
