@@ -35,7 +35,7 @@ test('new attempts are token-only, including after a historical practice result'
   expiresAt: '2026-11-06T06:31:30Z', settledAt: base.serverNow, tiles: [{ index: 0, color: 'RED' }], greens: 0,
   reward: null, nextReward: null, ticketId: null, practice: true,
  };
- const render = (current, balance = base.eligibility, destination = 'token') => renderToStaticMarkup(React.createElement(Client, { destination, initialState: { ...base, eligibility: balance, run: current } }));
+ const render = (current, balance = base.eligibility, destination) => renderToStaticMarkup(React.createElement(Client, { destination, initialState: { ...base, eligibility: balance, run: current } }));
  const readyBalance = { ...base.eligibility, tokenCount: 2, nextTokenExpiresAt: base.nextDayAt };
  const tokenCount = number => new RegExp(`role="status" aria-label="Guess 36 token balance"[^>]*>.*<strong>${number}</strong>`);
  const depleted = render(null);
@@ -44,11 +44,12 @@ test('new attempts are token-only, including after a historical practice result'
  const finished = render(run, readyBalance);
  assert.match(depleted, /Get a token to play/);
  assert.match(depleted, tokenCount(0));
- assert.match(depleted, /Claim daily token/);
- const promo = render(null, base.eligibility, 'deal');
- assert.match(promo, /Exclusive Pass Deal/);
- assert.match(promo, /href="\/passes#today-pass-title"/);
- assert.match(render(null, base.eligibility, 'passes'), /Explore Passes/);
+ assert.match(depleted, /Visit our Instagram/);
+ assert.ok(depleted.includes('href="https://www.instagram.com/theemiguild/"'));
+ const promo = render(null, base.eligibility, 'https://www.instagram.com/reel/abc_123/?igsh=test');
+ assert.match(promo, /Watch Instagram Reel/);
+ assert.ok(promo.includes('href="https://www.instagram.com/reel/abc_123/"'));
+ assert.match(render(null, base.eligibility, 'https://www.instagram.com/p/abc/'), /View Instagram post/);
  assert.doesNotMatch(promo + depleted, /g\.page|Leave a review/);
  assert.doesNotMatch(depleted, /Play with 1 token|Next expiry/);
  assert.match(single, tokenCount(1));

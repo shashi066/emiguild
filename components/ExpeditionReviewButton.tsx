@@ -1,19 +1,19 @@
 'use client';
 import { use, useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, Ticket } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { ExpeditionEligibility } from '@/lib/guess-36-bonuses';
 import styles from './expedition-review.module.css';
 import { useGameFetch } from './GameAccountGuard';
 
-export type PassDestination = 'deal' | 'passes' | 'token';
+import { GameInstagramLabel } from './GameInstagramLabel';
+import { gameInstagramLink } from '@/lib/game-instagram';
 
-export function ExpeditionReviewButton({ review, recoveryKey, disabled, onGranted, destination: offer = 'token', stale }: {
-  destination?: PassDestination | Promise<PassDestination>; stale?: boolean;
+export function ExpeditionReviewButton({ review, recoveryKey, disabled, onGranted, destination }: {
+  destination?: string | Promise<string>;
   review: ExpeditionEligibility['review']; recoveryKey: string | null; disabled?: boolean; onGranted: () => void;
 }) {
   const fetch = useGameFetch();
-  const resolved = typeof offer === 'string' ? offer : use(offer);
-  const destination = stale && resolved === 'deal' ? 'passes' : resolved;
+  const link = gameInstagramLink(typeof destination === 'object' ? use(destination) : destination);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [claimed, setClaimed] = useState('');
   const flight = useRef(false);
   const mounted = useRef(true);
@@ -52,29 +52,20 @@ export function ExpeditionReviewButton({ review, recoveryKey, disabled, onGrante
     }
   };
   const blocked = disabled || busy || !recoveryKey;
-  const link = destination === 'deal' ? '/passes#today-pass-title' : '/passes';
   const content = <>
-    <Ticket size={17} aria-hidden="true" />
-    <span>{destination === 'deal' ? "Today's Exclusive Pass Deal" : 'Explore Passes'}</span>
-    <ExternalLink size={14} aria-hidden="true" />
+    <GameInstagramLabel href={link} />
     {!received && <strong className={styles.bonus}>{busy ? 'Claiming…' : '+1 token'}</strong>}
   </>;
   return <section className={styles.row} aria-label="Daily Guess 36 token">
-    {destination === 'token' ? !received && (
-      <button type="button" className={styles.action} disabled={blocked} aria-busy={busy} onClick={() => void claim()}>
-        <Ticket size={17} aria-hidden="true" />{busy ? 'Claiming…' : 'Claim daily token'}
-      </button>
-    ) : (
-      <a className={styles.action} href={disabled || !recoveryKey ? undefined : link} target="_blank" rel="noopener noreferrer"
+    <a className={styles.action} href={disabled || !recoveryKey ? undefined : link} target="_blank" rel="noopener noreferrer"
         aria-busy={busy} aria-disabled={blocked || undefined}
         onClick={event => {
           if (blocked || flight.current) event.preventDefault();
           else if (!received) void claim();
         }}>{content}</a>
-    )}
     <small role="status" className={styles.status} data-confirmed={claimed === review.date}>{received
       ? <><Check size={14} aria-hidden="true" />Daily token claimed</>
-      : destination !== 'token' && 'Opens in a new tab. No purchase required.'}</small>
+      : 'Opens in a new tab. No follow required.'}</small>
     {!received && error && <p role="alert">{error} <button type="button" className="btn btn-ghost btn-sm" disabled={blocked} onClick={() => void claim()}>Check token</button></p>}
   </section>;
 }

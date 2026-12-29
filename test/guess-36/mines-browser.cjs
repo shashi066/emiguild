@@ -241,21 +241,21 @@ async function reviewChecks(accountOnly = false) {
   await exhausted.page.waitForURL(base+'/guess-36');
   await waitForGameIdle(exhausted.page);
   assert.equal(await exhausted.page.getByRole('status',{name:'Guess 36 token balance'}).innerText(),'0');
-  await exhausted.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
+  await exhausted.context.route('https://www.instagram.com/**',route=>route.fulfill({body:'Instagram stub'}));
   const popupReady=exhausted.context.waitForEvent('page');
-  await exhausted.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await popupReady).close();
+  await exhausted.page.getByRole('link',{name:/Instagram/}).click();await(await popupReady).close();
   await exhausted.page.getByRole('button',{name:/^Play( again)? with 1 token$/}).waitFor();
   assert.equal((await(await exhausted.context.request.get(base+'/api/guess-36/current')).json()).eligibility.tokenCount,1);
   await exhausted.context.close();ok('My Rewards opens Guess 36 with zero tokens and the daily grant enables play');
 
   const stalled=await member({revealed:[5],status:'LOST'});
-  await stalled.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
+  await stalled.context.route('https://www.instagram.com/**',route=>route.fulfill({body:'Instagram stub'}));
   let release,committed;const hold=new Promise(resolve=>release=resolve),ready=new Promise(resolve=>committed=resolve);
   await stalled.page.route('**/api/guess-36/review-token',async route=>{
     const actual=await stalled.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base,'X-Expected-User-Id':route.request().headers()['x-expected-user-id']}});
     assert.equal(actual.status(),200);committed();await hold;await route.fulfill({response:actual}).catch(()=>{});
   });
-  const popup=stalled.context.waitForEvent('page');await stalled.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await popup).close();await ready;
+  const popup=stalled.context.waitForEvent('page');await stalled.page.getByRole('link',{name:/Instagram/}).click();await(await popup).close();await ready;
   await stalled.page.getByRole('button',{name:'Check token',exact:true}).waitFor({timeout:25000});
   release();await stalled.page.unroute('**/api/guess-36/review-token');
   await stalled.page.getByRole('button',{name:'Check token',exact:true}).click();
@@ -264,13 +264,13 @@ async function reviewChecks(accountOnly = false) {
   await stalled.context.close();ok('a timed-out token response recovers the single committed grant without a second bonus');
 
   const leaving=await member({revealed:[5],status:'LOST'});
-  await leaving.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub'}));
+  await leaving.context.route('https://www.instagram.com/**',route=>route.fulfill({body:'Instagram stub'}));
   let finish,granted;const parked=new Promise(resolve=>finish=resolve),grantReady=new Promise(resolve=>granted=resolve);
   await leaving.page.route('**/api/guess-36/review-token',async route=>{
     const response=await leaving.context.request.post(route.request().url(),{data:route.request().postDataJSON(),headers:{origin:base,'X-Expected-User-Id':route.request().headers()['x-expected-user-id']}});
     assert.equal(response.status(),200);granted();await parked;await route.fulfill({response}).catch(()=>{});
   });
-  const opened=leaving.context.waitForEvent('page');await leaving.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();await(await opened).close();await grantReady;
+  const opened=leaving.context.waitForEvent('page');await leaving.page.getByRole('link',{name:/Instagram/}).click();await(await opened).close();await grantReady;
   const beforeLeave=leaving.counts().documents;
   const cancelled=leaving.page.waitForEvent('requestfailed',{predicate:request=>request.url().endsWith('/api/guess-36/review-token'),timeout:6000});
   await leaving.page.getByRole('link',{name:'Back to Home',exact:true}).click();await cancelled;
@@ -493,9 +493,9 @@ async function finishWithInfo(game,endpoint,action,result) {
   await refreshing.page.evaluate(()=>delete document.hidden);await refreshing.context.close();ok('simulated browser visibility/focus events coalesce to one refresh');
   }
   const bonusGame=await member({revealed:[5],status:'LOST'});
-  await bonusGame.context.route(base+'/passes**',route=>route.fulfill({body:'Pass destination stub',contentType:'text/plain'}));
+  await bonusGame.context.route('https://www.instagram.com/**',route=>route.fulfill({body:'Instagram stub',contentType:'text/plain'}));
   const popupReady=bonusGame.context.waitForEvent('page');
-  await bonusGame.page.getByRole('link',{name:/Exclusive Pass Deal|Explore Passes/}).click();
+  await bonusGame.page.getByRole('link',{name:/Instagram/}).click();
   const reviewPopup=await popupReady;await reviewPopup.close();
   await bonusGame.page.getByText('Daily token claimed',{exact:true}).waitFor();
   const granted=await(await bonusGame.context.request.get(base+'/api/guess-36/current')).json();assert.equal(granted.eligibility.tokenCount,1);

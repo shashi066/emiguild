@@ -1,4 +1,5 @@
 import { SPIN_SELECTION_KEY } from '@/lib/spin-selection';
+import { BALLOON_INSTAGRAM_KEY, GUESS_INSTAGRAM_KEY, normalizeInstagramPost } from '@/lib/game-instagram';
 import { requireCurrentUser, requireOrigin, rewardFailure } from '@/lib/november';
 import { HAPPY_CONFIG_KEY } from '@/lib/happy-config';
 import { NOVEMBER_FLAGS } from '@/lib/november';
@@ -121,10 +122,16 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'Internal settings cannot be edited.' }, { status: 400 });
   }
   const updatesVisibility = result.data.some(setting => visibilityKeys.has(setting.key));
-  if (updatesVisibility && new Set(result.data.map(setting => setting.key)).size !== result.data.length) {
+  const updatesInstagram = result.data.some(({ key }) => key === GUESS_INSTAGRAM_KEY || key === BALLOON_INSTAGRAM_KEY);
+  if ((updatesVisibility || updatesInstagram) && new Set(result.data.map(setting => setting.key)).size !== result.data.length) {
     return NextResponse.json({ error: 'Send one value per setting.' }, { status: 400 });
   }
   for (const setting of result.data) {
+    if (setting.key === GUESS_INSTAGRAM_KEY || setting.key === BALLOON_INSTAGRAM_KEY) {
+      const value = normalizeInstagramPost(setting.value);
+      if (value === null) return NextResponse.json({ error: 'Enter an Instagram Reel or post link, or leave it blank.' }, { status: 400 });
+      setting.value = value;
+    }
     if (visibilityKeys.has(setting.key) && setting.value !== 'true' && setting.value !== 'false') {
       return NextResponse.json({ error: 'Customer feature visibility must be on or off.' }, { status: 400 });
     }
@@ -188,7 +195,7 @@ export async function PUT(req: NextRequest) {
   );
   let updated;
   try {
-    updated = updatesVisibility && result.data.length > 1
+    updated = (updatesVisibility || updatesInstagram) && result.data.length > 1
       ? await prisma.$transaction(saveSettings)
       : await saveSettings(prisma);
   } catch (error) {

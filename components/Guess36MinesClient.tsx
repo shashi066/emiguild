@@ -9,13 +9,13 @@ import { getExpeditionRewardTicketDisplay } from '@/lib/reward-ticket';
 import { InfoGuideButton } from './InfoGuideButton';
 import { InfoGuideModal } from './InfoGuideModal';
 import type { MineColor, MineReward, MineState } from '@/lib/guess-36-mines-rules';
-import { ExpeditionReviewButton, type PassDestination } from './ExpeditionReviewButton';
+import { ExpeditionReviewButton } from './ExpeditionReviewButton';
 import { availableMineTickets, hasMineAttempt } from '@/lib/guess-36-client';
 import { useGuess36Run } from './useGuess36Run';
 import styles from './guess36-mines.module.css';
 
 const guide = [
- { title: '1 token per play', description: 'Earn a token at a linked booking check-in or use the daily token action below the board. No purchase required. Tokens expire at the end of the following day (IST). Your first tile uses the token that expires soonest and starts the 90-second timer.' },
+ { title: '1 token per play', description: 'Earn a token at a linked booking check-in or use the daily token action below the board. Instagram opens in a new tab. No follow required. Tokens expire at the end of the following day (IST). Your first tile uses the token that expires soonest and starts the 90-second timer.' },
  { title: 'Find loot. Choose when to collect.', description: '1 loot: 15 minutes. 2: 30 minutes. 3: 1 hour. 4: 2 hours. 5: Bronze Pass (10 hours), automatically collected. Each reward replaces the previous one.' },
  { title: 'Clear continues. K.O. ends the run.', description: 'Loot and clear tiles allow another pick on the same board. A K.O. loses your uncollected reward. Tile positions provide no clues.' },
  { title: 'Your time and reward', description: 'Time continues if you leave. At timeout, your current reward is secured and confirmed when you reconnect. Redeem by the end of the following IST day; show the reward to staff. Bronze Pass activation follows existing pass rules.' },
@@ -84,7 +84,7 @@ function Confetti({ gold }: { gold?: boolean }) {
  </div>;
 }
 
-export function Guess36MinesClient({ initialState, initialError, destination = 'token' }: { destination?: PassDestination | Promise<PassDestination>; initialState?: MineState; initialError?: string }) {
+export function Guess36MinesClient({ initialState, initialError, destination }: { destination?: string | Promise<string>; initialState?: MineState; initialError?: string }) {
  const { state, error, busy, pending, armed, uncertain, inspecting, announcement, seconds, now, phase, play, act, refresh, retryFirst } = useGuess36Run(initialState, initialError);
  const [info, setInfo] = useState(false);
  const [flash, setFlash] = useState<Flash | null>(null);
@@ -360,7 +360,7 @@ export function Guess36MinesClient({ initialState, initialError, destination = '
     {nextTokenExpiresAt && seal !== 'ready' && <p className={styles.playExpiry}><GamePlayExpiry expiresAt={nextTokenExpiresAt} /></p>}
     {state.enabled && <Suspense fallback={null}>
       <ExpeditionReviewButton key={state.recoveryKey} review={review} recoveryKey={state.recoveryKey}
-        destination={destination} stale={initialState?.recoveryKey !== state.recoveryKey || initialState?.date !== review.date}
+        destination={destination}
         disabled={busy || uncertain || active || run?.status === 'ACTIVE'} onGranted={() => void refresh()} />
     </Suspense>}
     {!active && !ended && <p className={styles.warning}>A K.O. loses any reward you have not collected. Your first pick can be a K.O.</p>}

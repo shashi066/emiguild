@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, Check, ExternalLink, Gamepad2, LoaderCircle, Lock, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Check, Gamepad2, LoaderCircle, Lock, RotateCcw, X } from 'lucide-react';
 import { Suspense, use, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { GameAccountGuard, GameAccountRejected, useGameFetch } from './GameAccountGuard';
 import { getSignalRelayStage, type SignalRelayAction, type SignalRelayState } from '@/lib/signal-relay-rules';
@@ -12,8 +12,8 @@ import { InfoGuideModal } from './InfoGuideModal';
 import { GamePlayBalance, GamePlayExpiry } from './GamePlayBalance';
 import { RewardTicketCard } from './RewardTicketCard';
 import { getBalloonRewardTicketDisplay } from '@/lib/reward-ticket';
-import Psvr2Icon from './Psvr2Icon';
-import { formatCurrency } from '@/lib/utils';
+import { GameInstagramLabel } from './GameInstagramLabel';
+import { gameInstagramLink } from '@/lib/game-instagram';
 import styles from './signal-relay.module.css';
 
 const endpoint = '/api/signal-relay';
@@ -59,7 +59,7 @@ const guide = [
 
 function BalloonPumpInfo({ paused }: { paused: boolean }) {
   const [open, setOpen] = useState(false);
-  const steps = [paused ? { title: 'New rounds paused', description: 'Finish any balloon already in play. You can still redeem your reward tickets at the counter. Token and ticket deadlines still apply.' } : { title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Explore PSVR2 opens booking in a new tab. No purchase required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
+  const steps = [paused ? { title: 'New rounds paused', description: 'Finish any balloon already in play. You can still redeem your reward tickets at the counter. Token and ticket deadlines still apply.' } : { title: '1 token per balloon', description: 'Get one token per booking check-in and one free daily token below the game. Instagram opens in a new tab. No follow required. Your first pump uses one token, even if it pops. Tokens expire at the end of the following IST day.' },
   ...guide];
   return <>
     <InfoGuideButton ariaLabel="Balloon Pump rules" onClick={() => setOpen(true)} variant="subtle" />
@@ -67,35 +67,25 @@ function BalloonPumpInfo({ paused }: { paused: boolean }) {
   </>;
 }
 
-type VrOffer = Promise<{ href: string; price: number; minutes: number } | null>;
-
-function DailyBalloon({ vrOffer, claimable, busy, disabled, claimed, confirmed, onClaim }: {
-  vrOffer?: VrOffer; claimable: boolean; busy: boolean; disabled: boolean;
+function DailyBalloon({ instagram, claimable, busy, disabled, claimed, confirmed, onClaim }: {
+  instagram?: Promise<string>; claimable: boolean; busy: boolean; disabled: boolean;
   claimed: boolean; confirmed: boolean; onClaim: () => void;
 }) {
-  const offer = vrOffer ? use(vrOffer) : null;
-  if (!offer && !claimable && !claimed) return null;
-  const bonus = claimable && <span className={styles.bonus}>{busy ? <LoaderCircle size={15} className={styles.spinner} aria-hidden /> : '+1 Balloon Token'}</span>;
-  const content = offer && <>
-    <Psvr2Icon size={30} />
-    <span className={styles.vrLabel}><strong>Explore PSVR2 <ExternalLink size={13} aria-hidden /></strong>
-      <span>From {formatCurrency(offer.price)} · {offer.minutes} min</span>
-    </span>
-    {bonus}
-  </>;
+  const href = gameInstagramLink(instagram ? use(instagram) : undefined);
   return <div className={styles.daily}>
-    {offer ? disabled && !busy ? <span className={styles.vrOffer} aria-disabled="true">{content}</span> :
-      <Link className={styles.vrOffer} href={offer.href} target="_blank" rel="noopener noreferrer" prefetch={false}
-        aria-busy={busy} aria-disabled={busy || undefined}
-        onClick={event => { if (disabled || busy) event.preventDefault(); else if (claimable) onClaim(); }}>{content}</Link>
-      : claimable && <button type="button" className={styles.vrOffer} disabled={disabled} onClick={onClaim}>Claim daily token {bonus}</button>}
+    <a className={styles.instagram} href={disabled && !busy ? undefined : href} target="_blank" rel="noopener noreferrer"
+      aria-busy={busy} aria-disabled={disabled || busy || undefined}
+      onClick={event => { if (disabled || busy) event.preventDefault(); else if (claimable) onClaim(); }}>
+      <GameInstagramLabel href={href} />
+      {claimable && <span className={styles.bonus}>{busy ? <LoaderCircle size={15} className={styles.spinner} aria-hidden /> : '+1 Balloon Token'}</span>}
+    </a>
     {claimed && <span className={styles.confirmed} data-fresh={confirmed} role="status">
       <Check size={15} aria-hidden /> Daily Balloon Token claimed
     </span>}
   </div>;
 }
 
-type BalloonProps = { initialPaused?: boolean; userId?: string; initialState?: SignalRelayState; vrOffer?: VrOffer };
+type BalloonProps = { initialPaused?: boolean; userId?: string; initialState?: SignalRelayState; instagram?: Promise<string> };
 
 export default function SignalRelayClient(props: BalloonProps) {
   return <GameAccountGuard key={props.userId} userId={props.userId ?? null}>
@@ -103,7 +93,7 @@ export default function SignalRelayClient(props: BalloonProps) {
   </GameAccountGuard>;
 }
 
-function BalloonGame({ userId, initialState, vrOffer, initialPaused = false }: BalloonProps) {
+function BalloonGame({ userId, initialState, instagram, initialPaused = false }: BalloonProps) {
   const gameFetch = useGameFetch();
   const [stale, setStale] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -524,8 +514,8 @@ function BalloonGame({ userId, initialState, vrOffer, initialPaused = false }: B
           {olderTickets.map(ticket => <RewardTicketCard inVault key={ticket.id} ticket={getBalloonRewardTicketDisplay(ticket)} />)}
         </section>}
 
-        {!paused && <Suspense fallback={<DailyBalloon {...dailyClaim} />}>
-          <DailyBalloon vrOffer={vrOffer} {...dailyClaim} />
+        {!paused && <Suspense fallback={null}>
+          <DailyBalloon instagram={instagram} {...dailyClaim} />
         </Suspense>}
         {state?.nextTokenExpiresAt && <p className={styles.tokenExpiry}><GamePlayExpiry expiresAt={state.nextTokenExpiresAt} /></p>}
 
