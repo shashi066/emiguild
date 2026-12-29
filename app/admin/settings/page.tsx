@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { BALLOON_INSTAGRAM_KEY, GUESS_INSTAGRAM_KEY, normalizeInstagramPost } from '@/lib/game-instagram';
 import {
   Settings, Save, CheckCircle, AlertCircle,
   Gamepad2, RefreshCw, Clock, Edit2, X, Monitor, Package, Bot, Search, Megaphone, Plus, Trash2, Eye,
@@ -35,7 +36,12 @@ import type { PassOfferId } from '@/lib/pass-offers';
 import { PSVR2_PROMOTION_SETTING_KEY, psvr2PromotionSchema, readPsvr2Promotion } from '@/lib/station-booking';
 import { CUSTOMER_FEATURE_LABELS, CUSTOMER_FEATURE_SETTING_KEYS, readCustomerFeatureVisibility, type CustomerFeature } from '@/lib/customer-feature-visibility';
 
+const instagramGames = [
+  { key: GUESS_INSTAGRAM_KEY, name: 'Guess 36' },
+  { key: BALLOON_INSTAGRAM_KEY, name: 'Balloon Pump' },
+];
 const SETTINGS_SEARCH = {
+  game_instagram: ['venue', 'instagram reels posts side quests guess 36 balloon pump daily token links'],
   home_popup: ['venue', 'home popup frequency once daily every visit pass deal gta psvr2 announcement whatsapp'],
   customer_features: ['venue', 'customer features visibility show hide emic rewards happy ticket watch party tournaments'],
   psvr2_promotion: ['venue', 'psvr2 playstation vr2 promotion discount offer percentage'],
@@ -52,7 +58,7 @@ const SETTINGS_SEARCH = {
 } as const;
 
 type Setting = { id: string; key: string; value: string; label: string | null };
-type ModalId  = 'home_popup' | 'customer_features' | 'psvr2_promotion' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
+type ModalId  = 'game_instagram' | 'home_popup' | 'customer_features' | 'psvr2_promotion' | 'controller_price' | 'venue_capacity' | 'opening_boost' | 'stations_availability' | 'pass_finder' | 'ps5_rental_status' | 'ps5_rental_price' | 'ps5_rental_controller' | 'assistant' | null;
 type SettingsCategory = 'all' | 'venue' | 'rentals' | 'assistant';
 const SETTINGS_TABS: Array<{ id: SettingsCategory; label: string }> = [
   { id: 'all', label: 'All settings' }, { id: 'venue', label: 'Venue & Booking' },
@@ -299,6 +305,16 @@ export default function AdminSettingsPage() {
     ]);
   };
 
+  const saveInstagram = () => {
+    const changes = [];
+    for (const { key, name } of instagramGames) {
+      const value = normalizeInstagramPost(draft[key] ?? '');
+      if (value === null) return showToast('error', `Check the Instagram link for ${name}.`);
+      if (value !== (settings[key] ?? '')) changes.push({ key, value, label: name + ' Instagram link' });
+    }
+    return changes.length ? persist(changes, () => router.refresh()) : closeModal();
+  };
+
   const saveAssistant = () => persist([
     { key: 'assistant_release_mode', value: draft['assistant_release_mode'] ?? 'OFF', label: 'Emi Assistant Release Mode' },
   ]);
@@ -415,6 +431,14 @@ export default function AdminSettingsPage() {
           />}
 
           {/* ── Show Stations Availability ── */}
+          {visible('game_instagram') && <SettingCard
+            icon={<Megaphone size={20} />}
+            title="Instagram links"
+            description="Choose which Reel or post opens from Guess 36 and Balloon Pump."
+            value={instagramGames.filter(({ key }) => normalizeInstagramPost(settings[key] ?? '')).map(game => game.name).join(' · ') || '@theemiguild profile'}
+            onEdit={() => openModal('game_instagram')}
+          />}
+
           {visible('stations_availability') && <SettingCard
             icon={<Monitor size={20} />}
             title="User Live Station Availability"
@@ -676,6 +700,19 @@ export default function AdminSettingsPage() {
         onSave={() => persist([{ key: PASS_FINDER_SETTING_KEY, value: draft[PASS_FINDER_SETTING_KEY] ?? 'false', label: 'Pass Finder' }])}>
         <label><input type="checkbox" checked={draft[PASS_FINDER_SETTING_KEY] === 'true'}
           onChange={event => setDraft(previous => ({ ...previous, [PASS_FINDER_SETTING_KEY]: String(event.target.checked) }))} /> Show the finder on the passes page</label>
+      </Modal>}
+
+      {modalId === 'game_instagram' && <Modal title="Instagram links" onClose={closeModal} saving={saving} onSave={saveInstagram}>
+        <p className="form-helper">Paste a public Instagram Reel or post link. Leave a field blank to open @theemiguild.</p>
+        {instagramGames.map(({ key, name }) => (
+          <div className="form-group" key={key}>
+            <label className="form-label" htmlFor={key}>{name}</label>
+            <input className="form-input" id={key} type="url" placeholder="https://www.instagram.com/reel/…"
+              value={draft[key] ?? ''} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+            {normalizeInstagramPost(draft[key] ?? '') === null &&
+              <small role="alert" className="form-helper">Use an HTTPS link from instagram.com with /reel/ or /p/.</small>}
+          </div>
+        ))}
       </Modal>}
 
       {modalId === 'stations_availability' && (

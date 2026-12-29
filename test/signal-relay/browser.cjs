@@ -6,7 +6,7 @@ const base = process.env.SIGNAL_RELAY_PREVIEW_URL;
 const gamePath = '/balloon-pump';
 const numericOdds = /\d+ in \d+ chance to pop|33(?:\.\d+)?%/i;
 const rulesVersion = 9;
-const vrPath = '/book?station=vr-test&package=trial';
+const instagramUrl = 'https://www.instagram.com/theemiguild/';
 const password = process.env.SIGNAL_RELAY_PLAYER_PASSWORD;
 const secret = process.env.SIGNAL_RELAY_PILOT_SECRET;
 assert.equal(new URL(base).hostname, '127.0.0.1');
@@ -274,11 +274,12 @@ async function checkGuestSignIn(browser) {
 }
 
 async function checkMidnightClaim(page, endpoint) {
+  await page.context().route(instagramUrl, route => route.fulfill({ body: 'Instagram stub' }), { times: 1 });
   await page.route(endpoint + '/review-token', route => route.fulfill({
     status: 409, json: { code: 'STALE_DATE', error: 'A new day started. Refresh before claiming your token.' },
   }), { times: 1 });
   const popup = page.waitForEvent('popup');
-  await page.getByRole('link', { name: /Explore PSVR2/ }).click();
+  await page.getByRole('link', { name: /Visit our Instagram/ }).click();
   await (await popup).close();
   const retry = page.getByRole('button', { name: 'Try again', exact: true });
   await retry.click();
@@ -286,33 +287,32 @@ async function checkMidnightClaim(page, endpoint) {
   assert.equal((await (await page.request.get(endpoint)).json()).review.claimed, false);
 }
 
-async function checkVrLink(page, endpoint) {
+async function checkInstagramLink(page, endpoint) {
   const before = await (await page.request.get(endpoint)).json();
-  const review = page.getByRole('link', { name: /Explore PSVR2/ });
+  const review = page.getByRole('link', { name: /Visit our Instagram/ });
   await review.waitFor();
-  assert.match(await review.innerText(), /₹75.*15 min/);
-  assert.equal(await review.getAttribute('href'), vrPath);
+  assert.equal(await review.getAttribute('href'), instagramUrl);
   assert.equal(await review.getAttribute('target'), '_blank');
   assert.match(await review.getAttribute('rel'), /noopener/);
-  const intercept = route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>VR booking destination test</title>' });
-  await page.context().route(base + vrPath, intercept);
+  const intercept = route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Instagram destination test</title>' });
+  await page.context().route(instagramUrl, intercept);
   try {
     const response = before.review.claimed ? null : page.waitForResponse(result => result.url() === endpoint + '/review-token' && result.request().method() === 'POST');
     const popupPromise = page.waitForEvent('popup');
     await review.click();
     const popup = await popupPromise;
     await popup.waitForLoadState();
-    assert.equal(popup.url(), base + vrPath);
+    assert.equal(popup.url(), instagramUrl);
     await popup.close();
     if (response) assert.equal((await response).status(), 200);
   } finally {
-    await page.context().unroute(base + vrPath, intercept);
+    await page.context().unroute(instagramUrl, intercept);
   }
   const after = await (await page.request.get(endpoint)).json();
   assert.equal(after.review.claimed, true);
   assert.equal(after.tokenCount, before.tokenCount + (before.review.claimed ? 0 : 1));
   assert.deepEqual(after.run, before.run);
-  await page.getByRole('link', { name: /Explore PSVR2/ }).waitFor();
+  await page.getByRole('link', { name: /Visit our Instagram/ }).waitFor();
 }
 
 async function assertExhaustedReset(page, endpoint, pump) {
@@ -347,7 +347,7 @@ async function checkFirstPumpPop(browser, endpoint) {
     });
     assert.equal(registered.status(), 201);
     const pump = await signIn(page, email);
-    await checkVrLink(page, endpoint);
+    await checkInstagramLink(page, endpoint);
 
     await controlPumps(page, [false]);
     const readyBoard = await boardBounds(page);
@@ -409,7 +409,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   const preview = await (await admin.request.get(endpoint)).json();
   assert.equal(preview.tokenCount, 0);
   assert.equal(await start.count(), 0);
-  await checkVrLink(admin, endpoint);
+  await checkInstagramLink(admin, endpoint);
   assert.equal(await admin.locator('[data-test-mode]').count(), 0);
   await controlPumps(admin, [true]);
   await start.click();
@@ -576,7 +576,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal((await (await balanceResponse).json()).tokenCount, 0);
     await page.waitForFunction(() => !document.querySelector('[aria-labelledby="balloon-title"] [aria-busy="true"]'));
     await checkMidnightClaim(page, endpoint);
-    await checkVrLink(page, endpoint);
+    await checkInstagramLink(page, endpoint);
     await start.waitFor();
     const home = await browser.newPage({ storageState: await page.context().storageState() });
     const choices = home.locator('.home-game-prompts a');
@@ -797,7 +797,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     const lossPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await lossPage.clock.install();
     const lossStart = await signIn(lossPage, 'signal-loss@example.test');
-    await checkVrLink(lossPage, endpoint);
+    await checkInstagramLink(lossPage, endpoint);
     await lossStart.waitFor();
     await lossPage.bringToFront();
     await lossPage.locator('[data-ready-round]').waitFor();
@@ -903,7 +903,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     assert.equal(loss.run.ticket, null);
     assert.equal(loss.dailyAttempt, 'used');
     assert.equal(await lossPage.locator('[data-ready-round]').count(), 0);
-    await checkVrLink(lossPage, endpoint);
+    await checkInstagramLink(lossPage, endpoint);
     assert.equal(await lossStart.count(), 0);
 
 
@@ -953,7 +953,7 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
     zeroBalancePage.off('request', trackDiscovery);
     await zeroBalancePage.goto(base + gamePath);
     await zeroBalancePage.waitForURL(`${base}${gamePath}`);
-    await checkVrLink(zeroBalancePage, endpoint);
+    await checkInstagramLink(zeroBalancePage, endpoint);
     await nextPump.waitFor();
 
     await controlPumps(zeroBalancePage, Array(12).fill(true));

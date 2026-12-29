@@ -208,18 +208,15 @@
 .checkInHint { text-align: center; color: var(--bp-muted); font-size: .8rem; }
 .error { margin: 0; color: #ffd1d6; font-size: .8rem; border: 1px solid #a05e68; border-radius: 8px; padding: 10px; }
 .daily { display: grid; gap: 7px; border-top: 1px solid var(--bp-line); padding-top: 12px; }
-.vrOffer {
+.instagram {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px;
   background: #161b32; border: 1px solid #534984; border-radius: 9px; padding: 10px;
   font: inherit; font-weight: 700; font-size: .86rem; color: #e0d8ff; text-decoration: none;
   cursor: pointer; text-align: left;
 }
-.vrOffer:is(a,button):hover { border-color: #998ada; color: #f0eaff; }
-.vrOffer:focus-visible { outline: 2px solid var(--bp-cyan); outline-offset: 2px; }
-.vrOffer:is(:disabled,[aria-disabled=true]) { opacity: .65; cursor: default; }
-.vrLabel { display: grid; gap: 3px; }
-.vrLabel strong { display: flex; gap: 5px; align-items: center; }
-.vrLabel span { font-size: .76rem; font-weight: 500; color: #c2cbe2; }
+.instagram[href]:hover { border-color: #998ada; color: #f0eaff; }
+.instagram:focus-visible { outline: 2px solid var(--bp-cyan); outline-offset: 2px; }
+.instagram:is(:disabled,[aria-disabled=true]) { opacity: .65; cursor: default; }
 .bonus { color: var(--bp-cyan); font-size: .78rem; margin-left: auto; }
 .confirmed { color: var(--bp-mint); display: flex; gap: 4px; align-items: center; font-size: .8rem; }
 @media (prefers-reduced-motion: no-preference) {
