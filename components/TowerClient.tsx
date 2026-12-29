@@ -116,7 +116,7 @@ function getTowerGuideSteps(runDurationSeconds: number) {
   return [
   {
     title: 'Start Your Climb',
-    description: 'Use 1 Tower Token for one climb. Claim a free token each day or earn one at a linked booking check-in. The daily claim resets at midnight IST. Use tokens before the shown expiry.',
+    description: 'Get 1 Tower Token for one climb from a linked booking check-in, or click Give a review on Google for 1 token daily, resetting at midnight IST. Use it before the shown expiry.',
     visual: { kind: 'icon', icon: Coins, label: 'Tower Token' },
   },
   {
