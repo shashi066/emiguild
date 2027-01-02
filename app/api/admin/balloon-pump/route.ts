@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getBalloonPumpAnalytics } from '@/lib/analytics/balloon-pump';
 import { auth } from '@/auth';
 import { invalidateBalloonPumpListing } from '@/lib/balloon-pump-server';
 import { lifecycleJson } from '@/lib/lifecycle/http';
@@ -13,7 +14,15 @@ export async function GET() {
   if (!session?.user?.id) return lifecycleJson({ error: 'Forbidden' }, 403);
   try {
     await requireCurrentUser(session.user.id, undefined, true);
-    return lifecycleJson({ configured: isSignalRelayEnabled(), enabled: await isBalloonPumpOpen() });
+    const configured = isSignalRelayEnabled();
+    const [enabled, activity] = await Promise.all([
+      isBalloonPumpOpen(),
+      configured ? getBalloonPumpAnalytics().catch(error => {
+        console.error('Failed to load Balloon Pump participants.', error);
+        return null;
+      }) : null,
+    ]);
+    return lifecycleJson({ configured, enabled, activity });
   } catch (error) {
     return rewardFailure(error);
   }

@@ -11,7 +11,7 @@ import { isHourPassType } from '@/lib/hour-pass';
 import { requireCurrentUser, RewardError, rewardTransaction } from '@/lib/november';
 import { applyRenewalPrices, lowestPayAsYouGoRates } from '@/lib/pass-offers';
 import { loadPassPricing } from '@/lib/pass-pricing';
-import { loadRenewablePasses, renewalPrices } from '@/lib/pass-renewal';
+import { loadRenewablePasses, renewalDiscountEnabled, RENEWAL_DISCOUNT_ENABLED_KEY, renewalPrices } from '@/lib/pass-renewal';
 import { prisma } from '@/lib/prisma';
 import { PSVR2_PROFILE } from '@/lib/station-booking';
 
@@ -75,8 +75,9 @@ async function passOffer(tx: Prisma.TransactionClient, passType: string, userId:
   }
   // Walk-in rates decide the day's deal when this is the day's first pricing request.
   const rates = lowestPayAsYouGoRates(await tx.station.findMany({ where: { isActive: true, bookingProfile: { not: PSVR2_PROFILE } }, select: { hourlyRate: true, hasControllers: true } }));
-  const { offers } = await loadPassPricing({ db: tx, plans: await readGuildMembershipPlans(tx), rates, now });
-  const renewals = renewalPrices(offers, await loadRenewablePasses(tx, userId, now), now);
+  const { offers, settings } = await loadPassPricing({ db: tx, plans: await readGuildMembershipPlans(tx), rates, now });
+  const renewals = renewalPrices(offers, renewalDiscountEnabled(settings[RENEWAL_DISCOUNT_ENABLED_KEY])
+    ? await loadRenewablePasses(tx, userId, now) : [], now);
   const offer = applyRenewalPrices(offers, renewals, rates).find(candidate => candidate.passType === passType);
   if (!offer?.isActive) throw new RewardError('PASS_UNAVAILABLE', 'This membership is currently unavailable.', 409);
   return { offer, renewalOfPassId: offer.renewal ? renewals[offer.id]!.sourcePassId : null };

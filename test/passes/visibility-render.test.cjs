@@ -11,7 +11,8 @@ async function loadPassesPage() {
     '@/lib/pass-payments/checkout': 'export const passSalesAvailable = async () => true;',
     '@/lib/prisma': `export const prisma = {
       setting: {
-        findMany: async () => [{ key: 'pass_finder_enabled', value: 'true' }],
+        findMany: async () => [{ key: 'pass_finder_enabled', value: 'true' },
+          { key: 'pass_renewal_discount_enabled', value: globalThis.testRenewals }],
         findUnique: async () => ({ value: '{"id":"guild-hero","price":355,"percent":36}' }),
       },
       userPass: { findMany: async () => [] },
@@ -43,6 +44,17 @@ async function loadPassesPage() {
   bundle._compile(result.outputFiles[0].text, filename);
   return bundle.exports.default;
 }
+
+test('disabling renewals hides the discount FAQ and preserves the daily deal', async t => {
+  const Page = await loadPassesPage();
+  t.after(() => { delete globalThis.testRenewals; });
+  const render = async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  assert.match(await render(), /Is there a discount for renewing/);
+  globalThis.testRenewals = 'false';
+  const disabled = await render();
+  assert.doesNotMatch(disabled, /Is there a discount for renewing|Your renewal price/);
+  assert.match(disabled, /id="today-pass-title"/);
+});
 
 test('the passes catalogue omits hidden memberships from discovery and falls back from a stale checkout link', async t => {
   const Page = await loadPassesPage();

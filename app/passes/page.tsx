@@ -9,7 +9,7 @@ import theme from '@/components/pass-theme.module.css';
 import { applyRenewalPrices, lowestHourPassId, passRules, walkInRateFor, PASS_FINDER_SETTING_KEY, PASS_TABS, type PassOffer, type PassTab, type PayAsYouGoRates } from '@/lib/pass-offers';
 import { passSalesAvailable } from '@/lib/pass-payments/checkout';
 import { loadPassPricing } from '@/lib/pass-pricing';
-import { loadRenewablePasses, RENEWAL_DISCOUNT_PERCENT, RENEWAL_LOW_HOURS, RENEWAL_WINDOW_DAYS, renewalPrices } from '@/lib/pass-renewal';
+import { loadRenewablePasses, renewalDiscountEnabled, RENEWAL_DISCOUNT_ENABLED_KEY, RENEWAL_DISCOUNT_PERCENT, RENEWAL_LOW_HOURS, RENEWAL_WINDOW_DAYS, renewalPrices } from '@/lib/pass-renewal';
 import { prisma } from '@/lib/prisma';
 import { loadCachedGuildMembershipPlans, loadCachedPayAsYouGoRates } from '@/lib/public-catalog-cache';
 import { formatCurrency } from '@/lib/utils';
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
 
 const TAB_LABELS: Record<PassTab, string> = { ps5: 'PS5', racing: 'Racing', membership: 'Memberships' };
 
-function faq(controllerPrice: number, memberships: PassOffer[]): [string, string][] {
+function faq(controllerPrice: number, memberships: PassOffer[], renewalsEnabled: boolean): [string, string][] {
   const hasMemberships = memberships.length > 0;
   const membershipQuestions: [string, string][] = [
     ['Can I combine a membership with a pass?', 'Use one benefit per booking.'],
@@ -40,7 +40,7 @@ function faq(controllerPrice: number, memberships: PassOffer[]): [string, string
   ...(hasMemberships ? membershipQuestions : []),
   ['Can friends play on my pass hours?', `A PS5 pass covers the station's time. Friends can join on extra controllers, charged separately${controllerPrice > 0 ? ` at ${formatCurrency(controllerPrice)} per controller per hour` : ''}.`],
   ['How does the daily deal work?', 'Each day one pass gets 35–50% off what its hours would cost at the walk-in rate. The deal ends at midnight IST, and checkout charges the price you see.'],
-  ['Is there a discount for renewing?', `Yes. Buy the same or a bigger pass within ${RENEWAL_WINDOW_DAYS} days of your pass ending, or when it has ${RENEWAL_LOW_HOURS} hours or fewer left, and get ${RENEWAL_DISCOUNT_PERCENT}% off the everyday price. Sign in to see it. It does not combine with the daily deal; you get whichever is cheaper.`],
+  ...(renewalsEnabled ? [['Is there a discount for renewing?', `Yes. Buy the same or a bigger pass within ${RENEWAL_WINDOW_DAYS} days of your pass ending, or when it has ${RENEWAL_LOW_HOURS} hours or fewer left, and get ${RENEWAL_DISCOUNT_PERCENT}% off the everyday price. Sign in to see it. It does not combine with the daily deal; you get whichever is cheaper.`] as [string, string]] : []),
   ['I bought a pass yesterday and it is on deal today. Can I get the difference?', 'No. Prices change daily, and earlier purchases are not adjusted.'],
   ['I paid but cannot see my pass.', 'Check My Passes, or tap Check status under Pass purchases. Do not pay again. Message the café with your purchase reference if it still does not appear.'],
   ];
@@ -146,7 +146,8 @@ export default async function PassesPage({ searchParams }: {
   const { settings, deal } = pricing;
   // A signed-in customer whose pass is ending sees their renewal price; checkout charges the same.
   const userId = session?.user?.id;
-  const renewable = userId ? await loadRenewablePasses(prisma, userId, now).catch(error => {
+  const renewalsEnabled = renewalDiscountEnabled(settings[RENEWAL_DISCOUNT_ENABLED_KEY]);
+  const renewable = renewalsEnabled && userId ? await loadRenewablePasses(prisma, userId, now).catch(error => {
     console.error('[passes] Renewal prices unavailable:', error);
     return [];
   }) : [];
@@ -184,7 +185,7 @@ export default async function PassesPage({ searchParams }: {
         <PassTabs tabs={tabs} initialTab={selectedOffer?.kind ?? deal?.offer.kind ?? 'ps5'} />
         <section className={styles.faq} aria-labelledby="pass-faq-title">
           <h2 id="pass-faq-title">Questions</h2>
-          <dl>{faq(controllerPrice, memberships).map(([question, answer]) => <div key={question}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
+          <dl>{faq(controllerPrice, memberships, renewalsEnabled).map(([question, answer]) => <div key={question}><dt>{question}</dt><dd>{answer}</dd></div>)}</dl>
           <p className={styles.footnote}>
             Pay-as-you-go is the lowest current hourly rate for that station type. Extra controllers are charged separately.{' '}
             <Link href="/passes/terms">Purchase and refund terms</Link> · <a href={CAFE_WHATSAPP_HREF}>Message the café</a>

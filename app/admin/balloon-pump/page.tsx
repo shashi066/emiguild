@@ -3,7 +3,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { BalloonPromotion } from '@/components/admin/Guess36TokenGrants';
 import { AdminModalShell } from '@/components/admin/AdminModalShell';
+import type { BalloonPumpAnalytics } from '@/lib/analytics/balloon-pump';
 import { formatRewardTicketExpiry, getArtifactRewardTicketDisplay } from '@/lib/reward-ticket';
+import styles from './balloon-pump-admin.module.css';
 
 type Ticket = {
   id: string;
@@ -16,9 +18,38 @@ type Ticket = {
 };
 
 const endpoint = '/api/admin/armory/tickets';
+const numberFormat = new Intl.NumberFormat('en-IN');
+const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
+const timeFormat = new Intl.DateTimeFormat('en-IN', { timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+
+type BalloonStatus = { configured: boolean; enabled: boolean; activity: BalloonPumpAnalytics | null };
+
+function BalloonPumpActivity({ activity }: { activity: BalloonPumpAnalytics | null }) {
+  return <section className={`card ${styles.activity}`} aria-labelledby="balloon-pump-activity-title">
+    <h2 id="balloon-pump-activity-title">Today’s players</h2>
+    {activity ? <>
+      <p className={styles.detail}><time dateTime={activity.date}>{dateFormat.format(new Date(`${activity.date}T00:00:00+05:30`))}</time> (IST)</p>
+      {activity.participants.length ? <>
+        <div className={styles.tableScroll}>
+          <table className={styles.metrics} aria-labelledby="balloon-pump-activity-title">
+            <thead>
+              <tr><th scope="col">Player</th><th scope="col">Rounds</th><th scope="col">Last played (IST)</th></tr>
+            </thead>
+            <tbody>{activity.participants.map(player => <tr key={player.id}>
+              <th scope="row">{player.name || 'Player'}{player.email && <small className={styles.email}>{player.email}</small>}</th>
+              <td>{numberFormat.format(player.rounds)}</td>
+              <td><time dateTime={player.lastPlayedAt}>{timeFormat.format(new Date(player.lastPlayedAt))}</time></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <p className={styles.detail}>{activity.hasMore ? 'Showing the most recent ' : ''}{numberFormat.format(activity.participants.length)} {activity.participants.length === 1 ? 'player' : 'players'}</p>
+      </> : <p className={styles.detail}>No players have started a round today.</p>}
+    </> : <p className={styles.detail}>Could not load today’s players.</p>}
+  </section>;
+}
 
 function BalloonPumpSwitch() {
-  const [status, setStatus] = useState<{ configured: boolean; enabled: boolean } | null>(null);
+  const [status, setStatus] = useState<BalloonStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -43,7 +74,7 @@ function BalloonPumpSwitch() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setStatus(data);
+      setStatus({ ...status, configured: data.configured, enabled: data.enabled });
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : 'Could not change Balloon Pump. Try again.');
     } finally {
@@ -64,6 +95,7 @@ function BalloonPumpSwitch() {
       {error && <p role="alert" className="alert alert-error">{error}</p>}
     </div>
     <BalloonPromotion enabled={status.enabled && !busy} />
+    <BalloonPumpActivity activity={status.activity ?? null} />
   </>;
 }
 

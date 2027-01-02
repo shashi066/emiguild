@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { RENEWAL_DISCOUNT_ENABLED_KEY, RENEWAL_DISCOUNT_PERCENT, renewalDiscountEnabled } from '@/lib/pass-renewal';
 import { BALLOON_INSTAGRAM_KEY, GUESS_INSTAGRAM_KEY, normalizeInstagramPost } from '@/lib/game-instagram';
 import {
   Settings, Save, CheckCircle, AlertCircle,
@@ -51,6 +52,7 @@ const SETTINGS_SEARCH = {
   opening_boost: ['venue', 'early opening hours override'],
   stations_availability: ['venue', 'live station availability homepage'],
   pass_finder: ['venue', 'passes calculator finder recommendation'],
+  renewal_discount: ['venue', 'hour pass renewal discount prices passes'],
   ps5_rental_status: ['rentals', 'ps5 rental service status'],
   ps5_rental_price: ['rentals', 'ps5 rental daily price'],
   ps5_rental_controller: ['rentals', 'ps5 extra controller price per day'],
@@ -447,6 +449,10 @@ export default function AdminSettingsPage() {
             badge={showStationsAvailability ? 'active' : undefined}
             onEdit={() => openModal('stations_availability')}
           />}
+          {visible('renewal_discount') && <SettingCard icon={<RefreshCw size={20} />} title="Hour pass renewal discount"
+            description="Manage renewal discounts and everyday prices in Passes."
+            value={renewalDiscountEnabled(settings[RENEWAL_DISCOUNT_ENABLED_KEY]) ? `On · ${RENEWAL_DISCOUNT_PERCENT}%` : 'Off'}
+            onEdit={() => router.push('/admin/passes#hour-pass-pricing')} />}
           {visible('pass_finder') && <SettingCard icon={<Search size={20} />} title="Pass Finder"
             description="Show the cost comparison finder on the passes page."
             value={settings[PASS_FINDER_SETTING_KEY] === 'true' ? 'On' : 'Off'}

@@ -374,6 +374,13 @@ test('pass checkout reconciles captured Razorpay payments on an isolated SQLite 
       userId: buyer.id, passType: 'SILVER', totalHours: 20, usedHours: 18, price: 2299, expiresAt: new Date(Date.now() + 10 * day),
     } });
 
+    const key = 'pass_renewal_discount_enabled';
+    await prisma.setting.create({ data: { key, value: 'false' } });
+    try {
+      await assert.rejects(startPassCheckout(buyer.id, renewal), { code: 'PRICE_CHANGED', amountPaise: silver.amountPaise });
+    } finally {
+      await prisma.setting.delete({ where: { key } });
+    }
     await assert.rejects(startPassCheckout(buyer.id, silver), { code: 'PRICE_CHANGED', amountPaise: renewal.amountPaise });
     await assert.rejects(startPassCheckout(buyer.id, { ...bronze, amountPaise: 116900 }), { code: 'PRICE_CHANGED', amountPaise: bronze.amountPaise }, 'never into a smaller pass');
     const { purchase } = await startPassCheckout(buyer.id, renewal);

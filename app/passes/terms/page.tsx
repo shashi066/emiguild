@@ -24,7 +24,7 @@ export default function PassTermsPage() {
         <p>Duplicate charges are always refunded. Other refund requests are reviewed case by case by café staff. For a duplicate charge, a missing pass or a refund request, <a href={CAFE_WHATSAPP_HREF}>message the café</a> with the purchase reference from Pass purchases. Check the purchase status before paying again. A full refund cancels any active pass issued for that purchase.</p>
         <h2>Prices and the daily deal</h2>
         <p>Prices can change daily. Each day one pass may be offered at a discount until midnight IST, and checkout charges the price shown when you pay. Earlier purchases are not adjusted when a price changes.</p>
-        <p>A renewal price of 10% off the everyday price applies when you buy the same or a bigger hour pass within 7 days of a paid pass ending, or when it has 3 hours or fewer left. Each pass earns one renewal price. Only one discount applies to a purchase: the daily deal or the renewal price, whichever is cheaper.</p>
+        <p>When offered on the Passes page, the 10% renewal discount applies to the everyday price when you buy the same or a bigger hour pass within 7 days of a paid pass ending, or when it has 3 hours or fewer left. Each pass earns one renewal price. Only one discount applies to a purchase: the daily deal or the renewal price, whichever is cheaper.</p>
       </article>
     </div>
   </div>;

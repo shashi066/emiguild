@@ -16,6 +16,7 @@ import { HOME_POPUP_SETTING_KEY, validateHomePopup } from '@/lib/home-popup';
 import { lowestPayAsYouGoRates, PASS_FINDER_SETTING_KEY } from '@/lib/pass-offers';
 import { hourPassFloorPrice, HOUR_PASS_PRICE_PREFIX } from '@/lib/pass-catalog';
 import { isHourPassType } from '@/lib/hour-pass';
+import { RENEWAL_DISCOUNT_ENABLED_KEY } from '@/lib/pass-renewal';
 import { readGuildMembershipPlans } from '@/lib/guild-membership-server';
 import { loadPassPricing } from '@/lib/pass-pricing';
 import { PASS_DEAL_DAY_PREFIX, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY } from '@/lib/pass-deal';
@@ -123,10 +124,14 @@ export async function PUT(req: NextRequest) {
   }
   const updatesVisibility = result.data.some(setting => visibilityKeys.has(setting.key));
   const updatesInstagram = result.data.some(({ key }) => key === GUESS_INSTAGRAM_KEY || key === BALLOON_INSTAGRAM_KEY);
-  if ((updatesVisibility || updatesInstagram) && new Set(result.data.map(setting => setting.key)).size !== result.data.length) {
+  const atomic = updatesVisibility || updatesInstagram || result.data.some(({ key }) => key === RENEWAL_DISCOUNT_ENABLED_KEY);
+  if (atomic && new Set(result.data.map(setting => setting.key)).size !== result.data.length) {
     return NextResponse.json({ error: 'Send one value per setting.' }, { status: 400 });
   }
   for (const setting of result.data) {
+    if (setting.key === RENEWAL_DISCOUNT_ENABLED_KEY && setting.value !== 'true' && setting.value !== 'false') {
+      return NextResponse.json({ error: 'The renewal discount must be on or off.' }, { status: 400 });
+    }
     if (setting.key === GUESS_INSTAGRAM_KEY || setting.key === BALLOON_INSTAGRAM_KEY) {
       const value = normalizeInstagramPost(setting.value);
       if (value === null) return NextResponse.json({ error: 'Enter an Instagram Reel or post link, or leave it blank.' }, { status: 400 });
@@ -195,7 +200,7 @@ export async function PUT(req: NextRequest) {
   );
   let updated;
   try {
-    updated = (updatesVisibility || updatesInstagram) && result.data.length > 1
+    updated = atomic && result.data.length > 1
       ? await prisma.$transaction(saveSettings)
       : await saveSettings(prisma);
   } catch (error) {

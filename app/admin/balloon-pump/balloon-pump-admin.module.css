@@ -1,0 +1,30 @@
+.activity {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px;
+}
+
+.activity h2 { margin: 0; font-size: 1.05rem; }
+.tableScroll { min-width: 0; overflow-x: auto; }
+
+.metrics {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.metrics th,
+.metrics td {
+  padding: 10px 6px;
+}
+
+.metrics thead th { color: var(--color-text-secondary); }
+.metrics tbody tr { border-top: 1px solid var(--color-border); }
+.metrics :is(th, td):nth-child(2) { text-align: right; }
+.metrics :is(th, td):last-child { text-align: right; }
+.metrics td time { white-space: nowrap; }
+.email { display: block; color: var(--color-text-secondary); font-size: .78rem; font-weight: 400; }
+.detail { margin: 0; color: var(--color-text-secondary); font-size: .82rem; }

@@ -8,6 +8,11 @@ import type { PassOffer, PassOfferId } from './pass-offers';
  * old one is ending. One price cut per purchase: the customer gets the renewal price or the day's deal, whichever
  * is cheaper, never below the floor.
  */
+export const RENEWAL_DISCOUNT_ENABLED_KEY = 'pass_renewal_discount_enabled';
+export function renewalDiscountEnabled(value?: string) {
+  return value !== 'false';
+}
+
 export const RENEWAL_DISCOUNT_PERCENT = 10;
 export const RENEWAL_WINDOW_DAYS = 7;
 export const RENEWAL_LOW_HOURS = 3;

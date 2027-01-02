@@ -437,12 +437,21 @@ async function checkStaffAndTournamentVisibility(browser, player, ticket) {
   // Calling the route first also compiles it, so the dev server does not reload the page mid-search.
   const pumpSwitch = `${base}/api/admin/balloon-pump`;
   assert.equal((await player.request.get(pumpSwitch)).status(), 403);
-  assert.deepEqual(await (await admin.request.get(pumpSwitch)).json(), { configured: true, enabled: true });
+  const { activity, ...pumpStatus } = await (await admin.request.get(pumpSwitch)).json();
+  assert.deepEqual(pumpStatus, { configured: true, enabled: true });
+  assert.match(activity.date, /^\d{4}-\d{2}-\d{2}$/);
+  const adminPlayer = activity.participants.find(row => row.email === process.env.SIGNAL_RELAY_ADMIN_EMAIL);
+  assert.equal(adminPlayer?.rounds, 1);
+  assert.ok(Number.isFinite(Date.parse(adminPlayer.lastPlayedAt)));
   const setPump = async enabled => (await admin.request.patch(pumpSwitch, { data: { enabled }, headers: { Origin: base } })).json();
   assert.deepEqual(await setPump(false), { configured: true, enabled: false });
   assert.equal((await (await player.request.get(endpoint)).json()).paused, true);
   await admin.goto(base + '/admin/balloon-pump');
   await admin.getByRole('button', { name: 'Resume Balloon Pump' }).waitFor();
+  const participants = admin.getByRole('table', { name: /today.s players/i });
+  await participants.getByRole('columnheader', { name: 'Last played (IST)' }).waitFor();
+  const adminRow = participants.getByRole('row').filter({ hasText: process.env.SIGNAL_RELAY_ADMIN_EMAIL });
+  await adminRow.getByRole('cell', { name: '1', exact: true }).waitFor();
   const promotion = admin.getByRole('button', { name: 'Preview promotion' });
   assert.ok(await promotion.isDisabled());
   const pausedGuest = await browser.newPage({ viewport: { width: 320, height: 720 } });

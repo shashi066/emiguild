@@ -10,7 +10,9 @@ import {
 } from './pass-deal';
 import { applyPassDeal, buildPassOffers, PASS_FINDER_SETTING_KEY, PASS_OFFER_IDS, type PassOffer, type PayAsYouGoRates } from './pass-offers';
 
-const PRICING_KEYS = [HOME_POPUP_SETTING_KEY, PASS_FINDER_SETTING_KEY, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY, 'controller_price', ...HOUR_PASS_PRICE_KEYS];
+import { RENEWAL_DISCOUNT_ENABLED_KEY } from './pass-renewal';
+
+const PRICING_KEYS = [RENEWAL_DISCOUNT_ENABLED_KEY, HOME_POPUP_SETTING_KEY, PASS_FINDER_SETTING_KEY, PASS_DEAL_ENABLED_KEY, PASS_DEAL_POOL_KEY, 'controller_price', ...HOUR_PASS_PRICE_KEYS];
 
 /** Keyed by the server secret, so customers cannot work out future deals from the date. */
 function dayRandom(dateKey: string): [number, number] | null {
